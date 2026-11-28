@@ -216,28 +216,75 @@ void large_round_no_replacement() {
 }
 void free_mode_cooldown_and_preference_sampling() {
     CHECK(ss::cooldown_size(0) == 0 && ss::cooldown_size(1) == 0 && ss::cooldown_size(2) == 1);
-    CHECK(ss::cooldown_size(10) == 5 && ss::cooldown_size(20) == 10 && ss::cooldown_size(30) == 15 && ss::cooldown_size(500) == 15);
+    CHECK(ss::cooldown_size(10) == 5 && ss::cooldown_size(20) == 10 && ss::cooldown_size(30) == 15 && ss::cooldown_size(44) == 22 && ss::cooldown_size(50) == 25 && ss::cooldown_size(500) == 25);
     std::vector<ss::Track> tracks;
     for (int i = 0; i < 40; ++i) tracks.push_back(track("t" + std::to_string(i), i == 0 ? 500 : 1));
-    // Verify strict cooldown window of 15: no track repeats within 15 positions
-    const auto seq = ss::order_free(tracks, {1, 0}, 77, {"t0", "t1"}, {}, 60);
-    CHECK(seq.size() == 60);
+    // Verify strict cooldown window of 20 (40 / 2): no track repeats within 20 positions
+    const auto seq = ss::order_free(tracks, {1, 0}, 77, {"t0", "t1"}, {}, 80);
+    CHECK(seq.size() == 80);
     // Neither t0 nor t1 can appear within the remaining cooldown slots at start
-    for (std::size_t i = 0; i < 14; ++i) CHECK(seq[i] != "t0" && seq[i] != "t1");
+    for (std::size_t i = 0; i < 19; ++i) CHECK(seq[i] != "t0" && seq[i] != "t1");
     for (std::size_t i = 0; i < seq.size(); ++i) {
-        for (std::size_t j = 1; j <= 15 && i + j < seq.size(); ++j)
+        for (std::size_t j = 1; j <= 20 && i + j < seq.size(); ++j)
             CHECK(seq[i] != seq[i + j]);
     }
-    // High-frequency favorite t0 MUST reappear multiple times inside 60 plays (doesn't wait for all 40 songs)
+    // High-frequency favorite t0 MUST reappear multiple times inside 80 plays (doesn't wait for all 40 songs)
     int t0_hits = 0;
     for (const auto& id : seq) if (id == "t0") ++t0_hits;
     CHECK(t0_hits >= 2);
     // consume_free removes only the first occurrence and updates MRU cooldown tail
     ss::Round r; r.remaining = {"t0", "t2", "t0"}; r.seen = {"t1", "t0"};
-    ss::consume_free(r, "t0", 15);
+    ss::consume_free(r, "t0", 20);
     CHECK(r.remaining == (std::vector<std::string>{"t2", "t0"}));
     CHECK(r.seen == (std::vector<std::string>{"t1", "t0"}));
     CHECK(r.last == "t0");
+}
+void cross_round_boundary_cooldown() {
+    std::vector<ss::Track> tracks;
+    for (int i = 0; i < 44; ++i) tracks.push_back(track("t" + std::to_string(i), i >= 22 ? 500 : 1));
+    const std::size_t boundary = ss::cooldown_size(tracks.size());
+    CHECK(boundary == 22);
+    for (uint64_t seed = 1; seed <= 30; ++seed) {
+        ss::Round r;
+        r.preference = {1, 0}; // strong high-frequency preference toward the tail tracks
+        for (int i = 0; i < 44; ++i) r.seen.push_back("t" + std::to_string(i));
+        r.last = "t43";
+        ss::begin_round(r, tracks, seed, {});
+        permutation(r.remaining, 44);
+        // None of the last 22 songs from the finished round may appear in the first 22 slots of the new round.
+        std::set<std::string> tail;
+        for (int i = 22; i < 44; ++i) tail.insert("t" + std::to_string(i));
+        for (std::size_t i = 0; i < boundary; ++i) CHECK(!tail.count(r.remaining[i]));
+    }
+}
+void artist_spread_reduces_clumping() {
+    std::vector<ss::Track> tracks;
+    const char* artists[]{"Alpha", "Beta", "Gamma", "Delta"};
+    for (int i = 0; i < 40; ++i) {
+        auto t = track("a" + std::to_string(i), (i % 4 == 0) ? 200 : 1);
+        t.artist = artists[i % 4];
+        tracks.push_back(std::move(t));
+    }
+    auto count_clumps = [&](const std::vector<std::string>& ids) {
+        int clumps = 0;
+        for (std::size_t i = 1; i < ids.size(); ++i) {
+            const int prev = std::stoi(ids[i - 1].substr(1)) % 4;
+            const int cur = std::stoi(ids[i].substr(1)) % 4;
+            if (prev == cur) ++clumps;
+        }
+        return clumps;
+    };
+    int round_clumps = 0, free_clumps = 0;
+    for (uint64_t seed = 1; seed <= 40; ++seed) {
+        const auto ord = ss::order(tracks, {.75, 0}, seed, "", {});
+        permutation(ord, 40);
+        round_clumps += count_clumps(ord);
+        const auto free_ord = ss::order_free(tracks, {.75, 0}, seed, {}, {}, 20);
+        free_clumps += count_clumps(free_ord);
+    }
+    // Without artist spread, strong x=.75 heavily clumps Alpha tracks together (~30%+ adjacent pairs).
+    CHECK(round_clumps < 80); // < 2 clumps per 40-track round on average
+    CHECK(free_clumps < 120); // < 3 clumps per 20-track free sequence even under strong x=.75
 }
 }
 int main() {
@@ -258,7 +305,9 @@ int main() {
         {"round boundary", round_boundary_and_exhaustion},
         {"JSON restart/corruption", json_restart_and_corruption},
         {"large permutations", large_round_no_replacement},
-        {"free mode cooldown & preference sampling", free_mode_cooldown_and_preference_sampling}
+        {"free mode cooldown & preference sampling", free_mode_cooldown_and_preference_sampling},
+        {"cross-round boundary cooldown", cross_round_boundary_cooldown},
+        {"artist spread anti-clumping", artist_spread_reduces_clumping}
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {

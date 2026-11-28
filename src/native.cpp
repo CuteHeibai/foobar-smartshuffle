@@ -275,7 +275,7 @@ public:
     bool internal(size_t p){pfc::string8 n;return p!=~size_t(0)&&playlist_manager::get()->playlist_get_name(p,n)&&n==Managed;}
     ss::Round& round(){return rounds[source];}
     bool free_mode() const {return shuffleStrategy=="free";}
-    size_t free_lookahead() const {return tracks.empty()?0:(tracks.size()==1?1:size_t(24));}
+    size_t free_lookahead() const {return tracks.empty()?0:(tracks.size()==1?1:std::min<size_t>(20,std::max<size_t>(1,ss::cooldown_size(tracks.size()))));}
     std::vector<std::string> free_cooldown(const std::vector<std::string>& extra={}) const {
         std::vector<std::string> history;
         if(!source.empty()){
@@ -304,6 +304,10 @@ public:
     }
     void next_round(){
         if(free_mode()){topup_free(true);roundAudio[source]=false;return;}
+        if(!nowId.empty()&&handles.count(nowId)){
+            auto& r=round();
+            if(r.last!=nowId)r.last=nowId;
+        }
         ss::begin_round(round(),tracks,seed(),recent_counts());roundAudio[source]=false;
     }
     std::map<std::string,int> recent_counts(){std::map<std::string,int> counts;int64_t cutoff=epoch()-30*86400;for(auto& [id,times]:recent){times.erase(std::remove_if(times.begin(),times.end(),[&](int64_t t){return t<cutoff;}),times.end());counts[id]=int(times.size());}return counts;}
@@ -404,22 +408,29 @@ public:
         try{
             auto pm=playlist_manager::get();size_t pi=pm->find_or_create_playlist(Managed),playing=~size_t(0),at=~size_t(0);pm->get_playing_item_location(&playing,&at);
             remove_owned_queue();
+            const bool inManaged=playing==pi && at<pm->playlist_get_item_count(pi);
             metadb_handle_list add;
-            if(playing==pi && at<pm->playlist_get_item_count(pi)){
+            if(inManaged){
                 pfc::bit_array_bittable remove(pm->playlist_get_item_count(pi));for(size_t i=at+1;i<pm->playlist_get_item_count(pi);++i)remove.set(i,true);
                 pm->playlist_remove_items(pi,remove);
             }else{
-                pm->playlist_clear(pi);metadb_handle_ptr current;
-                if(playback_control::get()->get_now_playing(current))add.add_item(current);
+                // Never insert the currently playing track at index 0 of Managed when playing outside Managed:
+                // otherwise any dropped bridge or fallback advance into Managed[0] immediately replays it.
+                pm->playlist_clear(pi);
             }
-            for(auto& id:round().remaining)if(handles.count(id))add.add_item(handles[id]);
+            const bool guardSelf=tracks.size()>1 && !nowId.empty() && playback_control::get()->is_playing();
+            for(auto& id:round().remaining){
+                if(!handles.count(id))continue;
+                if(guardSelf && add.get_count()==0 && id==nowId)continue;
+                add.add_item(handles[id]);
+            }
             pm->playlist_insert_items(pi,pm->playlist_get_item_count(pi),add,pfc::bit_array_false());
-            // One owned queue entry bridges a manual source/queued track into the managed playlist.
+            // One owned queue entry bridges a manual source/queued track directly to Managed[0] (the next track).
             // All user queue entries retain priority; internal playback naturally follows its tail.
-            if(ensureNext && playback_control::get()->is_playing() && playing!=pi && pm->queue_get_count()==0 && !round().remaining.empty()){
-                size_t first=pm->playlist_get_item_count(pi)-round().remaining.size();pm->queue_add_item_playlist(pi,first);
+            if(ensureNext && playback_control::get()->is_playing() && !inManaged && pm->queue_get_count()==0 && add.get_count()>0){
+                pm->queue_add_item_playlist(pi,0);
             }
-            if(playing==pi && pm->playback_order_get_active()!=2)pm->playback_order_set_active(0);
+            if(inManaged && pm->playback_order_get_active()!=2)pm->playback_order_set_active(0);
         }catch(const std::exception& e){error=e.what();}
         inside=false;changed=true;
     }
@@ -906,7 +917,7 @@ public:
             if(personal.set(kind,rows,value,epoch())){personalDirty=true;changed=true;}
         }
         else if(op=="scan_retry"){for(auto it=cache.begin();it!=cache.end();){if(!it.value().contains("features"))it=cache.erase(it);else ++it;}lastScan=Clock::now()-std::chrono::seconds(30);writejson(root/L"features.json",cache);changed=true;}
-        else if(op=="restart"){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());if(!source.empty()){next_round();if(!nowId.empty())ss::consume(round(),nowId);invalidate();rebuild();}}
+        else if(op=="restart"){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());if(!source.empty()){next_round();if(!nowId.empty()){if(free_mode()){ss::consume_free(round(),nowId,ss::cooldown_size(tracks.size()));topup_free(false);}else ss::consume(round(),nowId);}invalidate();rebuild();}}
         else if(op=="enable"){enabled=req.value("enabled",true);if(enabled){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());rebuild();}else remove_owned_queue();invalidate();}
         else if(op=="playback_mode")set_mode(req.value("mode",std::string("smart"))=="smart",req.value("order",size_t(0)));
         else if(op=="shuffle_strategy"){
@@ -1193,7 +1204,9 @@ public:
         }
         // on_new_track can precede a decoder failure. Preparing another round
         // requires real elapsed playback, so an entirely bad round cannot loop.
-        if(enabled&&!source.empty()&&round().remaining.empty()&&!tracks.empty()&&pc->is_playing()&&roundAudio[source]){next_round();invalidate();rebuild();}
+        // A single-track temporary search/route playlist stops cleanly instead of repeating forever.
+        const bool singleTemp=tracks.size()<=1&&temporarySources.count(source);
+        if(enabled&&!source.empty()&&round().remaining.empty()&&!tracks.empty()&&!singleTemp&&pc->is_playing()&&roundAudio[source]){next_round();invalidate();rebuild();}
         if(dirty){dirty=false;if(index_of_source()==~size_t(0)){source.clear();tracks.clear();handles.clear();enabled=false;remove_owned_queue();}else{refresh();rebuild();}invalidate();}
 
         auto done=scanner->results();if(!done.empty()){
@@ -1213,10 +1226,10 @@ public:
             // Only account the exact managed tail whose EOF was observed. A later
             // successful start, playlist edit, or new round invalidates this snapshot.
             if(eofManaged&&eofSource==source&&eofRevision==revision&&eofRound==round().number&&eofRemaining==round().remaining&&!eofRemaining.empty()){
-                for(auto& id:eofRemaining)ss::consume(round(),id);
+                for(auto& id:eofRemaining){if(free_mode())ss::consume_free(round(),id,ss::cooldown_size(tracks.size()));else ss::consume(round(),id);}
                 invalidate();error="本轮剩余歌曲无法播放，已标记为失败并停止；可重新开始一轮重试";
             }else if(!round().remaining.empty()){error="播放已结束，剩余进度已保留；可点选下一首或重新开始一轮重试";changed=true;}
-            if(round().remaining.empty()&&roundAudio[source]&&!tracks.empty()){
+            if(round().remaining.empty()&&roundAudio[source]&&!tracks.empty()&&!singleTemp){
                 next_round();invalidate();rebuild(false);managedRequested=true;
                 pm->playlist_execute_default_action(pm->find_or_create_playlist(Managed),0);
             }

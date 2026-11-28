@@ -196,8 +196,8 @@ function drawPreference(gr,staticOnly){
     tC(gr,sItems[si].label,FONT.plSub,sItems[si].on?COL.text:(sHot?COL.text:COL.text2),sx+2,sy,Math.max(1,sww-4),sh);
     SS_HB.push({x0:sx,y0:sy,x1:sx+sww,y1:sy+sh,act:sItems[si].act,enabled:!ssApplyId});
   }
-  var cd=ssState&&typeof ssState.cooldown==='number'?ssState.cooldown:15;
-  var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首内不重复  ·  拖动圆点微调'):(ssPreferenceLabel()+'  ·  拖动圆点或按方向键微调');
+  var cd=ssState&&typeof ssState.cooldown==='number'?ssState.cooldown:25;
+  var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  同歌手防扎堆'):(ssPreferenceLabel()+'  ·  整轮全覆盖 · 跨轮防近距重复');
   tL(gr,subHint,FONT.meta,COL.text2,x+24,y+56,w-48,26);
   var px=x+24,pw=m.left-12, available=Math.max(0,m.areaH-34), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
   var minRowH=Math.ceil(24*UISCALE),capacity=Math.min(8,Math.floor(available/minRowH));
@@ -295,7 +295,7 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
   var rh=Math.max(56,metrics.height+metrics.title+4);
   var headerH=Math.round(30*ssDensity),act=Math.max(34,Math.round(32*ssDensity)),width=r.w-36;
   var source=ssState.source_name,showSource=source&&!isHiddenPl(source);
-  var autoLabel=pbShuffle?'智能随机 · 本轮剩余':showSource?'歌单 · '+source:'歌单后续';
+  var autoLabel=pbShuffle?(ssState.shuffle_strategy==='free'?'智能随机 · 自由偏好':'智能随机 · 本轮剩余'):showSource?'歌单 · '+source:'歌单后续';
   var sections=[];
   if(priority.length)sections.push({label:'手动待播',scope:'priority',items:priority,songs:counts.manual});
   if(list.length)sections.push({label:autoLabel,scope:pbShuffle?'remaining':'native',items:list,songs:counts.automatic});

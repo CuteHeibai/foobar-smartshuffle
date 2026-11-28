@@ -460,7 +460,7 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.24')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.25')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
@@ -563,8 +563,8 @@ function drawSettings(gr,r){
       ],curMode,'seg-mode');
       drawSep(p2+rowH);
       var seg2W=Math.min(Math.round(186*s),Math.max(Math.round(148*s),Math.floor(detailW*.36)));
-      var cdHint=st&&typeof st.cooldown==='number'&&st.cooldown>0?('过 '+st.cooldown+' 首冷却后按偏好再次抽样'):'不强制播完一整轮，过冷却间隔后按偏好再次抽样';
-      drawRow(p2+rowH,'智能随机策略',curStrategy==='free'?cdHint:'完整播完一轮后重新洗牌，或切为自由偏好抽样',seg2W);
+      var cdHint=st&&typeof st.cooldown==='number'&&st.cooldown>0?('冷却 '+st.cooldown+' 首后平滑回归，同歌手防扎堆'):'过冷却间隔后平滑回归抽样，同歌手防扎堆';
+      drawRow(p2+rowH,'智能随机策略',curStrategy==='free'?cdHint:'整轮全覆盖，跨轮边界自动防近距重复与同歌手扎堆',seg2W);
       drawSegRow(detailX+detailW-pad-seg2W,p2+rowH+Math.round((rowH-segH)/2),seg2W,segH,[
         {label:'整轮不重复',val:'round',act:'shuffle-strategy'},{label:'自由偏好',val:'free',act:'shuffle-strategy'}
       ],curStrategy,'seg-strategy');
