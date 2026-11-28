@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <deque>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ss {
@@ -171,6 +173,82 @@ double read_coordinate(const nlohmann::json& object, const char* key) {
 
 double similarity(const Track& a, const Track& b) { return combined(a, b, nullptr); }
 
+std::size_t cooldown_size(std::size_t total) {
+    if (total <= 1) return 0;
+    const std::size_t cap = std::min<std::size_t>(15, std::max<std::size_t>(1, total / 2));
+    return std::min(total - 1, cap);
+}
+
+std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed,
+                                    const std::vector<std::string>& cooldown, const std::map<std::string, int>& recent,
+                                    std::size_t count, const Track* anchor) {
+    const auto items = canonical(tracks);
+    if (items.empty() || count == 0) return {};
+    std::unordered_map<std::string, std::size_t> by_id;
+    by_id.reserve(items.size());
+    for (std::size_t i = 0; i < items.size(); ++i) by_id.emplace(items[i]->id, i);
+    auto acoustic_items = items;
+    if (anchor && !by_id.count(anchor->id)) acoustic_items.push_back(anchor);
+    p = normalized(p);
+    if (p.y != 0 && !has_style_evidence(acoustic_items)) p.y = 0;
+    std::mt19937_64 rng(seed);
+    const auto frequencies = frequency_scores(items, recent);
+    const auto corpus = p.y != 0 ? scales(acoustic_items) : Corpus{};
+    const std::size_t limit = cooldown_size(items.size());
+
+    std::deque<std::string> window;
+    auto push_window = [&](const std::string& id) {
+        if (limit == 0 || !by_id.count(id)) return;
+        auto it = std::find(window.begin(), window.end(), id);
+        if (it != window.end()) window.erase(it);
+        window.push_back(id);
+        while (window.size() > limit) window.pop_front();
+    };
+    for (const auto& id : cooldown) push_window(id);
+    if (anchor) push_window(anchor->id);
+
+    const Track* previous = anchor;
+    if (!previous && !window.empty()) {
+        auto it = by_id.find(window.back());
+        if (it != by_id.end()) previous = items[it->second];
+    }
+
+    std::vector<std::string> result;
+    result.reserve(count);
+    std::vector<std::size_t> candidates;
+    std::vector<double> weights;
+    candidates.reserve(items.size());
+    weights.reserve(items.size());
+    for (std::size_t step = 0; step < count; ++step) {
+        std::unordered_set<std::string> blocked(window.begin(), window.end());
+        candidates.clear();
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (!blocked.count(items[i]->id)) candidates.push_back(i);
+        if (candidates.empty()) {
+            candidates.resize(items.size());
+            std::iota(candidates.begin(), candidates.end(), 0);
+        }
+        weights.resize(candidates.size());
+        double total = 0;
+        for (std::size_t c = 0; c < candidates.size(); ++c) {
+            const auto i = candidates[c];
+            const double style = (p.y != 0 && previous) ? combined(*previous, *items[i], &corpus) : unknown;
+            const double exponent = 2.5 * p.x * frequencies[i] - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
+            total += weights[c] = std::exp(exponent);
+        }
+        double target = uniform(rng) * total;
+        std::size_t selected = candidates.size() - 1;
+        for (std::size_t c = 0; c < candidates.size(); ++c) {
+            target -= weights[c];
+            if (target < 0) { selected = c; break; }
+        }
+        previous = items[candidates[selected]];
+        result.push_back(previous->id);
+        push_window(previous->id);
+    }
+    return result;
+}
+
 std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64_t seed,
                              const std::string& reference, const std::map<std::string, int>& recent, const Track* anchor) {
     const auto items = canonical(tracks);
@@ -266,6 +344,20 @@ void consume(Round& round, const std::string& id) {
     const std::string chosen = id; // The caller may pass round.remaining.front().
     round.remaining.erase(std::remove(round.remaining.begin(), round.remaining.end(), chosen), round.remaining.end());
     if (std::find(round.seen.begin(), round.seen.end(), chosen) == round.seen.end()) round.seen.push_back(chosen);
+    round.last = chosen;
+}
+
+void consume_free(Round& round, const std::string& id, std::size_t cooldown_limit) {
+    if (id.empty()) return;
+    const std::string chosen = id;
+    auto rem = std::find(round.remaining.begin(), round.remaining.end(), chosen);
+    if (rem != round.remaining.end()) round.remaining.erase(rem);
+    auto seen = std::find(round.seen.begin(), round.seen.end(), chosen);
+    if (seen != round.seen.end()) round.seen.erase(seen);
+    round.seen.push_back(chosen);
+    const std::size_t keep = std::max<std::size_t>(cooldown_limit, 32);
+    if (round.seen.size() > keep)
+        round.seen.erase(round.seen.begin(), round.seen.begin() + static_cast<std::ptrdiff_t>(round.seen.size() - keep));
     round.last = chosen;
 }
 

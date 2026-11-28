@@ -19,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <deque>
 #include <chrono>
 #include <random>
@@ -98,7 +99,7 @@ public:
 
     bool enabled=true,scanPaused=false,changed=true,dirty=false,quitting=false,inside=false;
     uint64_t revision=1,uiOpen=0,scanRevision=0,uiLayoutReset=0;
-    std::string source,lastRequest,error,nowId;
+    std::string source,lastRequest,error,nowId,shuffleStrategy="round";
     std::map<std::string,ss::Round> rounds;
     std::set<std::string> temporarySources;
     std::map<std::string,std::vector<int64_t>> recent;
@@ -153,7 +154,7 @@ public:
     Clock::time_point clock=Clock::now(),lastScan=Clock::now()-std::chrono::seconds(30),lastPublish=Clock::now();
     Engine():play_callback_impl_base(flag_on_playback_starting|flag_on_playback_new_track|flag_on_playback_stop|flag_on_playback_seek|flag_on_playback_pause),playlist_callback_impl_base(playlist_callback::flag_on_items_added|playlist_callback::flag_on_items_removed|playlist_callback::flag_on_items_reordered|playlist_callback::flag_on_playlist_renamed|playlist_callback::flag_on_playlists_removed|playlist_callback::flag_on_playback_order_changed){
         root=local_path(core_api::get_profile_path())/L"smartshuffle";fs::create_directories(root);
-        try{auto j=readjson(root/L"store.json");if(j.value("version",1)==1){temporarySources=j.value("temporary_sources",decltype(temporarySources){});lifetime=j.value("lifetime",decltype(lifetime){});roundAudio=j.value("round_audio",decltype(roundAudio){});enabled=j.value("enabled",true);source=j.value("source",std::string{});rounds=j.value("rounds",decltype(rounds){});recent=j.value("recent",decltype(recent){});scanPaused=j.value("scanPaused",false);}}catch(const std::exception& e){error=std::string("恢复轮次失败，已保留原文件：")+e.what();}
+        try{auto j=readjson(root/L"store.json");if(j.value("version",1)==1){temporarySources=j.value("temporary_sources",decltype(temporarySources){});lifetime=j.value("lifetime",decltype(lifetime){});roundAudio=j.value("round_audio",decltype(roundAudio){});enabled=j.value("enabled",true);auto strat=j.value("shuffle_strategy",std::string("round"));shuffleStrategy=strat=="free"?"free":"round";source=j.value("source",std::string{});rounds=j.value("rounds",decltype(rounds){});recent=j.value("recent",decltype(recent){});scanPaused=j.value("scanPaused",false);}}catch(const std::exception& e){error=std::string("恢复轮次失败，已保留原文件：")+e.what();}
         try{auto j=readjson(root/L"features.json");if(j.is_object())cache=std::move(j);}catch(...){error="音频特征缓存无法读取，将重新分析";}
         lyrics=std::make_unique<native_ss::LyricsHost>();
         try{if(readjson(root/L"store.json").value("appearance",std::string("light"))=="dark")themeAppearance="dark";}catch(...){}
@@ -273,7 +274,38 @@ public:
     std::string source_name(){auto p=index_of_source();pfc::string8 s;if(p!=~size_t(0))playlist_manager::get()->playlist_get_name(p,s);return s.c_str();}
     bool internal(size_t p){pfc::string8 n;return p!=~size_t(0)&&playlist_manager::get()->playlist_get_name(p,n)&&n==Managed;}
     ss::Round& round(){return rounds[source];}
-    void next_round(){ss::begin_round(round(),tracks,seed(),recent_counts());roundAudio[source]=false;}
+    bool free_mode() const {return shuffleStrategy=="free";}
+    size_t free_lookahead() const {return tracks.empty()?0:(tracks.size()==1?1:size_t(24));}
+    std::vector<std::string> free_cooldown(const std::vector<std::string>& extra={}) const {
+        std::vector<std::string> history;
+        if(!source.empty()){
+            auto it=rounds.find(source);
+            if(it!=rounds.end())history=it->second.seen;
+        }
+        if(!nowId.empty()&&(history.empty()||history.back()!=nowId))history.push_back(nowId);
+        history.insert(history.end(),extra.begin(),extra.end());
+        return history;
+    }
+    const ss::Track* track_by_id(const std::string& id) const {
+        if(id.empty())return nullptr;
+        for(const auto& t:tracks)if(t.id==id)return &t;
+        return nullptr;
+    }
+    void topup_free(bool reset=false){
+        if(!free_mode()||source.empty()||tracks.empty())return;
+        auto& r=round();
+        r.remaining.erase(std::remove_if(r.remaining.begin(),r.remaining.end(),[&](const auto& id){return !handles.count(id);}),r.remaining.end());
+        if(reset)r.remaining.clear();
+        const auto target=free_lookahead();
+        if(r.remaining.size()>=target)return;
+        const ss::Track* anchor=!r.remaining.empty()?track_by_id(r.remaining.back()):track_by_id(!nowId.empty()?nowId:r.last);
+        auto more=ss::order_free(tracks,r.preference,seed(),free_cooldown(r.remaining),recent_counts(),target-r.remaining.size(),anchor);
+        r.remaining.insert(r.remaining.end(),more.begin(),more.end());
+    }
+    void next_round(){
+        if(free_mode()){topup_free(true);roundAudio[source]=false;return;}
+        ss::begin_round(round(),tracks,seed(),recent_counts());roundAudio[source]=false;
+    }
     std::map<std::string,int> recent_counts(){std::map<std::string,int> counts;int64_t cutoff=epoch()-30*86400;for(auto& [id,times]:recent){times.erase(std::remove_if(times.begin(),times.end(),[&](int64_t t){return t<cutoff;}),times.end());counts[id]=int(times.size());}return counts;}
     ss::Track describe(metadb_handle_ptr h){
         ss::Track t;t.id=idof(h);file_info_impl info;
@@ -288,19 +320,19 @@ public:
         auto pi=index_of_source();tracks.clear();handles.clear();if(pi==~size_t(0))return;
         metadb_handle_list list;playlist_manager::get()->playlist_get_all_items(pi,list);
         for(auto& h:list){auto id=idof(h);if(handles.count(id))continue;handles[id]=h;tracks.push_back(describe(h));}
-        ss::reconcile(round(),tracks,seed(),recent_counts());
+        if(free_mode())topup_free(false);else ss::reconcile(round(),tracks,seed(),recent_counts());
     }
     void select_source(size_t pi){auto pm=playlist_manager_v5::get();if(pi>=pm->get_playlist_count()||internal(pi))return;source=guidstr(pm->playlist_get_guid(pi));pfc::string8 name;pm->playlist_get_name(pi,name);if(temporary_source_name(name))temporarySources.insert(source);refresh();lastScan=Clock::now()-std::chrono::seconds(30);changed=true;}
     std::vector<ss::Track> remaining_tracks(){std::set<std::string> ids(round().remaining.begin(),round().remaining.end());std::vector<ss::Track> ret;for(auto& t:tracks)if(ids.count(t.id))ret.push_back(t);return ret;}
     json track_json(const std::string& id){auto it=std::find_if(tracks.begin(),tracks.end(),[&](const ss::Track& t){return t.id==id;});if(it!=tracks.end())return {{"id",id},{"title",it->title},{"artist",it->artist},{"duration",it->duration},{"analyzed",!it->features.empty()}};return {{"id",id},{"title",id},{"artist",""}};}
     json list_json(const std::vector<std::string>& ids,size_t limit=SIZE_MAX){json a=json::array();for(size_t i=0;i<ids.size()&&i<limit;++i)a.push_back(track_json(ids[i]));return a;}
-    void save(){try{writejson(root/L"store.json",{{"version",1},{"enabled",enabled},{"source",source},{"rounds",rounds},{"temporary_sources",temporarySources},{"layout_reset",uiLayoutReset},{"recent",recent},{"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance}});}catch(const std::exception& e){error=e.what();}}
+    void save(){try{writejson(root/L"store.json",{{"version",1},{"enabled",enabled},{"shuffle_strategy",shuffleStrategy},{"source",source},{"rounds",rounds},{"temporary_sources",temporarySources},{"layout_reset",uiLayoutReset},{"recent",recent},{"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance}});}catch(const std::exception& e){error=e.what();}}
     json dialog_state(){
-        json j={{"component",SS_VERSION},{"revision",revision},{"preview_pending",previewDirty||previewWork.valid()},{"point",source.empty()?ss::Point{}:round().preference},{"update",updater->status()}};
+        json j={{"component",SS_VERSION},{"revision",revision},{"preview_pending",previewDirty||previewWork.valid()},{"shuffle_strategy",shuffleStrategy},{"cooldown",ss::cooldown_size(tracks.size())},{"point",source.empty()?ss::Point{}:round().preference},{"update",updater->status()}};
         j["preview"]=preview?json{{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)}}:json(nullptr);return j;
     }
     json snapshot(){
-        json j={{"version",1},{"pid",GetCurrentProcessId()},{"component",SS_VERSION},{"revision",revision},{"request_id",lastRequest},{"enabled",enabled},{"source",source},{"source_name",source_name()},{"ui_open",uiOpen},{"error",error},{"response",response},{"managed_playlist",Managed}};
+        json j={{"version",1},{"pid",GetCurrentProcessId()},{"component",SS_VERSION},{"revision",revision},{"request_id",lastRequest},{"enabled",enabled},{"shuffle_strategy",shuffleStrategy},{"cooldown",ss::cooldown_size(tracks.size())},{"source",source},{"source_name",source_name()},{"ui_open",uiOpen},{"error",error},{"response",response},{"managed_playlist",Managed}};
         if(!source.empty()){j["point"]=round().preference;j["round"]=round().number;j["remaining_count"]=round().remaining.size();j["remaining"]=list_json(round().remaining);}
         else{j["point"]={{"x",0},{"y",0}};j["round"]=1;j["remaining_count"]=0;j["remaining"]=json::array();}
         j["ui_layout_reset"]=uiLayoutReset;j["preview_pending"]=previewDirty||previewWork.valid();j["seek_pending"]=pendingSeek.has_value();j["resume"]=resumeReady?lastTrack:json(nullptr);j["now_id"]=nowId;j["queue"]=json::array();
@@ -442,9 +474,14 @@ public:
         if(!e.queued&&!e.playlist.empty()&&e.playlist!=Managed&&e.playlist!=source){auto pi=playlist_manager_v5::get()->find_playlist_by_guid(parseguid(e.playlist));select_source(pi);}
         if(source.empty()){changed=true;return;}
         if(!e.historyReplay&&handles.count(nowId)){
+            const auto consume_one=[&](const std::string& id){
+                if(free_mode())ss::consume_free(round(),id,ss::cooldown_size(tracks.size()));
+                else ss::consume(round(),id);
+            };
             // Items bypassed by the host decoder in the managed sequence were attempted failures.
-            if(e.playlist==Managed&&!e.queued&&(e.command==play_control::track_command_next||e.command==play_control::track_command_default)){auto it=std::find(round().remaining.begin(),round().remaining.end(),nowId);if(it!=round().remaining.end()){std::vector<std::string> skipped(round().remaining.begin(),it);for(auto& id:skipped)ss::consume(round(),id);}}
-            ss::consume(round(),nowId);
+            if(e.playlist==Managed&&!e.queued&&(e.command==play_control::track_command_next||e.command==play_control::track_command_default)){auto it=std::find(round().remaining.begin(),round().remaining.end(),nowId);if(it!=round().remaining.end()){std::vector<std::string> skipped(round().remaining.begin(),it);for(auto& id:skipped)consume_one(id);}}
+            consume_one(nowId);
+            if(free_mode())topup_free(false);
         }
         invalidate();rebuild();
     }
@@ -467,12 +504,19 @@ public:
         }
         if(previewDirty && preview && !previewWork.valid()){
             Preview p=*preview;p.token=std::to_string(p.seed)+":"+std::to_string(revision)+":"+std::to_string(seed());
-            auto candidates=remaining_tracks();std::optional<ss::Track> anchor;
+            const bool free=free_mode();
+            auto candidates=free?tracks:remaining_tracks();std::optional<ss::Track> anchor;
             for(auto& t:tracks)if(t.id==nowId){anchor=t;break;}
-            auto counts=recent_counts();previewDirty=false;
-            previewWork=std::async(std::launch::async,[p,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts)]()mutable{
-                p.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
-                if(anchor&&p.order.size()>1&&p.order.front()==anchor->id)std::swap(p.order[0],p.order[1]);
+            auto counts=recent_counts();auto cooldown=free?free_cooldown():std::vector<std::string>{};
+            const auto lookahead=free?free_lookahead():size_t(0);
+            previewDirty=false;
+            previewWork=std::async(std::launch::async,[p,free,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts),cooldown=std::move(cooldown),lookahead]()mutable{
+                if(free){
+                    p.order=ss::order_free(candidates,p.point,p.seed,cooldown,counts,lookahead,anchor?&*anchor:nullptr);
+                }else{
+                    p.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
+                    if(anchor&&p.order.size()>1&&p.order.front()==anchor->id)std::swap(p.order[0],p.order[1]);
+                }
                 return p;
             });
         }
@@ -790,7 +834,7 @@ public:
                 if(index++<8)++first[bucket];
             }
             const auto pending=round().remaining.size();
-            result["progress"]={{"source",source_name()},{"total",tracks.size()},
+            result["progress"]={{"source",source_name()},{"strategy",shuffleStrategy},{"cooldown",ss::cooldown_size(tracks.size())},{"total",tracks.size()},
                 {"attempted",tracks.size()-std::min(tracks.size(),pending)},{"remaining",pending},
                 {"point",round().preference},{"first",first},{"distribution",remaining}};
         }
@@ -865,6 +909,25 @@ public:
         else if(op=="restart"){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());if(!source.empty()){next_round();if(!nowId.empty())ss::consume(round(),nowId);invalidate();rebuild();}}
         else if(op=="enable"){enabled=req.value("enabled",true);if(enabled){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());rebuild();}else remove_owned_queue();invalidate();}
         else if(op=="playback_mode")set_mode(req.value("mode",std::string("smart"))=="smart",req.value("order",size_t(0)));
+        else if(op=="shuffle_strategy"){
+            auto strat=req.at("strategy").get<std::string>();
+            if(strat!="round"&&strat!="free")throw std::runtime_error("未知的随机策略");
+            if(shuffleStrategy!=strat){
+                shuffleStrategy=strat;
+                if(!source.empty()&&!tracks.empty()){
+                    if(free_mode())topup_free(true);
+                    else{
+                        std::unordered_set<std::string> seenSet(round().seen.begin(),round().seen.end()),used;
+                        auto& rem=round().remaining;
+                        rem.erase(std::remove_if(rem.begin(),rem.end(),[&](const auto& id){return seenSet.count(id)||!used.insert(id).second;}),rem.end());
+                        ss::reconcile(round(),tracks,seed(),recent_counts());
+                        if(rem.empty())next_round();
+                    }
+                }
+                invalidate();rebuild();
+            }
+            response["shuffle_strategy"]=shuffleStrategy;
+        }
         else if(op=="scan_pause"){scanPaused=req.value("paused",!scanPaused);scanner->pause(scanPaused);save();}
         else if(op=="playlist_reorder"){
             auto pm=playlist_manager_v5::get();auto expected=req.at("expected").get<std::vector<std::string>>();

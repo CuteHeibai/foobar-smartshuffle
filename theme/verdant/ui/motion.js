@@ -71,7 +71,7 @@ function ssPreferenceCacheKey(){
   var hot=-1;if(typeof SS_HB!=='undefined')for(var i=0;i<SS_HB.length;i++){var b=SS_HB[i];if(mx>=b.x0&&mx<=b.x1&&my>=b.y0&&my<=b.y1){hot=i;break;}}
   var state=ssState||{};
   var withPreview=typeof ssGeometry==='function'&&ssGeometry(W,H).withPreview;
-  return JSON.stringify([W,H,withPreview,typeof SS_APPEARANCE==='undefined'?'dark':SS_APPEARANCE,ssPreferenceLabel(),ssApplyId,ssError,ssMessage,state.error,state.source,state.preview_pending,ssReady(),state.preview&&state.preview.tracks,hot]);
+  return JSON.stringify([W,H,withPreview,typeof SS_APPEARANCE==='undefined'?'dark':SS_APPEARANCE,ssPreferenceLabel(),state.shuffle_strategy,ssApplyId,ssError,ssMessage,state.error,state.source,state.preview_pending,ssReady(),state.preview&&state.preview.tracks,hot]);
 }
 function ssPaintModal(gr,forceFull){
   if(!fsMode&&(!ssModalImage||ssModalImageW!==W||ssModalImageH!==H)){

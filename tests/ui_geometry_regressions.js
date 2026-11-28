@@ -194,7 +194,7 @@ test('random preferences center the controls in the compact state and expand for
  assert.ok(compact.w<=560&&Math.abs(compact.grid.x+compact.grid.size/2-c.W/2)<=1);
  assert.ok(labels.includes('播放歌单后即可生成预览'));
  assert.ok(!labels.includes('—')&&!labels.includes('正在等待预览…'));
- assert.deepEqual(Array.from(c.SS_HB,b=>b.act),['balanced','familiar','explore','cancel','apply']);
+ assert.deepEqual(Array.from(c.SS_HB,b=>b.act),['strategy-round','strategy-free','balanced','familiar','explore','cancel','apply']);
  assert.equal(c.SS_HB.find(b=>b.act==='apply').enabled,false);
  labels.length=0;c.ssState.preview={tracks:[{title:'one'},{title:'two'}]};
  c.ssDragging=true;assert.equal(c.ssGeometry(c.W,c.H).w,compact.w,'incoming results must not move the grid under the pointer');

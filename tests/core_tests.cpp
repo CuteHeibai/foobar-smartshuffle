@@ -214,6 +214,31 @@ void large_round_no_replacement() {
     tracks.resize(300); for (std::size_t i = 0; i < tracks.size(); ++i) tracks[i].features = {double(i), double(i % 5)};
     permutation(ss::order(tracks, {.2, -.4}, 2, "0", {}), 300);
 }
+void free_mode_cooldown_and_preference_sampling() {
+    CHECK(ss::cooldown_size(0) == 0 && ss::cooldown_size(1) == 0 && ss::cooldown_size(2) == 1);
+    CHECK(ss::cooldown_size(10) == 5 && ss::cooldown_size(20) == 10 && ss::cooldown_size(30) == 15 && ss::cooldown_size(500) == 15);
+    std::vector<ss::Track> tracks;
+    for (int i = 0; i < 40; ++i) tracks.push_back(track("t" + std::to_string(i), i == 0 ? 500 : 1));
+    // Verify strict cooldown window of 15: no track repeats within 15 positions
+    const auto seq = ss::order_free(tracks, {1, 0}, 77, {"t0", "t1"}, {}, 60);
+    CHECK(seq.size() == 60);
+    // Neither t0 nor t1 can appear within the remaining cooldown slots at start
+    for (std::size_t i = 0; i < 14; ++i) CHECK(seq[i] != "t0" && seq[i] != "t1");
+    for (std::size_t i = 0; i < seq.size(); ++i) {
+        for (std::size_t j = 1; j <= 15 && i + j < seq.size(); ++j)
+            CHECK(seq[i] != seq[i + j]);
+    }
+    // High-frequency favorite t0 MUST reappear multiple times inside 60 plays (doesn't wait for all 40 songs)
+    int t0_hits = 0;
+    for (const auto& id : seq) if (id == "t0") ++t0_hits;
+    CHECK(t0_hits >= 2);
+    // consume_free removes only the first occurrence and updates MRU cooldown tail
+    ss::Round r; r.remaining = {"t0", "t2", "t0"}; r.seen = {"t1", "t0"};
+    ss::consume_free(r, "t0", 15);
+    CHECK(r.remaining == (std::vector<std::string>{"t2", "t0"}));
+    CHECK(r.seen == (std::vector<std::string>{"t1", "t0"}));
+    CHECK(r.last == "t0");
+}
 }
 int main() {
     const std::pair<const char*, void(*)()> tests[]{
@@ -232,7 +257,8 @@ int main() {
         {"weighted additions", newly_added_tracks_receive_weighted_positions},
         {"round boundary", round_boundary_and_exhaustion},
         {"JSON restart/corruption", json_restart_and_corruption},
-        {"large permutations", large_round_no_replacement}
+        {"large permutations", large_round_no_replacement},
+        {"free mode cooldown & preference sampling", free_mode_cooldown_and_preference_sampling}
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {

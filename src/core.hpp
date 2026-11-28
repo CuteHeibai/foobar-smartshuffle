@@ -12,11 +12,14 @@ struct Point { double x = 0, y = 0; };
 struct Round { uint64_t number = 1; Point preference; std::vector<std::string> remaining, seen; std::string last; };
 // Optional anchor is a nonselectable first reference, also used for audio scaling.
 // Only tracks supplies candidates and frequency ranks; anchor overrides reference.
+std::size_t cooldown_size(std::size_t total);
 std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::string& reference, const std::map<std::string, int>& recent, const Track* anchor = nullptr);
+std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::vector<std::string>& cooldown, const std::map<std::string, int>& recent, std::size_t count, const Track* anchor = nullptr);
 void reconcile(Round& round, const std::vector<Track>& tracks, uint64_t seed, const std::map<std::string, int>& recent);
 // Fresh Round starts at 1 via reconcile; begin_round advances to the next round.
 void begin_round(Round& round, const std::vector<Track>& tracks, uint64_t seed, const std::map<std::string, int>& recent);
 void consume(Round& round, const std::string& id);
+void consume_free(Round& round, const std::string& id, std::size_t cooldown_limit);
 double similarity(const Track&, const Track&);
 void to_json(nlohmann::json&, const Point&);
 void from_json(const nlohmann::json&, Point&);

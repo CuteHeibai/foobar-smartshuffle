@@ -22,7 +22,7 @@ function context(){
     gdi:{Font:(Name,Size,Style)=>({Name,Size,Style:Style||0,Height:Math.ceil(Size*1.3)}),CreateImage:(Width,Height)=>({Width,Height,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){},ApplyMask(){}}),LoadSVG:()=>null},
     plman:{ActivePlaylist:0,PlaylistCount:0},
     UIWizard:null,
-    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.23',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.24'}}},
+    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.24',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.24'}}},
     ssSend:(op,payload)=>{sent.push({op,payload});return sent.length;},
     ssSetAppearance:mode=>{sent.push({op:'theme_appearance',payload:{mode}});},
     repaintAll(){},repaintMain(){},applyCaption(){},applyKeyMode(){},
@@ -361,6 +361,39 @@ test('Mac traffic-light symbols match circle parity across DPI scales and cold-s
   s.ssPersonalNow('favorites');
   assert.equal(sent.at(-1).op,'personal_set');
   assert.deepEqual(Array.from(sent.at(-1).tracks),['file://song.flac|0']);
+});
+
+test('shuffle strategy toggle works in both Settings Playback tab and 2D Preference modal',()=>{
+  const {c,load}=context();
+  const sent=[];
+  c.ssSend=(op,args)=>sent.push({op,...args});
+  c.ssState.shuffle_strategy='round';c.ssState.cooldown=15;
+  load('views/settings.js');
+  c.ssOpenSettings(false);
+  c.ssSettingsTab='playback';
+  c.drawSettings(graphics(),{x:260,y:40,w:980,h:700});
+  const freeSeg=c.HB_SETTINGS.find(b=>b.act==='shuffle-strategy'&&b.val==='free');
+  assert.ok(freeSeg,'Settings Playback tab exposes 自由偏好 strategy toggle');
+  c.ssSettingsClick((freeSeg.x0+freeSeg.x1)/2,(freeSeg.y0+freeSeg.y1)/2);
+  assert.deepEqual(sent.at(-1),{op:'shuffle_strategy',strategy:'free'});
+
+  // 2D Preference modal exposes the same strategy toggle
+  const m=context(),mc=m.c,mSent=[];
+  Object.assign(mc,{
+    W:1100,H:760,ssModal:true,ssDraft:{x:0,y:0},ssApplyId:'',ssError:'',ssMessage:'',ssDragging:false,
+    ssState:{source:'pl-1',shuffle_strategy:'round',cooldown:15,preview:{token:'t1',point:{x:0,y:0},tracks:[{title:'壱雫空',artist:'MyGO!!!!!'}]}},
+    ssSend:(op,args)=>mSent.push({op,...args}),ssReady:()=>true,ssTrailSamples:()=>[],ssRepaintPreference(){},ssDropModalImage(){},
+    ssMapPoint:()=>({x:0,y:0}),ssSetDraft(){},ssApply(){},ssCancel(){},
+    hit:(list,x,y)=>list.find(b=>x>=b.x0&&x<b.x1&&y>=b.y0&&y<b.y1)
+  });
+  m.load('views/preference.js');
+  mc.drawPreference(graphics(),true);
+  const modalFree=mc.SS_HB.find(b=>b.act==='strategy-free');
+  const modalRound=mc.SS_HB.find(b=>b.act==='strategy-round');
+  assert.ok(modalFree&&modalRound,'Preference modal exposes both 整轮不重复 and 自由偏好 toggles');
+  mc.ssPointerUp((modalFree.x0+modalFree.x1)/2,(modalFree.y0+modalFree.y1)/2);
+  assert.deepEqual(mSent.at(-1),{op:'shuffle_strategy',strategy:'free'});
+  assert.equal(mc.ssState.shuffle_strategy,'free');
 });
 
 console.log(passed+' passed, '+failed+' failed');

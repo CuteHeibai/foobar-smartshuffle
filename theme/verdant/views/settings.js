@@ -158,6 +158,7 @@ function ssSettingsLiveSegVal(animKey){
   if(animKey==='seg-wheel'){var w=typeof WHEEL_PX==='number'?WHEEL_PX:72;return w<=56?48:(w>=90?108:72);}
   if(animKey==='seg-ceil'){var c=typeof VOL_CEIL==='number'?VOL_CEIL:0;return c<=-9?-12:(c<=-3?-6:0);}
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
+  if(animKey==='seg-strategy')return ssSettingsResolve('seg-strategy',st.shuffle_strategy==='free'?'free':'round');
   var raw=st.enabled?'smart':String(typeof st.native_order==='number'?st.native_order:0);
   return ssSettingsResolve('seg-mode',raw);
 }
@@ -451,6 +452,7 @@ function drawSettings(gr,r){
   var wheelBucket=ssSettingsLiveSegVal('seg-wheel');
   var ceilBucket=ssSettingsLiveSegVal('seg-ceil');
   var curMode=ssSettingsLiveSegVal('seg-mode');
+  var curStrategy=ssSettingsLiveSegVal('seg-strategy');
   var phase=upd.phase||'',busy=phase==='downloading'||phase==='installing',checking=!!upd.checking;
   var autoUpdate=ssSettingsLiveToggleVal('sw-auto');
   var downloaded=Number(upd.downloaded)||0,total=Math.max(1,Number(upd.total)||1),frac=Math.max(0,Math.min(1,downloaded/total));
@@ -458,11 +460,11 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.23')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.24')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
-  var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(376*s):Math.round(270*s);
+  var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(442*s):Math.round(270*s);
   SS_SETTINGS_MAX=Math.max(0,estH-viewH);
   ssSettingsScroll=clampPx(ssSettingsScroll,SS_SETTINGS_MAX);
   ssSettingsScrollT=clampPx(ssSettingsScrollT,SS_SETTINGS_MAX);
@@ -552,7 +554,7 @@ function drawSettings(gr,r){
         {label:'0 dB',val:0,act:'vol-ceil'},{label:'-6 dB',val:-6,act:'vol-ceil'},{label:'-12 dB',val:-12,act:'vol-ceil'}
       ],ceilBucket,'seg-ceil');
 
-      var p2=drawGroupBox(rowH*2);
+      var p2=drawGroupBox(rowH*3);
       var seg4W=Math.min(Math.round(256*s),Math.max(Math.round(182*s),Math.floor(detailW*.49)));
       drawRow(p2,'播放模式','切换智能随机或顺序与循环模式',seg4W);
       drawSegRow(detailX+detailW-pad-seg4W,p2+Math.round((rowH-segH)/2),seg4W,segH,[
@@ -560,9 +562,16 @@ function drawSettings(gr,r){
         {label:'列表循环',val:'1',act:'playback-mode'},{label:'单曲',val:'2',act:'playback-mode'}
       ],curMode,'seg-mode');
       drawSep(p2+rowH);
+      var seg2W=Math.min(Math.round(186*s),Math.max(Math.round(148*s),Math.floor(detailW*.36)));
+      var cdHint=st&&typeof st.cooldown==='number'&&st.cooldown>0?('过 '+st.cooldown+' 首冷却后按偏好再次抽样'):'不强制播完一整轮，过冷却间隔后按偏好再次抽样';
+      drawRow(p2+rowH,'智能随机策略',curStrategy==='free'?cdHint:'完整播完一轮后重新洗牌，或切为自由偏好抽样',seg2W);
+      drawSegRow(detailX+detailW-pad-seg2W,p2+rowH+Math.round((rowH-segH)/2),seg2W,segH,[
+        {label:'整轮不重复',val:'round',act:'shuffle-strategy'},{label:'自由偏好',val:'free',act:'shuffle-strategy'}
+      ],curStrategy,'seg-strategy');
+      drawSep(p2+rowH*2);
       var prefW=Math.round(112*s);
-      drawRow(p2+rowH,'二维随机偏好','调节常听/少听与风格相似/跳跃权重',prefW);
-      drawBtnRow(detailX+detailW-pad-prefW,p2+rowH+Math.round((rowH-btnH)/2),prefW,btnH,'调整偏好…',false,false,'open-preference');
+      drawRow(p2+rowH*2,'二维随机偏好','调节常听/少听与风格相似/跳跃权重',prefW);
+      drawBtnRow(detailX+detailW-pad-prefW,p2+rowH*2+Math.round((rowH-btnH)/2),prefW,btnH,'调整偏好…',false,false,'open-preference');
     }else if(ssSettingsTab==='personal'){
       tL(g,'个人与统计',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
@@ -687,6 +696,11 @@ function ssSettingsClick(x,y){
     ssSettingsSetPending('seg-mode',String(b.val));
     if(b.val==='smart')ssSend('playback_mode',{mode:'smart'});
     else ssSend('playback_mode',{mode:'native',order:Number(b.val)||0});
+    if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();return true;
+  }
+  if(b.act==='shuffle-strategy'){
+    ssSettingsSetPending('seg-strategy',String(b.val));
+    ssSend('shuffle_strategy',{strategy:String(b.val)});
     if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();return true;
   }
   if(b.act==='open-preference'){

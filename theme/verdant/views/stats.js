@@ -262,13 +262,14 @@ function drawStats(gr,r){
       ssFillContinuousRect(g,x,cy,w,ch,rLg,rLg,COL.elev);
       if(typeof strokeRound==='function')strokeRound(g,x,cy,w,ch,rLg,1,COL.line);
       if(blk.kind==='coverage'){
+        var freeStrat=q.strategy==='free';
         tL(g,'播放来源 · '+(isHiddenPl(q.source)?'临时歌曲列表':q.source),FONT.plSub,COL.text2,x+cp,cy+Math.round(12*s),w-cp*2,Math.round(20*s));
-        tL(g,'本轮覆盖 '+pct+'%',FONT.sect2,COL.text,x+cp,cy+Math.round(34*s),Math.round(180*s),Math.round(26*s));
-        rightText(g,q.attempted+' / '+q.total+' 首已尝试 · 剩余 '+q.remaining+' 首',FONT.plSub,COL.text2,x+cp+Math.round(160*s),cy+Math.round(38*s),w-cp*2-Math.round(160*s),Math.round(20*s));
+        tL(g,freeStrat?'自由偏好模式':('本轮覆盖 '+pct+'%'),FONT.sect2,COL.text,x+cp,cy+Math.round(34*s),Math.round(180*s),Math.round(26*s));
+        rightText(g,freeStrat?('冷却 '+(q.cooldown||15)+' 首内不重复 · 歌单共 '+q.total+' 首'):(q.attempted+' / '+q.total+' 首已尝试 · 剩余 '+q.remaining+' 首'),FONT.plSub,COL.text2,x+cp+Math.round(160*s),cy+Math.round(38*s),w-cp*2-Math.round(160*s),Math.round(20*s));
         var barY=cy+ch-Math.round(22*s),barH=Math.max(6,Math.round(7*s)),barW=w-cp*2;
         if(typeof ssFillCapsule==='function'){
           ssFillCapsule(g,x+cp,barY,barW,barH,COL.seekbg);
-          if(pct>0)ssFillCapsule(g,x+cp,barY,Math.max(barH,Math.round(barW*pct/100)),barH,COL.green);
+          if(freeStrat||pct>0)ssFillCapsule(g,x+cp,barY,Math.max(barH,Math.round(barW*(freeStrat?100:pct)/100)),barH,COL.green);
         }
       }else if(blk.kind==='pair'){
         tL(g,blk.title,FONT.plSub,COL.text2,x+cp,cy+Math.round(10*s),w-cp*2,Math.round(18*s));
