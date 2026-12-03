@@ -8,9 +8,24 @@ function ssPickedPlaylistGuids(info){
   if(!ssPickedPlaylists.has(info.guid))return [info.guid];
   return ssState.playlists.filter(function(p){return ssPickedPlaylists.has(p.guid);}).map(function(p){return p.guid;});
 }
+function ssDuplicatePlaylist(pl){
+  try{
+    var name=plman.GetPlaylistName(pl),items=plman.GetPlaylistItems(pl);
+    var copyIdx=plman.CreatePlaylist(plman.PlaylistCount,name+' (副本)');
+    if(items&&items.Count)plman.InsertPlaylistItems(copyIdx,0,items,false);
+    plman.ActivePlaylist=copyIdx;if(typeof revealPlaylist==='function')revealPlaylist(copyIdx);
+    firstRow=firstRowT=0;view='playlist';repaintAll();
+  }catch(e){}
+}
 function openPlaylistMenu(pl,x,y){
-  var items=[],name=plman.GetPlaylistName(pl);
-  var guids=ssPickedPlaylistGuids(ssPlaylistInfo(pl));
+  var items=[],name=plman.GetPlaylistName(pl),info=ssPlaylistInfo(pl);
+  var guids=ssPickedPlaylistGuids(info);
+  var isCurrentSource=!!(info&&typeof ssState!=='undefined'&&ssState&&ssState.source===info.guid);
+  if(info&&guids.length<=1){
+    items.push({label:'播放此歌单',primary:true,icon:'play',run:function(){if(typeof playPlaylist==='function')playPlaylist(pl);else ssSend('set_source',{playlist_guid:info.guid,play:true});}});
+    items.push({label:isCurrentSource?'当前已是后续播放来源':'设为后续播放来源（不打断当前曲）',disabled:isCurrentSource,checked:isCurrentSource,
+      run:function(){ssSend('set_source',{playlist_guid:info.guid,play:false});if(typeof ssSetRightPane==='function')ssSetRightPane('queue',true);repaintAll();}});
+  }
   if(guids.length)items.push({label:guids.length>1?'将 '+guids.length+' 张歌单排到待播队尾':'将歌单排到待播队尾',
     run:function(){
       guids.forEach(function(guid){ssPickedPlaylists.delete(guid);});
@@ -19,7 +34,8 @@ function openPlaylistMenu(pl,x,y){
     }},{separator:true});
   function addToPlaylist(add){firstRow=firstRowT=0;view='playlist';repaintAll();add(pl);}
   if(!plman.IsPlaylistLocked(pl))items.push({label:'添加文件…',run:function(){addToPlaylist(addFilesToPl);}},{label:'添加文件夹…',run:function(){addToPlaylist(addFolderToPl);}},{separator:true});
-  items.push({label:'重命名',run:function(){startRename(pl);}},{separator:true},
+  items.push({label:'重命名',run:function(){startRename(pl);}},
+    {label:'复制为新歌单',run:function(){ssDuplicatePlaylist(pl);}},{separator:true},
     {label:'删除歌单…',danger:true,run:function(){confirmDel={pl:pl,name:name};repaintAll();}});
   ssShowPopup(items,x,y,'',false,'context');
   var row=hit(HB_PL,x,y)||hit(HB_CARD,x,y);

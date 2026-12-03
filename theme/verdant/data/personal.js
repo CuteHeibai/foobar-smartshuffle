@@ -51,13 +51,14 @@ function ssPersonalFetchFlags(){
   var ids=ssPersonalWantedIDs.filter(function(id){return !ssPersonalFlags[id];});if(!ids.length)return;
   var id=ssSend('personal_flags',{tracks:ids});ssPersonalFlagFlight=id;ssPersonalRequests[id]={flags:true,revision:ssPersonalRevision,tracks:ids};
 }
-function ssPersonalPrefetchIndex(row){return row.personal?row.idx:row.songs?row.ti:row.displayIndex;}
+function ssPersonalPrefetchIndex(row){return (row.personal||row.smart)?row.idx:row.songs?row.ti:row.displayIndex;}
 function ssPersonalPrefetchRows(rows){
   if(!rows.length)return null;
-  var first=rows[0],last=rows[rows.length-1],source=null,order=null,key='',count=0,personal=ssIsPersonal(view);
+  var first=rows[0],last=rows[rows.length-1],source=null,order=null,key='',count=0,personal=ssIsPersonal(view),smart=view==='smart_collections';
   var low=ssPersonalPrefetchIndex(first),high=ssPersonalPrefetchIndex(last);
   if(typeof low!=='number'||typeof high!=='number')return null;
   if(personal){source=ssPersonal.items;count=source.length;key=view+':'+ssPersonal.offset;}
+  else if(smart){var activeCol=ssSmartCollectionById(ssSmartActiveId());source=activeCol&&activeCol.tracks||[];count=source.length;key='smart:'+ssSmartActiveId()+':'+ssSmartCollections.generated_at;}
   else if(view==='playlist'&&first.pl!==undefined){
     source=getItems(first.pl);order=getPlOrder(first.pl);count=order.length;key='playlist:'+first.pl;
   }else if(view==='songs'&&typeof songsTracks!=='undefined'&&songsTracks){source=songsTracks;count=source.length;key='songs';}
@@ -66,10 +67,10 @@ function ssPersonalPrefetchRows(rows){
   // Keep a 32-row buffer before a window transition; rebuilding only at its
   // edges avoids rereading SDK identities for every newly exposed song.
   var keep=cache&&cache.key===key&&cache.source===source&&cache.order===order&&cache.revision===ssPersonalRevision&&cache.count===count&&low>=cache.start&&high<cache.end;
-  if(keep&&(personal||(cache.start===0||low>=cache.start+32)&&(cache.end===count||high<cache.end-32)))return cache;
-  var start=personal?0:Math.max(0,Math.min(low-64,count-256)),end=Math.min(count,start+256),ids=[],byIndex=[];
+  if(keep&&((personal||smart)||(cache.start===0||low>=cache.start+32)&&(cache.end===count||high<cache.end-32)))return cache;
+  var start=(personal||smart)?0:Math.max(0,Math.min(low-64,count-256)),end=Math.min(count,start+256),ids=[],byIndex=[];
   for(var i=start;i<end;i++){
-    var entry=source[order?order[i]:i],id=personal?entry.id:entry?ssTrackID(view==='songs'?entry.h:entry):'';
+    var entry=source[order?order[i]:i],id=(personal||smart)?entry.id:entry?ssTrackID(view==='songs'?entry.h:entry):'';
     byIndex.push(id);if(id)ids.push(id);
   }
   cache={key:key,source:source,order:order,revision:ssPersonalRevision,count:count,start:start,end:end,ids:ssPersonalIDs(ids),byIndex:byIndex};
@@ -172,3 +173,110 @@ function ssPersonalPointerUp(x,y){
 }
 function ssPersonalNow(kind){var id=NP?ssTrackID(NP):(typeof ssResumeTrack==='function'&&ssResumeTrack()?ssResumeTrack().id:'');if(id)ssPersonalSet(kind,[id]);}
 function ssStopPersonal(){if(ssPersonalFlagTimer)window.ClearTimeout(ssPersonalFlagTimer);ssPersonalFlagTimer=0;ssPersonalPressed=null;ssPersonalHandles=Object.create(null);ssPersonalHandleSource=null;ssPersonalPrefetchCache=null;ssPersonalPrefetchIDs=[];ssPersonalWantedIDs=[];}
+
+/* ---- Dynamic Smart Collections (read-only computed views) ---- */
+var ssSmartCollections={
+  selected:'top_recent',mood:'energetic',loading:false,error:'',request:'',
+  generated_at:0,catalog_count:0,analyzed_count:0,collections:[],feedback:'',feedbackAt:0
+};
+var HB_SMART_ACTIONS=[],ssSmartPressed=null,ssSmartScroll=0,ssSmartScrollT=0,SS_SMART_MAX=0;
+function ssSmartActiveId(){
+  return ssSmartCollections.selected==='mood'?ssSmartCollections.mood:ssSmartCollections.selected;
+}
+function ssSmartCollectionById(id){
+  var list=ssSmartCollections.collections||[];
+  for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];
+  return null;
+}
+function ssOpenSmartCollections(id){
+  if(id==='energetic'||id==='chill'){ssSmartCollections.selected='mood';ssSmartCollections.mood=id;}
+  else if(id==='top_recent'||id==='forgotten_favorites'||id==='hidden_gems'||id==='mood'){ssSmartCollections.selected=id;}
+  view='smart_collections';ssSmartScroll=ssSmartScrollT=0;
+  ssReloadSmartCollections();
+}
+function ssReloadSmartCollections(){
+  if(ssSmartCollections.loading&&ssSmartCollections.request)return;
+  ssSmartCollections.loading=true;ssSmartCollections.error='';
+  ssSmartCollections.request=ssSend('smart_collections',{});
+  repaintAll();
+}
+function ssAcceptSmartCollections(done,s){
+  if(!done||done.op!=='smart_collections'||done.id!==ssSmartCollections.request)return;
+  ssSmartCollections.request='';ssSmartCollections.loading=false;
+  var resp=s&&s.response||{};
+  if(resp.ok===false||!resp.smart_collections){
+    ssSmartCollections.error=resp.message||'智能合集加载失败，请点击重试';
+    return;
+  }
+  var data=resp.smart_collections;
+  ssSmartCollections.error='';
+  ssSmartCollections.generated_at=Number(data.generated_at)||Date.now();
+  ssSmartCollections.catalog_count=Number(data.catalog_count)||0;
+  ssSmartCollections.analyzed_count=Number(data.analyzed_count)||0;
+  ssSmartCollections.collections=(Array.isArray(data.collections)?data.collections:[]).map(function(col){
+    var tracks=Array.isArray(col.tracks)?col.tracks:[];
+    return Object.assign({},col,{tracks:tracks,total:tracks.length});
+  });
+  ssPersonalPrefetchCache=null;
+}
+function ssPlaySmartCollection(id){
+  var colId=id==='mood'?ssSmartCollections.mood:(id||ssSmartActiveId());
+  var col=ssSmartCollectionById(colId);
+  var args={collection:colId};
+  if(col){
+    args.title=col.title;
+    if(col.tracks&&col.tracks.length){
+      var ids=[];
+      for(var i=0;i<col.tracks.length;i++)if(col.tracks[i]&&col.tracks[i].id)ids.push(col.tracks[i].id);
+      if(ids.length)args.tracks=ids;
+    }
+  }
+  ssSend('play_smart_collection',args);
+  if(typeof rightTab!=='undefined'&&typeof ssSetRightPane==='function'&&typeof ssRightOpen!=='undefined'&&!ssRightOpen)ssSetRightPane('queue',true);
+  repaintAll();
+  return true;
+}
+function ssQueueSmartCollection(id){
+  var colId=id==='mood'?ssSmartCollections.mood:(id||ssSmartActiveId());
+  var col=ssSmartCollectionById(colId);
+  if(!col||!col.tracks||!col.tracks.length)return false;
+  var ids=[];
+  for(var i=0;i<col.tracks.length;i++)if(col.tracks[i]&&col.tracks[i].id)ids.push(col.tracks[i].id);
+  if(!ids.length)return false;
+  ssSend('queue_add',{tracks:ids});
+  ssSmartCollections.feedback='已将 '+ids.length+' 首加入待播队列';
+  ssSmartCollections.feedbackAt=Date.now();
+  if(typeof rightTab!=='undefined')rightTab='queue';
+  repaintAll();
+  return true;
+}
+function ssSmartActionAt(x,y){
+  for(var i=HB_SMART_ACTIONS.length-1;i>=0;i--){
+    if(inRect(x,y,HB_SMART_ACTIONS[i]))return HB_SMART_ACTIONS[i];
+  }
+  return null;
+}
+function ssSmartPointerDown(x,y){
+  if(view!=='smart_collections')return false;
+  var act=ssSmartActionAt(x,y);
+  ssSmartPressed=act||null;
+  return !!ssSmartPressed;
+}
+function ssSmartPointerUp(x,y){
+  var pressed=ssSmartPressed;ssSmartPressed=null;
+  if(!pressed)return false;
+  if(view==='smart_collections'&&inRect(x,y,pressed)&&!ssModal&&!ssPopup){
+    if(pressed.act==='card'){
+      ssSmartCollections.selected=pressed.id;ssSmartScroll=ssSmartScrollT=0;repaintMain();
+    }else if(pressed.act==='card-play'||pressed.act==='play-all'){
+      ssPlaySmartCollection(pressed.id);
+    }else if(pressed.act==='queue-all'){
+      ssQueueSmartCollection(pressed.id);
+    }else if(pressed.act==='mood'){
+      ssSmartCollections.selected='mood';ssSmartCollections.mood=pressed.val;ssSmartScroll=ssSmartScrollT=0;repaintMain();
+    }else if(pressed.act==='refresh'){
+      ssReloadSmartCollections();
+    }
+  }
+  return true;
+}

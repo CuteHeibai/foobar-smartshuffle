@@ -38,9 +38,20 @@ function ssReaderTree(){
     }
     if(R.queue&&R.queue.w>0){
       for(let b of HB_TABS)add('tab:'+b.tab,'tab',b.tab==='lyrics'?'歌词':'播放队列',b,function(){ssSetRightPane(b.tab,true);},{checked:rightTab===b.tab});
-      if(rightTab==='queue')for(let b of HB_Q){
-        let idx=b.queueIndex===undefined?b.item:b.queueIndex,id='queue:'+ssQueueRowKey(b)+':'+idx+':'+b.track_id;
-        add(id,'listitem',[b.next?'下一首':'',b.title||'未知曲目',b.artist].filter(Boolean).join('，'),b,function(){ssOpenQueueMenu(b,b.x0,b.y1);});
+      if(rightTab==='queue'){
+        if(typeof HB_QUEUE_HDR!=='undefined')for(let qh of HB_QUEUE_HDR)add('queueHdr:'+qh.act,'button',qh.label||qh.act,qh,function(){if(typeof ssActivateQueueHeader==='function')ssActivateQueueHeader(qh);});
+        for(let b of HB_Q){
+          let idx=b.queueIndex===undefined?b.item:b.queueIndex,id='queue:'+ssQueueRowKey(b)+':'+idx+':'+b.track_id;
+          add(id,'listitem',[b.next?'下一首':'',b.title||'未知曲目',b.artist].filter(Boolean).join('，'),b,function(){ssOpenQueueMenu(b,b.x0,b.y1);});
+        }
+      }
+    }
+    var curView=typeof view!=='undefined'?view:'';
+    if(typeof HB_SMART_NAV!=='undefined'&&HB_SMART_NAV)add('nav:smart_collections','button','智能合集',HB_SMART_NAV,function(){if(typeof ssOpenSmartCollections==='function')ssOpenSmartCollections();},{checked:curView==='smart_collections'});
+    if(curView==='smart_collections'&&typeof HB_SMART_ACTIONS!=='undefined'){
+      for(let b of HB_SMART_ACTIONS){
+        let sid='smart:'+b.act+':'+(b.id||b.val||'');
+        add(sid,'button',b.label||b.act,b,function(){var cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2;if(typeof ssSmartPointerDown==='function'&&ssSmartPointerDown(cx,cy))ssSmartPointerUp(cx,cy);});
       }
     }
   }

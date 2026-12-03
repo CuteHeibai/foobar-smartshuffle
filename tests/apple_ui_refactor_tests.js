@@ -22,7 +22,7 @@ function context(){
     gdi:{Font:(Name,Size,Style)=>({Name,Size,Style:Style||0,Height:Math.ceil(Size*1.3)}),CreateImage:(Width,Height)=>({Width,Height,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){},ApplyMask(){}}),LoadSVG:()=>null},
     plman:{ActivePlaylist:0,PlaylistCount:0},
     UIWizard:null,
-    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.25',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.25'}}},
+    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.26',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.26'}}},
     ssSend:(op,payload)=>{sent.push({op,payload});return sent.length;},
     ssSetAppearance:mode=>{sent.push({op:'theme_appearance',payload:{mode}});},
     repaintAll(){},repaintMain(){},applyCaption(){},applyKeyMode(){},
@@ -182,17 +182,34 @@ test('streamlined title bar exposes top-right appearance toggle and settings gea
   assert.ok(c.HB_TOP_ACTIONS[0].x0>c.MENU_END,'top-right actions leave draggable caption gap after menus');
 });
 
-test('ClearType renders opaque text sharply while transparent overflow fades stay grayscale',()=>{
-  const {c}=context();
-  assert.equal(c.ssTextRenderingHint,5,'opaque text uses Windows ClearTypeGridFit');
+test('AntiAlias renders bold and CJK text smoothly without ClearType fringes or GridFit warping',()=>{
+  const {c,load}=context();
+  assert.equal(c.ssTextRenderingHint,4,'text uses unhinted grayscale AntiAlias (hint 4) for smooth bold CJK and ARGB scenes');
   const hints=[];
   const g=graphics();g.SetTextRenderingHint=h=>hints.push(h);
-  c.tL(g,'清晰文字',c.FONT.pl,c.COL.text,0,0,200,24);
-  assert.equal(hints.at(-1),5,'direct opaque label uses ClearType');
+  c.tL(g,'智能合集',c.FONT.title,c.COL.text,0,0,200,34);
+  assert.equal(hints.at(-1),4,'direct bold heading uses smooth AntiAlias');
   const offHints=[];
   c.gdi.CreateImage=(Width,Height)=>({Width,Height,GetGraphics:()=>Object.assign(graphics(),{SetTextRenderingHint:h=>offHints.push(h)}),ReleaseGraphics(){},Dispose(){}});
-  c.ssDrawPaneLabels(g,()=>c.tL(g,'这是一段非常非常长会触发透明渐隐截断的歌曲标题文字内容',c.FONT.pl,c.COL.text,0,0,80,24));
-  assert.equal(offHints.at(-1),3,'transparent fade bitmap uses grayscale AntiAliasGridFit to avoid black halos');
+  c.ssDrawPaneLabels(g,()=>c.tL(g,'这是一段非常非常长会触发透明渐隐截断的歌曲标题文字内容',c.FONT.npTitle,c.COL.text,0,0,80,24));
+  assert.equal(offHints.at(-1),4,'transparent fade bitmap uses the same AntiAlias hint for consistent stroke weight');
+
+  // When host exposes Semibold/Medium fonts via utils.CheckFont, headings choose refined Medium/Semibold instead of heavy 700 Bold
+  load('core/util.js');load('views/fullscreen.js');
+  const installed=new Set(['Segoe UI Semibold','Source Han Sans SC Medium','DengXian']);
+  c.utils={CheckFont:name=>installed.has(name)};
+  c.ssResetFontWeightCache();
+  c.FONT=c.ssCreateFonts();
+  assert.equal(c.FONT.title.Name,'Segoe UI Semibold','Latin headings prefer Segoe UI Semibold');
+  assert.equal(c.FONT.title.Style,0,'Semibold face needs no synthetic Bold style flag');
+  const cjkTitle=c.ssCjkFont(c.FONT.title);
+  assert.deepEqual([cjkTitle.Name,cjkTitle.Style],['Source Han Sans SC Medium',0],'CJK headings prefer Medium weight over heavy YaHei Bold');
+  const scaledTitle=c.ssFsFont(c.FONT.title,1.25);
+  assert.deepEqual([c.ssCjkFont(scaledTitle).Name,c.ssCjkFont(scaledTitle).Style],['Source Han Sans SC Medium',0],'scaled headings preserve CJK Medium mapping');
+  // Built-in Windows fallback uses DengXian Bold when Medium CJK fonts are absent
+  installed.delete('Source Han Sans SC Medium');
+  c.ssResetFontWeightCache();
+  assert.deepEqual([c.ssCjkFont(c.FONT.title).Name,c.ssCjkFont(c.FONT.title).Style],['DengXian',1],'bare Windows falls back to sleeker DengXian Bold');
 });
 
 test('concentric capsules and Settings animations glide smoothly within 200ms and stop cleanly',()=>{
@@ -394,6 +411,334 @@ test('shuffle strategy toggle works in both Settings Playback tab and 2D Prefere
   mc.ssPointerUp((modalFree.x0+modalFree.x1)/2,(modalFree.y0+modalFree.y1)/2);
   assert.deepEqual(mSent.at(-1),{op:'shuffle_strategy',strategy:'free'});
   assert.equal(mc.ssState.shuffle_strategy,'free');
+});
+
+test('similar-track radio menus, bottom bar context menu, and queue radio header work end-to-end',()=>{
+  const h=context(),c=h.c,sent=[],opened=[];
+  Object.assign(c,{
+    view:'songs',rightTab:'lyrics',ssRightOpen:false,pbShuffle:true,W:1200,H:760,
+    R:{barY:664,barInfoW:340,barToolsW:340,queue:{x:860,y:44,w:340,h:620},main:{x:240,y:44,w:620,h:620}},
+    M:{barH:96},VOL_CEIL:0,ssOutputError:'',ssError:'',drag:null,HB_CTRL:[],HB_PL:[],HB_Q:[],
+    songsTracks:[{h:{RawPath:'file://seed.flac',Path:'seed.flac',SubSong:0}}],
+    HB_TR:[{songs:true,ti:0,x0:240,y0:44,x1:840,y1:84}],
+    NP:{RawPath:'file://seed.flac',Path:'seed.flac',SubSong:0},npTitleStr:'空の箱',npArtistStr:'トゲナシトゲアリ',
+    fb:{IsPlaying:true,IsPaused:false,PlaybackLength:184,PlaybackTime:20,Volume:0},
+    plman:{ActivePlaylist:0,PlaylistCount:1,GetPlaylistName:()=>'Music'},
+    ssState:{enabled:true,source:'pl-radio',source_name:'__smartshuffle_radio__',
+      radio:{id:'file://seed.flac|0',title:'空の箱',artist:'トゲナシトゲアリ'},
+      playlists:[{index:0,guid:'pl-0',name:'Music',writable:true}],
+      queue:[],remaining:[{id:'file://sim1.flac|0',title:'雑踏、僕らの街',artist:'トゲナシトゲアリ'}],
+      personal:{enabled:true,now_favorite:false,now_later:false}},
+    ssSend:(op,args)=>{sent.push({op,...args});return 'req-'+sent.length;},
+    ssOpenNativeMenu:(kind,args,x,y,extra)=>{opened.push({kind,args,extra});},
+    ssSetRightPane:(tab,open)=>{c.rightTab=tab;c.ssRightOpen=open;},
+    ssSetContextTargets(){},canEditPl:()=>true,getPlOrder:()=>[0],
+    getItems:()=>{const list=[{RawPath:'file://seed.flac',Path:'seed.flac',SubSong:0}];list.Count=1;return list;},
+    ssPlaylistInfo:()=>({index:0,guid:'pl-0',name:'Music',writable:true}),
+    ssPersonalEnabled:()=>true,ssPersonalFlag:()=>({favorite:false,later:false}),
+    ssFooterToolLayout:()=>({modeLeft:820,end:1170,queue:1124,lyrics:1078,volW:76,volX:972,output:942,modeWidth:104}),
+    ssTransportLayout:()=>({center:580,seekWidth:280}),
+    ssDrawTransport(){},ssDrawFooterTools(){},ssDrawFooterTitle(){},ssDrawPersonalHeart(){},drawCover(){},
+    ssTrackTextMetrics:()=>({height:36,title:18,detail:14}),ssBeginViewport:(k,gr)=>({gr,finish(){}}),
+    ssDrawCachedRow:(gr,k,x,y,w,h,fn)=>fn(gr),ssDrawQueueTrackLabels(){},ssDrawQueueAction(){},
+    ssQueueNeedsMetadata:()=>false,ssQueueDisplayMeta:r=>({t:r.title,a:r.artist}),drawSBV:()=>null,
+    clampPx:v=>v,ssQueueScroll:0,ssQueueScrollT:0,SS_QUEUE_MAX:0,SS_QUEUE_SB:null,SB_QUEUE:{},
+    ssOpen(){},ssDropPopupImage(){},applyKeyMode(){},ssClosePopup(){}
+  });
+  h.load('core/util.js');h.load('data/playback.js');h.load('ui/selection.js');
+  h.load('data/selection_host.js');h.load('ui/menus.js');h.load('views/bar.js');h.load('views/preference.js');
+  c.ssOpenNativeMenu=(kind,args,x,y,extra)=>{opened.push({kind,args,extra});};
+
+  assert.equal(c.isHiddenPl('__smartshuffle_radio__'),true,'radio temporary playlist stays hidden from sidebar');
+
+  // 1. Track row right-click menu contains 播放相似歌曲（电台）
+  c.ssBatchTrackMenu(c.HB_TR[0],100,60);
+  const trackRadio=opened.at(-1).extra.find(it=>it.label==='播放相似歌曲（电台）');
+  assert.ok(trackRadio,'single-track right-click menu exposes 播放相似歌曲（电台）');
+  trackRadio.run();
+  assert.deepEqual(sent.at(-1),{op:'play_similar',track_id:'file://seed.flac|0'});
+  assert.equal(c.rightTab,'queue','starting radio reveals the queue pane');
+
+  // 2. Bottom bar exposes HB_BAR_TRACK and now-playing context menu triggers play_similar
+  c.drawBar(graphics());
+  assert.ok(c.HB_BAR_TRACK,'bottom bar records now-playing track hitbox for right-click menu');
+  assert.equal(c.ssOpenNowPlayingMenu(40,700),true);
+  const npRadio=opened.at(-1).extra.find(it=>it.label==='播放相似歌曲（电台）');
+  assert.ok(npRadio,'now-playing context menu exposes 播放相似歌曲（电台）');
+  npRadio.run();
+  assert.deepEqual(sent.at(-1),{op:'play_similar',track_id:'file://seed.flac|0'});
+
+  // 3. Playback modes menu also exposes 播放相似歌曲（电台）
+  c.ssShowPlaybackModes(800,600);
+  const modeRadio=c.ssPopup.levels[0].items.find(it=>it.label==='播放相似歌曲（电台）');
+  assert.ok(modeRadio,'playback modes popup exposes 播放相似歌曲（电台） for active track');
+
+  // 4. Right queue header shows 相似电台 · <种子歌名>
+  const texts=[];
+  c.tL=(g,s)=>texts.push(String(s));c.tR=(g,s)=>texts.push(String(s));
+  c.ssDrawNativeQueue(graphics(),c.R.queue,878,100,660);
+  assert.ok(texts.includes('相似电台 · 空の箱'),'queue section header shows 相似电台 · <seed title>');
+});
+
+test('preference signals toggles in Settings Playback tab and status hint in 2D Preference modal',()=>{
+  const {c,load}=context();
+  const sent=[],repaints=[];
+  c.window.RepaintRect=(x,y,w,h)=>repaints.push({x,y,w,h});
+  c.ssSend=(op,args)=>sent.push({op,...args});
+  c.ssState.preference_signals={favorites:true,listening:true};
+  load('views/settings.js');
+  c.ssOpenSettings(false);
+  c.ssSettingsTab='playback';
+  c.ssSceneImage={};c.dirtyAll=false;c.anyDirty=()=>false;c.ssModal=false;c.ssPopup=null;c.fsMode=false;
+  c.drawSettings(graphics(),{x:260,y:40,w:980,h:760});
+
+  const favHit=c.HB_SETTINGS.find(b=>b.act==='toggle-sig-fav');
+  const scoreHit=c.HB_SETTINGS.find(b=>b.act==='toggle-sig-score');
+  assert.ok(favHit&&scoreHit,'Settings Playback tab exposes both 收藏优先加成 and 聆听评分联动 switches');
+  assert.ok(c.ssSettingsWidgets['sw-sig-fav']&&c.ssSettingsWidgets['sw-sig-score'],'both switches register dirty-rect widget bounds');
+
+  c.ssSettingsClick((favHit.x0+favHit.x1)/2,(favHit.y0+favHit.y1)/2);
+  assert.deepEqual(sent.at(-1),{op:'preference_signals',favorites:false});
+  assert.ok(repaints.length>=1,'toggling favorite boost uses dirty-rect repaint');
+
+  const beforeScoreRepaints=repaints.length;
+  c.ssSettingsClick((scoreHit.x0+scoreHit.x1)/2,(scoreHit.y0+scoreHit.y1)/2);
+  assert.deepEqual(sent.at(-1),{op:'preference_signals',listening:false});
+  assert.ok(repaints.length>beforeScoreRepaints,'toggling listening score link uses dirty-rect repaint');
+
+  // Light & dark rendering smoke check on Settings Playback tab
+  c.SS_APPEARANCE='light';c.drawSettings(graphics(),{x:260,y:40,w:980,h:760});
+  c.SS_APPEARANCE='dark';c.drawSettings(graphics(),{x:260,y:40,w:980,h:760});
+
+  // 2D Preference modal subtitle reflects active signal combination & cache key updates
+  const m=context(),mc=m.c,drawnTexts=[];
+  Object.assign(mc,{
+    W:1100,H:760,mx:0,my:0,ssModal:true,ssDraft:{x:0.5,y:0},ssApplyId:'',ssError:'',ssMessage:'',ssDragging:false,
+    ssState:{source:'pl-1',shuffle_strategy:'round',cooldown:15,preference_signals:{favorites:true,listening:true},
+      preview:{token:'t1',point:{x:0.5,y:0},tracks:[{title:'壱雫空',artist:'MyGO!!!!!'}]}},
+    ssSend(){},ssReady:()=>true,ssTrailSamples:()=>[],ssRepaintPreference(){},ssDropModalImage(){},
+    tL:(g,s)=>drawnTexts.push(String(s))
+  });
+  m.load('ui/motion.js');m.load('views/preference.js');
+  mc.drawPreference(graphics(),true);
+  assert.ok(drawnTexts.some(t=>t.includes('已启用收藏/评分联动')),'modal subtitle shows both signals enabled');
+  const keyBoth=mc.ssPreferenceCacheKey();
+
+  drawnTexts.length=0;mc.ssState.preference_signals={favorites:true,listening:false};
+  mc.drawPreference(graphics(),true);
+  assert.ok(drawnTexts.some(t=>t.includes('已启用收藏加成')),'modal subtitle shows favorites-only boost');
+  const keyFav=mc.ssPreferenceCacheKey();
+  assert.notEqual(keyBoth,keyFav,'preference cache key invalidates when preference_signals changes');
+
+  drawnTexts.length=0;mc.ssState.preference_signals={favorites:false,listening:true};
+  mc.drawPreference(graphics(),true);
+  assert.ok(drawnTexts.some(t=>t.includes('已启用评分联动')),'modal subtitle shows listening-only link');
+
+  drawnTexts.length=0;mc.ssState.preference_signals={favorites:false,listening:false};
+  mc.drawPreference(graphics(),true);
+  assert.ok(drawnTexts.some(t=>t.includes('未启用收藏/评分联动')),'modal subtitle shows signals disabled');
+});
+
+test('dynamic smart collections sidebar, Apple Music cards, playback/queue actions, and accessibility',()=>{
+  const h=context(),c=h.c,sent=[],drawn=[];
+  Object.assign(c,{
+    W:1200,H:780,TBH:36,view:'home',rightTab:'queue',ssRightOpen:true,fsMode:false,ssModal:false,ssPopup:null,
+    pbShuffle:true,NP:null,npTitleStr:'',npArtistStr:'',ssKeyboardFocus:'',
+    R:{main:{x:240,y:44,w:920,h:630},navTop:{x:8,y:44,w:224,h:80},navLib:{x:8,y:132,w:224,h:542},queue:{x:0,y:0,w:0,h:0},barY:684,barInfoW:320},
+    M:{cpad:24,rowH:54,radius:10},HB_MENU:[],HB_TABS:[],HB_Q:[],HB_CTRL:[],HB_SEEK:null,HB_VOL:null,HB_TR:[],HB_PL:[],
+    fb:{IsPlaying:false,IsPaused:false,PlaybackLength:0,PlaybackTime:0,Volume:0},
+    plman:{ActivePlaylist:0,PlaylistCount:0},ssPickedPlaylists:new Set(),
+    ssState:{enabled:true,source:'sc-1',source_name:'__smartshuffle_smart__',
+      smart_collection:{id:'top_recent',title:'最近高分常听'},
+      personal:{enabled:true,revision:1,history_count:5,favorites_count:3,later_count:1},
+      queue:[],remaining:[{id:'file://a.flac|0',title:'影色舞',artist:'MyGO!!!!!'}]},
+    ssSend:(op,args)=>{const r=Object.assign({op,id:'req-'+(sent.length+1)},args);sent.push(r);return r.id;},
+    ssKeyboardAvailable:()=>true,ssPlaybackModeIndicator:()=>({title:'智能随机'}),
+    ssInvalidateSelections(){},ssBeginViewport:(k,g)=>({gr:g,finish(){}}),ssDrawCachedRow:(g,k,x,y,w,h,fn)=>fn(g),
+    ssRowHover:()=>false,drawCover(){},drawScrollbar(){},drawScrollbarN(){},drawAddPlaylist(){},drawLibCover(){},drawPlCover(){},
+    visiblePlaylists:()=>[],fmtNum:String,fmtTime:v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0'),
+    tL:(g,s)=>drawn.push(String(s)),tC:(g,s)=>drawn.push(String(s)),tR:(g,s)=>drawn.push(String(s)),
+    ssSetRightPane:(t,o)=>{c.rightTab=t;c.ssRightOpen=o;},
+    ssTrackTextMetrics:()=>({height:36,title:18,detail:14}),ssDrawQueueTrackLabels(){},ssDrawQueueAction(){},
+    ssQueueNeedsMetadata:()=>false,ssQueueDisplayMeta:r=>({t:r.title,a:r.artist}),drawSBV:()=>null,
+    ssQueueScroll:0,ssQueueScrollT:0,SS_QUEUE_MAX:0,SS_QUEUE_SB:null,SB_QUEUE:{},
+    navScroll:0,navScrollT:0,navRevealPl:-1,navDropHover:false,songsGroup:'none',ssTrackID:x=>x.id||''
+  });
+  h.load('data/playback.js');h.load('data/personal.js');h.load('views/nav.js');
+  h.load('views/personal.js');h.load('views/preference.js');h.load('ui/accessibility.js');
+
+  assert.equal(c.isHiddenPl('__smartshuffle_smart__'),true,'smart collection temporary source stays hidden from sidebar');
+
+  // 1. Sidebar exposes 智能合集 entry
+  c.drawNav(graphics());
+  assert.ok(c.HB_SMART_NAV,'sidebar exposes HB_SMART_NAV for 智能合集');
+  assert.ok(drawn.includes('智能合集'),'sidebar renders 智能合集 label');
+
+  // 2. Opening smart collections dispatches read-only smart_collections op and renders 4 cards
+  c.ssOpenSmartCollections();
+  assert.equal(c.view,'smart_collections');
+  assert.equal(sent.at(-1).op,'smart_collections');
+  const req=sent.at(-1);
+  c.ssAcceptSmartCollections(req,{response:{ok:true,smart_collections:{
+    generated_at:1700000000,catalog_count:42,analyzed_count:30,
+    collections:[
+      {id:'top_recent',title:'最近高分常听',subtitle:'近 30 天高评分',group:'top_recent',total:2,mood_ready:true,
+       tracks:[{id:'file://a.flac|0',title:'影色舞',artist:'MyGO!!!!!',album:'迷跡波',duration:210,reason:'评分 95 · 完播 98%'},
+               {id:'file://b.flac|0',title:'壱雫空',artist:'MyGO!!!!!',album:'迷跡波',duration:195,reason:'评分 90 · 完播 94%'}]},
+      {id:'forgotten_favorites',title:'收藏久未听',subtitle:'近 30 天未播放',group:'forgotten_favorites',total:1,mood_ready:true,
+       tracks:[{id:'file://c.flac|0',title:'空の箱',artist:'トゲナシトゲアリ',album:'棘アリ',duration:184,reason:'45 天未听'}]},
+      {id:'hidden_gems',title:'曲库遗珠',subtitle:'未听过或极少播放',group:'hidden_gems',total:1,mood_ready:true,
+       tracks:[{id:'file://d.flac|0',title:'春日影',artist:'MyGO!!!!!',album:'迷跡波',duration:230,reason:'尚未听过'}]},
+      {id:'energetic',title:'动感节奏',subtitle:'高能曲目',group:'mood',total:1,mood_ready:true,
+       tracks:[{id:'file://a.flac|0',title:'影色舞',artist:'MyGO!!!!!',album:'迷跡波',duration:210,reason:'能量 92 · 164 BPM'}]},
+      {id:'chill',title:'舒缓轻听',subtitle:'柔和曲目',group:'mood',total:1,mood_ready:true,
+       tracks:[{id:'file://d.flac|0',title:'春日影',artist:'MyGO!!!!!',album:'迷跡波',duration:230,reason:'舒缓 88 · 76 BPM'}]}
+    ]
+  }}});
+
+  // Render in both light and dark modes
+  drawn.length=0;c.SS_APPEARANCE='light';c.drawSmartCollections(graphics(),c.R.main);
+  assert.ok(drawn.includes('最近高分常听')&&drawn.includes('收藏久未听')&&drawn.includes('曲库遗珠')&&drawn.includes('动感 / 舒缓'),'all 4 smart collection cards render');
+  assert.ok(drawn.includes('影色舞')&&drawn.includes('评分 95 · 完播 98%'),'active collection tracks and reasons render');
+  c.SS_APPEARANCE='dark';c.drawSmartCollections(graphics(),c.R.main);
+
+  // 3. Click 一键播放 -> dispatches play_smart_collection with active collection ID & tracks
+  const playAll=c.HB_SMART_ACTIONS.find(b=>b.act==='play-all');
+  assert.ok(playAll,'一键播放 button is exposed');
+  c.ssSmartPointerDown((playAll.x0+playAll.x1)/2,(playAll.y0+playAll.y1)/2);
+  c.ssSmartPointerUp((playAll.x0+playAll.x1)/2,(playAll.y0+playAll.y1)/2);
+  assert.equal(sent.at(-1).op,'play_smart_collection');
+  assert.equal(sent.at(-1).collection,'top_recent');
+  assert.deepEqual(Array.from(sent.at(-1).tracks),['file://a.flac|0','file://b.flac|0']);
+
+  // 4. Click 全部加入队列 -> dispatches queue_add with all tracks
+  const queueAll=c.HB_SMART_ACTIONS.find(b=>b.act==='queue-all');
+  assert.ok(queueAll,'全部加入队列 button is exposed');
+  c.ssSmartPointerDown((queueAll.x0+queueAll.x1)/2,(queueAll.y0+queueAll.y1)/2);
+  c.ssSmartPointerUp((queueAll.x0+queueAll.x1)/2,(queueAll.y0+queueAll.y1)/2);
+  assert.equal(sent.at(-1).op,'queue_add');
+  assert.deepEqual(Array.from(sent.at(-1).tracks),['file://a.flac|0','file://b.flac|0']);
+
+  // 5. Switch to 动感 / 舒缓 card and toggle to 舒缓
+  const moodCard=c.HB_SMART_ACTIONS.find(b=>b.act==='card'&&b.id==='mood');
+  c.ssSmartPointerDown((moodCard.x0+moodCard.x1)/2,(moodCard.y0+moodCard.y1)/2);
+  c.ssSmartPointerUp((moodCard.x0+moodCard.x1)/2,(moodCard.y0+moodCard.y1)/2);
+  c.drawSmartCollections(graphics(),c.R.main);
+  const chillBtn=c.HB_SMART_ACTIONS.find(b=>b.act==='mood'&&b.val==='chill');
+  assert.ok(chillBtn,'mood view exposes 舒缓 segmented button');
+  c.ssSmartPointerDown((chillBtn.x0+chillBtn.x1)/2,(chillBtn.y0+chillBtn.y1)/2);
+  c.ssSmartPointerUp((chillBtn.x0+chillBtn.x1)/2,(chillBtn.y0+chillBtn.y1)/2);
+  drawn.length=0;c.drawSmartCollections(graphics(),c.R.main);
+  assert.ok(drawn.includes('春日影')&&drawn.includes('舒缓 88 · 76 BPM'),'switching mood tab displays chill tracks');
+
+  // 6. Accessibility tree exposes sidebar 智能合集 and smart collection actions
+  const tree=c.ssReaderTree();
+  assert.ok(tree.items.some(i=>i.id==='nav:smart_collections'&&i.name==='智能合集'),'accessibility tree exposes sidebar 智能合集');
+  assert.ok(tree.items.some(i=>i.id==='smart:play-all:chill'),'accessibility tree exposes active smart collection play action');
+
+  // 7. Right queue header shows 智能合集 · <title>
+  const qTexts=[];
+  c.tL=(g,s)=>qTexts.push(String(s));c.tR=(g,s)=>qTexts.push(String(s));
+  c.R.queue={x:860,y:44,w:340,h:620};
+  c.ssDrawNativeQueue(graphics(),c.R.queue,878,100,660);
+  assert.ok(qTexts.includes('智能合集 · 最近高分常听'),'queue header shows 智能合集 · <collection title>');
+});
+
+test('smart collections full count, narrow responsive 2-row header, queue source switcher/editor, and sidebar active source badge',()=>{
+  const h=context(),c=h.c,sent=[],drawn=[];
+  Object.assign(c,{
+    W:1100,H:760,TBH:36,view:'smart_collections',rightTab:'queue',ssRightOpen:true,fsMode:false,ssModal:false,ssPopup:null,
+    pbShuffle:true,NP:{RawPath:'file://s.flac',Path:'s.flac',SubSong:0},npTitleStr:'空の箱',npArtistStr:'トゲ',ssKeyboardFocus:'',
+    R:{main:{x:240,y:44,w:420,h:620},navTop:{x:8,y:44,w:224,h:80},navLib:{x:8,y:132,w:224,h:540},queue:{x:740,y:44,w:340,h:620},barY:684,barInfoW:320},
+    M:{cpad:18,rowH:54,radius:10},HB_MENU:[],HB_TABS:[],HB_Q:[],HB_CTRL:[],HB_SEEK:null,HB_VOL:null,HB_TR:[],HB_PL:[],HB_CARD:[],
+    fb:{IsPlaying:true,IsPaused:false,PlaybackLength:180,PlaybackTime:10,Volume:0},
+    plman:{ActivePlaylist:1,PlaylistCount:2,GetPlaylistName:i=>i===0?'主力歌单':'轻音乐',IsPlaylistLocked:()=>false,GetPlaylistItems:()=>({Count:2})},
+    ssPickedPlaylists:new Set(),
+    ssState:{enabled:true,source:'guid-radio',source_name:'__smartshuffle_radio__',
+      radio:{id:'file://s.flac|0',title:'空の箱',artist:'トゲ'},
+      return_source:{guid:'guid-0',name:'主力歌单',index:0},
+      playlists:[{index:0,guid:'guid-0',name:'主力歌单',writable:true},{index:1,guid:'guid-1',name:'轻音乐',writable:true}],
+      personal:{enabled:true,revision:1,history_count:5,favorites_count:3,later_count:1},
+      queue:[{id:'file://m1.flac|0',title:'手动1',artist:'A'}],
+      remaining:[{id:'file://r1.flac|0',title:'待播1',artist:'B'},{id:'file://r2.flac|0',title:'待播2',artist:'C'}]},
+    ssSend:(op,args)=>{const r=Object.assign({op,id:'req-'+(sent.length+1)},args);sent.push(r);return r.id;},
+    ssInvalidateSelections(){},ssBeginViewport:(k,g)=>({gr:g,finish(){}}),ssDrawCachedRow:(g,k,x,y,w,h,fn)=>fn(g),
+    ssRowHover:()=>false,drawCover(){},drawScrollbar(){},drawScrollbarN(){},drawAddPlaylist(){},drawLibCover(){},drawPlCover(){},
+    visiblePlaylists:()=>[0,1],plName:i=>i===0?'主力歌单':'轻音乐',plCount:()=>12,
+    ssPlaylistInfo:i=>c.ssState.playlists[i]||null,
+    fmtNum:String,fmtTime:v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0'),
+    tL:(g,s,f,col,x,y,w,h)=>drawn.push({s:String(s),x,y,w,h}),
+    tC:(g,s,f,col,x,y,w,h)=>drawn.push({s:String(s),x,y,w,h}),
+    tR:(g,s,f,col,x,y,w,h)=>drawn.push({s:String(s),x,y,w,h}),
+    ssSetRightPane:(t,o)=>{c.rightTab=t;c.ssRightOpen=o;},
+    ssTrackTextMetrics:()=>({height:36,title:18,detail:14}),ssDrawQueueTrackLabels(){},ssDrawQueueAction(){},
+    ssQueueNeedsMetadata:()=>false,ssQueueDisplayMeta:r=>({t:r.title,a:r.artist}),drawSBV:()=>null,
+    ssQueueScroll:0,ssQueueScrollT:0,SS_QUEUE_MAX:0,SS_QUEUE_SB:null,SB_QUEUE:{},
+    navScroll:0,navScrollT:0,navRevealPl:-1,navDropHover:false,songsGroup:'none',ssTrackID:x=>x.id||'',
+    ssSetContextTargets(){},ssDropPopupImage(){},applyKeyMode(){},ssClosePopup(){},drawDots(){},ssQuietRows:false
+  });
+  h.load('data/playback.js');h.load('data/personal.js');h.load('data/playlist_edit.js');
+  h.load('ui/menus.js');h.load('views/nav.js');h.load('views/personal.js');h.load('views/queue.js');h.load('views/preference.js');
+
+  // 1. Smart collections returns all 83 tracks without 50-item truncation & narrow layout stacks header cleanly
+  c.ssOpenSmartCollections('mood');
+  assert.equal(sent.at(-1).limit,undefined,'smart_collections requests unlimited full results');
+  const full83=Array.from({length:83},(_,i)=>({id:'file://g'+i+'.flac|0',title:'Song '+i,artist:'Art',album:'Alb',duration:180,reason:'能量 80'}));
+  c.ssAcceptSmartCollections(sent.at(-1),{response:{ok:true,smart_collections:{
+    generated_at:1700000001,catalog_count:120,analyzed_count:120,
+    collections:[
+      {id:'top_recent',title:'最近高分常听',subtitle:'',group:'top_recent',total:0,mood_ready:true,tracks:[]},
+      {id:'forgotten_favorites',title:'收藏久未听',subtitle:'',group:'forgotten_favorites',total:0,mood_ready:true,tracks:[]},
+      {id:'hidden_gems',title:'曲库遗珠',subtitle:'',group:'hidden_gems',total:0,mood_ready:true,tracks:[]},
+      {id:'energetic',title:'动感节奏',subtitle:'',group:'mood',total:83,mood_ready:true,tracks:full83},
+      {id:'chill',title:'舒缓轻听',subtitle:'',group:'mood',total:40,mood_ready:true,tracks:full83.slice(0,40)}
+    ]
+  }}});
+  drawn.length=0;
+  c.drawSmartCollections(graphics(),{x:240,y:44,w:380,h:620});
+  const headItem=drawn.find(d=>d.s==='动感节奏');
+  const countPill=drawn.find(d=>d.s==='83 首');
+  const playAll=c.HB_SMART_ACTIONS.find(b=>b.act==='play-all');
+  const queueAll=c.HB_SMART_ACTIONS.find(b=>b.act==='queue-all');
+  assert.ok(headItem&&countPill,'title and count pill are rendered separately with distinct hierarchy');
+  assert.ok(playAll&&queueAll&&playAll.y0>headItem.y,'narrow width stacks play/queue buttons onto row 2 without crowding title');
+  assert.ok(playAll.x1<=queueAll.x0,'row 2 play and queue buttons do not overlap');
+  c.ssSmartPointerDown((playAll.x0+playAll.x1)/2,(playAll.y0+playAll.y1)/2);
+  c.ssSmartPointerUp((playAll.x0+playAll.x1)/2,(playAll.y0+playAll.y1)/2);
+  assert.equal(sent.at(-1).tracks.length,83,'一键播放 dispatches all 83 tracks');
+
+  // 2. Right Queue source selector, one-click 返回原歌单, 清空手动待播, and per-row hover remove
+  drawn.length=0;c.HB_Q=[];
+  c.ssDrawNativeQueue(graphics(),c.R.queue,758,100,660);
+  const srcBtn=c.HB_QUEUE_HDR.find(b=>b.act==='source-picker');
+  const retBtn=c.HB_QUEUE_HDR.find(b=>b.act==='return-source');
+  const clrBtn=c.HB_QUEUE_HDR.find(b=>b.act==='clear-priority');
+  assert.ok(srcBtn&&retBtn&&clrBtn,'Queue exposes source selector, return-source pill, and clear-priority button');
+  assert.ok(drawn.some(d=>d.s==='返回 主力歌单'),'return button names the exact previous user playlist');
+
+  c.ssActivateQueueHeader(retBtn);
+  assert.deepEqual({op:sent.at(-1).op,play:sent.at(-1).play},{op:'return_source',play:false});
+
+  c.ssActivateQueueHeader(clrBtn);
+  assert.deepEqual({op:sent.at(-1).op,scope:sent.at(-1).scope},{op:'queue_clear',scope:'priority'});
+
+  c.ssActivateQueueHeader(srcBtn);
+  const pickerLabels=c.ssPopup.levels[0].items.filter(i=>i&&!i.separator).map(i=>i.label);
+  assert.ok(pickerLabels.includes('返回原歌单「主力歌单」'),'source picker offers returning to original playlist');
+  assert.ok(pickerLabels.includes('将当前列表另存为新歌单'),'source picker offers saving temporary source as playlist');
+  assert.ok(pickerLabels.includes('轻音乐'),'source picker lists user playlists for manual switching');
+  c.ssPopup.levels[0].items.find(i=>i&&i.label==='轻音乐').run();
+  assert.deepEqual({op:sent.at(-1).op,playlist_guid:sent.at(-1).playlist_guid,play:sent.at(-1).play},{op:'set_source',playlist_guid:'guid-1',play:false});
+
+  // 3. Left sidebar highlights active playback source playlist distinctly from browsing playlist
+  c.ssState.source='guid-0';c.view='playlist';c.plman.ActivePlaylist=1;
+  drawn.length=0;c.drawNav(graphics());
+  assert.ok(drawn.some(d=>d.s==='播放来源 · 12 首歌曲'),'sidebar marks actual playback source with 播放来源 badge');
+
+  // 4. Playlist context menu exposes 播放此歌单, 设为后续播放来源, 复制为新歌单
+  c.openPlaylistMenu(1,50,200);
+  const plMenuLabels=c.ssPopup.levels[0].items.filter(i=>i&&!i.separator).map(i=>i.label);
+  assert.ok(plMenuLabels.includes('播放此歌单')&&plMenuLabels.includes('设为后续播放来源（不打断当前曲）')&&plMenuLabels.includes('复制为新歌单'),'playlist menu exposes source management & duplicate actions');
 });
 
 console.log(passed+' passed, '+failed+' failed');

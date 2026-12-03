@@ -9,11 +9,12 @@ var MENUS=[['文件','file'],['编辑','edit'],['视图','view'],['播放','play
 var MENU_END=0,capW=-1,capEnd=-1,capFullscreen=false;
 function applyCaption(){
   if(!UIWizard)return;
-  var immersive=typeof fsMode!=='undefined'&&fsMode;
+  var immersive=typeof fsMode!=='undefined'&&fsMode||typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive();
   if(capW===W&&capEnd===MENU_END&&capFullscreen===immersive)return;
   try{
     var rightReserve=typeof TOP_RIGHT_W==='number'?TOP_RIGHT_W:0;
-    if(immersive)UIWizard.SetCaptionAreaSize(0,0,0,0);
+    if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive())UIWizard.SetCaptionAreaSize(0,0,W,Math.floor(H*.45));
+    else if(immersive)UIWizard.SetCaptionAreaSize(0,0,0,0);
     else UIWizard.SetCaptionAreaSize(MENU_END,0,Math.max(0,W-MENU_END-rightReserve),TBH);
     capW=W;capEnd=MENU_END;capFullscreen=immersive;
   }catch(e){}
@@ -172,6 +173,7 @@ function setScroll(y){
   else if(view==='search') searchScroll=searchScrollT=px;
   else if(view==='stats') ssStatsScroll=ssStatsScrollT=px;
   else if(view==='artist'||view==='albums'||view==='album')artScroll=artScrollT=px;
+  else if(view==='smart_collections'&&typeof ssSmartScroll!=='undefined')ssSmartScroll=ssSmartScrollT=px;
   else if(typeof ssIsPersonal==='function'&&ssIsPersonal(view))ssPersonalScroll=ssPersonalScrollT=px;
   repaintMain();
 }
@@ -333,10 +335,16 @@ function drawTitleBar(gr){
   MENU_END=mx0;
   // right toolbar: one-click appearance toggle + in-theme Settings gear
   var btnW=Math.round(30*UISCALE),btnGap=Math.round(4*UISCALE),rightPad=Math.round(10*UISCALE),isz=Math.round(16*UISCALE);
-  var needW=btnW*2+btnGap+rightPad;
+  var canMini=typeof ssMiniPlayerActive==='function'&&view!=='settings';
+  var needW=(canMini?3:2)*btnW+(canMini?2:1)*btnGap+rightPad;
   if(W-MENU_END>=needW+Math.round(24*UISCALE)){
     var setX=W-rightPad-btnW,appX=setX-btnGap-btnW;
     var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+    if(canMini){
+      var miniX=appX-btnGap-btnW;
+      drawIcon(gr,'compress',hv(miniX,0,miniX+btnW,TBH)?COL.text:COL.text2,miniX,itemY,btnW,itemH,isz);
+      HB_TOP_ACTIONS.push({x0:miniX,y0:0,x1:miniX+btnW,y1:TBH,act:'mini',label:'迷你播放器'});
+    }
     var appHot=hv(appX,itemY,appX+btnW,itemY+itemH);
     if(appHot)ssFillContinuousRect(gr,appX,itemY,btnW,itemH,rTitle,rTitle,COL.rowHover);
     drawIcon(gr,isDark?'sun':'moon',appHot?COL.text:COL.text2,appX,itemY,btnW,itemH,isz);

@@ -14,10 +14,17 @@ function ssSetRightPane(tab,open){
   if(tab==='lyrics'&&ssRightOpen){loadLyrics();lySnap=true;}else stopLyAnim();
   ssHideLyrics();layout();ssDropModalImage();ssDropSceneImage();ssSyncLyricPanel();ssReportLayout();repaintAll();
 }
-function ssWindowMinimum(){
+function ssCompactWindowRequested(){
+  return typeof ssMiniPlayerActive==='function'&&!!((ssState&&ssState.mini_player&&ssState.mini_player.enabled)||
+    (ssFlight&&ssFlight.op==='mini_player'&&ssFlight.enabled));
+}
+function ssDesktopWindowMinimum(){
   var display=ssState&&ssState.display,dpi=Number(window.DPI)||96;
   return {width:Math.min(Math.round(920*dpi/96),Number(display&&display.work_width)||Infinity),
     height:Math.min(Math.round(600*dpi/96),Number(display&&display.work_height)||Infinity)};
+}
+function ssWindowMinimum(){
+  return ssCompactWindowRequested()?{width:260,height:72}:ssDesktopWindowMinimum();
 }
 function ssApplyWindowMinimum(){
   var size=ssWindowMinimum();
@@ -54,7 +61,7 @@ function ssDefaultWindowSize(){
   return {width:Math.max(minimum.width,Math.round(width)),height:Math.max(minimum.height,Math.round(height))};
 }
 function ssApplyDefaultWindow(force){
-  if(typeof UIWizard==='undefined'||!UIWizard)return false;
+  if(typeof UIWizard==='undefined'||!UIWizard||ssCompactWindowRequested())return false;
   var key='SmartShuffle: proportional window initialized';
   if(!force&&window.GetProperty(key,false))return false;
   var size=ssDefaultWindowSize();if(!size)return false;
@@ -256,5 +263,5 @@ function ssLayoutStatus(){return {width:W,height:H,nav:R.navW,right:R.queueW,rig
 function ssReportLayout(){
   if(!ssStarted)return;
   if(ssLayoutReportTimer)window.ClearTimeout(ssLayoutReportTimer);
-  ssLayoutReportTimer=window.SetTimeout(function(){ssLayoutReportTimer=0;window.SetProperty('SmartShuffle: last content width',W);window.SetProperty('SmartShuffle: last content height',H);ssSend('state',{theme_layout:ssLayoutStatus()});},160);
+  ssLayoutReportTimer=window.SetTimeout(function(){ssLayoutReportTimer=0;if(ssCompactWindowRequested())return;window.SetProperty('SmartShuffle: last content width',W);window.SetProperty('SmartShuffle: last content height',H);ssSend('state',{theme_layout:ssLayoutStatus()});},160);
 }

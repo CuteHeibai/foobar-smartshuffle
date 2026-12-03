@@ -1,0 +1,400 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { createHost, fixtureTrack } = require('./e2e_features_5_11/theme_host');
+const track = fixtureTrack();
+function section(host, label) {
+    host.clickHit('HB_TOP_ACTIONS', /^settings$/);
+    host.clickText(label);
+}
+for (const appearance of ['light', 'dark']) {
+    const host = createHost({ track, appearance, dpi: 144, state: {
+        resume: { id: track.id, title: track.title, artist: track.artist, seconds: 10, duration: 180 },
+        personal: { enabled: true, resume_favorite: true, resume_later: false }
+    } });
+    for (const modifiers of [[], [17, 16], [17, 18]]) host.key(76, ...modifiers);
+    assert.ok(!host.writes.some(r => r.op === 'personal_set'));
+    host.key(76, 17);
+    const fav = host.request('personal_set');
+    assert.deepEqual(fav.tracks, [track.id]);
+    assert.equal(fav.value, false);
+    host.rawState(JSON.stringify({ version: 2, request_id: fav.id, response: { ok: true } }));
+    assert.ok(!host.labelBox(/^已取消收藏$/));
+    host.rawState(JSON.stringify({ version: 1, request_id: 'stale', response: { ok: true } }));
+    assert.ok(!host.labelBox(/^已取消收藏$/));
+    host.reply(fav, { ok: true });
+    host.expectText(/^已取消收藏$/);
+    host.advance(2400);
+    assert.ok(!host.labelBox(/^已取消收藏$/));
+    host.clickHit('HB_TOP_ACTIONS', /^mini$/);
+    const enter = host.request('mini_player');
+    assert.equal(enter.enabled, true);
+    host.reply(enter, { ok: true, mini_player: { enabled: true } });
+    host.resize(410, 108);
+    host.expectText(new RegExp(track.title));
+    assert.ok(host.window.MinWidth < 920);
+    const bounds = host.context.HB_MINI;
+    assert.ok(bounds.every(b => b.x0 >= 0 && b.y0 >= 0 && b.x1 <= 410 && b.y1 <= 108));
+    host.clickHit('HB_MINI', /^play$/);
+    host.reply(host.request('play_pause'));
+    for (const pinned of [true, false]) {
+        const from = host.writes.length;
+        host.clickHit('HB_MINI', /^pin$/);
+        const pin = host.request('mini_player', from);
+        assert.equal(pin.always_on_top, pinned);
+        host.reply(pin, { ok: true, mini_player: { enabled: true, always_on_top: pinned } });
+    }
+    host.clickHit('HB_MINI', /^restore$/);
+    assert.equal(host.writes.at(-1).enabled, false);
+}
+{
+    const host = createHost({ track, playing: true });
+    section(host, /^快捷键$/);
+    host.clickText(/打开快捷键设置/);
+    host.reply(host.request('open_shortcuts'));
+    host.publish({ mini_player: { enabled: true } });
+    host.expectText(/^设置$/);
+    assert.equal(host.context.ssMiniPlayerActive(), false);
+    const settingsRestore = host.request('mini_player');
+    assert.equal(settingsRestore.enabled, false);
+    host.reply(settingsRestore, { ok: true }, { mini_player: { enabled: false } });
+    host.key(27);
+    host.clickHit('HB_CTRL', /^fullscreen$/);
+    host.publish({ mini_player: { enabled: true } });
+    assert.equal(host.context.ssMiniPlayerActive(), false);
+    const fullscreenRestore = host.request('mini_player', host.writes.indexOf(settingsRestore) + 1);
+    assert.equal(fullscreenRestore.enabled, false);
+    host.reply(fullscreenRestore, { ok: true }, { mini_player: { enabled: false } });
+    host.key(27);
+    host.openTrackInfo();
+    host.clickText(/^编辑信息$/);
+    assert.equal(host.window.DlgCode, 4);
+    const from = host.writes.length;
+    host.key(76, 17);
+    host.chars(' L');
+    assert.equal(host.writes.length, from);
+    host.key(83, 17);
+    assert.ok(host.request('update_tags').tags.TITLE.includes(' L'));
+}
+{
+    const host = createHost({ height: 1400 });
+    section(host, /^播放与音频$/);
+    const dsp = { crossfade: { available: true, enabled: false, duration_ms: 1000 },
+        equalizer: { available: true, enabled: false, preset: 'flat' } };
+    host.reply(host.request('dsp_state'), { ok: true, dsp });
+    host.clickText(/^短$/);
+    const cf = host.request('dsp_update');
+    assert.deepEqual(cf.crossfade, { enabled: true, duration_ms: 1000 });
+    dsp.crossfade = { ...dsp.crossfade, ...cf.crossfade };
+    host.reply(cf, { ok: true, dsp });
+    for (const [label, preset] of Object.entries({平坦:'flat',低音增强:'bass_boost',人声清晰:'vocal',流行:'pop','ACG 摇滚':'acg_rock',爵士:'jazz',古典:'classical'})) {
+        const from = host.writes.length;
+        host.clickText(label==='ACG 摇滚'?/^摇滚$/:new RegExp('^' + label + '$'));
+        const eq = host.request('dsp_update', from);
+        assert.deepEqual(eq.equalizer, { enabled: true, preset });
+        dsp.equalizer = { ...dsp.equalizer, ...eq.equalizer };
+        host.reply(eq, { ok: true, dsp });
+    }
+    host.publish({ shortcuts: [] });
+    assert.equal(host.context.ssState.dsp.equalizer.preset, 'classical');
+    host.publish({ dsp: { equalizer: { available: false, reason: 'EQ unavailable' } } });
+    host.expectText(/EQ unavailable/);
+    assert.ok(!host.labelBox(/^爵士$/));
+}
+{
+    const host = createHost();
+    section(host, /^个人与统计$/);
+    host.clickText(/备份个人数据/);
+    const first = host.request('backup_export');
+    assert.equal(first.browse, true);
+    host.reply(first, { ok: true, created_at: '2026-11-18T05:00:00Z', path: 'P:/Music.ssbak', file_count: 4 });
+    host.expectText(/备份成功/);
+    host.expectLine(/2026-11-18 05:00:00 UTC/);
+    host.expectText(/Music\.ssbak/);
+    const fromExport = host.writes.length;
+    host.clickText(/备份个人数据/);
+    host.reply(host.request('backup_export', fromExport), { ok: true, cancelled: true });
+    assert.ok(!host.labelBox(/备份成功/));
+    for (const [label, mode] of [['覆盖恢复','overwrite'], ['合并收藏与历史','merge']]) {
+        host.clickText(/从备份恢复/);
+        const from = host.writes.length;
+        host.clickText(new RegExp(label));
+        const req = host.request('backup_import', from);
+        assert.equal(req.mode, mode);
+        assert.equal(req.browse, true);
+        host.reply(req, { ok: true, restored_at: '2026-11-19T12:15:00Z', stats: {favorites:2, history:4} });
+        host.expectLine(/2026-11-19/);
+    }
+}
+{
+    const host = createHost({ track, playing: true });
+    host.clickText(/^搜索$/);
+    host.chars('needle');
+    const from = host.writes.length;
+    host.key(76, 17);
+    assert.ok(!host.writes.slice(from).some(r => r.op === 'personal_set'));
+    host.clickText(/^首页$/);
+    host.key(76, 17);
+    const fav = host.request('personal_set', from);
+    host.reply(fav, { ok: false, error: 'Membership denied' });
+    host.expectText(/Membership denied/);
+    assert.ok(!host.labelBox(/^已收藏$/));
+}
+{
+    const host = createHost();
+    host.key(76, 17);
+    assert.ok(!host.writes.some(r => r.op === 'personal_set'));
+    host.clickHit('HB_TOP_ACTIONS', /^mini$/);
+    const mini = host.request('mini_player');
+    // Windows reads the panel minimum before it publishes the compact acknowledgement.
+    assert.equal(host.window.MinWidth, 260);
+    host.reply(mini, { ok: true, mini_player: { enabled: true } });
+    host.resize(260, 72);
+    host.clickHit('HB_MINI', /^play$/);
+    assert.ok(!host.writes.some(r => r.op === 'play_pause'));
+    host.key(9);
+    assert.equal(host.context.ssKeyboardFocus, 'mini:prev');
+}
+const test = require('node:test');
+
+for (const effect of ['crossfade', 'equalizer']) {
+    test('disable ' + effect + ' with the native off patch', () => {
+        const host = createHost({ height: 1400 });
+        section(host, /^播放与音频$/);
+        const dsp = {
+            crossfade: { available: true, enabled: true, duration_ms: 3000 },
+            equalizer: { available: true, enabled: true, preset: 'jazz' }
+        };
+        host.reply(host.request('dsp_state'), { ok: true, dsp });
+        if (effect === 'crossfade') host.clickText(/^关闭$/);
+        else host.clickHit('HB_SETTINGS', /^toggle-eq$/);
+        const patch = host.request('dsp_update');
+        assert.deepEqual(patch[effect], { enabled: false });
+        assert.equal(patch[effect === 'crossfade' ? 'equalizer' : 'crossfade'], undefined);
+        dsp[effect].enabled = false;
+        host.reply(patch, { ok: true, dsp });
+        assert.equal(effect === 'crossfade' ? host.context.ssSettingsLiveSegVal('seg-crossfade') :
+            host.context.ssSettingsLiveToggleVal('sw-eq'), effect === 'crossfade' ? 0 : false);
+    });
+}
+
+for (const mode of ['export', 'overwrite', 'merge']) {
+    test('cancel ' + mode + ' after a long file picker wait', () => {
+        const host = createHost();
+        section(host, /^个人与统计$/);
+        if (mode === 'export') host.clickText(/备份个人数据/);
+        else {
+            host.clickText(/从备份恢复/);
+            host.clickText(mode === 'merge' ? /合并收藏与历史/ : /覆盖恢复/);
+        }
+        const req = host.request(mode === 'export' ? 'backup_export' : 'backup_import');
+        host.advance(6200);
+        assert.ok(!host.labelBox(/组件尚未回应/));
+        host.reply(req, { ok: true, cancelled: true });
+        assert.ok(!host.labelBox(/组件尚未回应|备份成功|恢复成功/));
+        assert.equal(host.writes.filter(item => item.op.startsWith('backup_')).length, 1);
+    });
+}
+
+test('cover chooser can remain open until cancellation without a timeout warning', () => {
+    const host = createHost();
+    let cancelled = false;
+    host.context.ssSend('update_cover', {track_id: track.id, browse: true}, reply => { cancelled = reply.cancelled; });
+    const request = host.request('update_cover');
+    host.advance(6200);
+    assert.ok(!host.labelBox(/组件尚未回应/));
+    host.reply(request, {ok: true, cancelled: true});
+    assert.equal(cancelled, true);
+});
+
+test('cold mini seek follows the displayed subsong after playlist replacement', () => {
+    const saved = fixtureTrack({ subsong: 1, title: 'Saved subsong' });
+    const host = createHost({ track, state: {
+        resume: { id: saved.id, title: saved.title, duration: 180, seconds: 20, playlist: 'p', item: 0 },
+        playlists: [{ guid: 'p', name: 'Fixture List', index: 0 }],
+        mini_player: { enabled: true }
+    } });
+    host.resize(380, 104);
+    host.expectText(/^Saved subsong$/);
+    assert.equal(host.context.plman.GetPlaylistItems(0)[0].id, track.id);
+    host.clickHit('HB_MINI', /^seek$/);
+    const seek = host.request('play_match');
+    assert.equal(seek.track_id, saved.id);
+    assert.deepEqual(seek.tracks, [saved.id]);
+    assert.equal(seek.seconds, 90);
+    assert.ok(!host.writes.some(req => req.op === 'play'));
+});
+
+for (const surface of ['settings', 'fullscreen', 'modal']) {
+    test(surface + ' owns the window when mini resize precedes entry acknowledgement', () => {
+        const host = createHost({ track, playing: true });
+        host.clickHit('HB_TOP_ACTIONS', /^mini$/);
+        const enter = host.request('mini_player');
+        if (surface === 'settings') host.clickHit('HB_TOP_ACTIONS', /^settings$/);
+        else if (surface === 'fullscreen') host.clickHit('HB_CTRL', /^fullscreen$/);
+        else host.publish({ ui_open: 1 });
+        host.calls.length = 0;
+        host.resize(380, 104);
+        host.advance(25);
+        host.reply(enter, { ok: true, mini_player: { enabled: true, always_on_top: true } });
+        const restore = host.request('mini_player', host.writes.indexOf(enter) + 1);
+        assert.equal(restore.enabled, false);
+        assert.ok(!host.calls.some(call => call[0] === 'set-size'), 'native restore owns placement');
+        assert.equal(host.context.W, 380);
+        assert.equal(host.context.H, 104);
+        if (surface === 'settings') host.expectText(/^设置$/);
+        assert.equal(host.context.HB_MINI.length, 0);
+        host.resize(1360, 880);
+        host.reply(restore, { ok: true, mini_player: { enabled: false, always_on_top: false } });
+        if (surface === 'settings') host.expectText(/^设置$/);
+        if (surface === 'modal') host.expectText(/^随机偏好$/);
+        if (surface === 'fullscreen') host.expectText(/^退出全屏$/);
+        host.key(27);
+        host.expectText(/^唱片室$/);
+        assert.equal(host.context.ssMiniPlayerActive(), false);
+        assert.equal(host.context.ssState.mini_player.always_on_top, false);
+        assert.equal(host.writes.filter(r => r.op === 'mini_player').length, 2);
+    });
+}
+
+test('native preference opening restores a pinned mini at 200% DPI', () => {
+    const host = createHost({ dpi: 192, width: 1900, height: 1080, state: {
+        mini_player: { enabled: true, always_on_top: true }
+    } });
+    host.resize(760, 208);
+    host.calls.length = 0;
+    host.publish({ ui_open: 1 });
+    const restore = host.request('mini_player');
+    assert.equal(restore.enabled, false);
+    host.resize(1900, 1080);
+    host.reply(restore, { ok: true, mini_player: { enabled: false, always_on_top: false } });
+    host.expectText(/^随机偏好$/);
+    host.key(27);
+    host.expectText(/^唱片室$/);
+    assert.equal(host.context.W, 1900);
+    assert.equal(host.context.H, 1080);
+    assert.equal(host.context.ssState.mini_player.always_on_top, false);
+    assert.ok(!host.calls.some(call => call[0] === 'set-size'), 'keep the restored native placement');
+});
+
+for (const action of ['footer seek', 'mini seek', 'mini previous']) {
+    for (const location of ['original', 'reordered', 'removed']) {
+        test(action + ' sends the saved source and exact subsong when ' + location, () => {
+            const saved = fixtureTrack({ subsong: 1 });
+            const playlist = location === 'original' ? [saved, track] :
+                location === 'reordered' ? [track, saved] : [track];
+            const host = createHost({ track, playlist, state: {
+                resume: { id: saved.id, duration: 180, seconds: 40, playlist: 'p', item: 0 },
+                playlists: [{ guid: 'p', index: 0, name: 'Fixture List' }],
+                mini_player: { enabled: action.startsWith('mini') }
+            } });
+            if (action === 'footer seek') {
+                host.paint();
+                const b = host.context.HB_SEEK;
+                host.click(b.x + b.w / 2, (b.y0 + b.y1) / 2);
+            } else {
+                host.resize(380, 104);
+                host.clickHit('HB_MINI', action === 'mini seek' ? /^seek$/ : /^prev$/);
+            }
+            const seek = host.request('play_match');
+            assert.equal(seek.track_id, saved.id);
+            assert.deepEqual(seek.tracks, [saved.id]);
+            assert.equal(seek.seconds, action === 'mini previous' ? 0 : 90);
+            assert.equal(seek.source_guid, 'p');
+            assert.equal(seek.source_item, 0);
+        });
+    }
+}
+
+test('the details editor owns a double-click over a playable row until it closes', () => {
+    const playlist = Array.from({ length: 25 }, (_, i) => fixtureTrack({ file: 'P:/Music/row' + i + '.flac' }));
+    const host = createHost({ playlist });
+    const c = host.context;
+    host.clickText(/Fixture List/);
+    host.paint();
+    host.advance(750);
+    c.repaintAll();
+    host.paint();
+    host.openTrackInfo();
+    host.clickText(/^编辑信息$/);
+    host.paint();
+    const field = c.HB_TRACK_INFO.find(b => b.act === 'field' && b.index === 1);
+    const x = (field.x0 + field.x1) / 2, y = (field.y0 + field.y1) / 2;
+    const row = c.hit(c.HB_TR, x, y);
+    assert.ok(row, 'editor must cover a live playlist row');
+    host.reply(host.request('personal_flags'), { ok: true, flags: {} });
+    const writes = host.writes.length, calls = host.calls.length;
+    host.click(x, y);
+    c.on_mouse_lbtn_dblclk(x, y);
+    assert.equal(c.ssTrackInfoEditing(), true);
+    assert.deepEqual(host.writes.slice(writes), []);
+    assert.deepEqual(host.calls.slice(calls), []);
+    host.key(27);
+    c.on_mouse_lbtn_dblclk(x, y);
+    assert.deepEqual(host.writes.slice(writes), []);
+    host.key(27);
+    host.paint();
+    c.on_mouse_lbtn_dblclk(x, y);
+    const play = host.request('queue_add', writes);
+    assert.equal(play.play, true);
+    assert.deepEqual(play.tracks, [playlist[row.item].id]);
+});
+
+test('compact transition denies a drop onto stale playlist geometry until restore', () => {
+    const host = createHost();
+    const c = host.context;
+    host.clickText(/Fixture List/);
+    host.paint();
+    const x = c.R.main.x + 1, y = c.R.main.y + 1;
+    host.clickHit('HB_TOP_ACTIONS', /^mini$/);
+    const enter = host.request('mini_player');
+    host.resize(380, 104);
+    assert.equal(c.ssMiniWaiting, true);
+    function dropDenied() {
+        for (const callback of [c.on_drag_enter, c.on_drag_over, c.on_drag_drop]) {
+            const action = { Effect: 1, IsInternal: false };
+            callback(action, x, y, 0);
+            assert.equal(action.Effect, 0);
+            assert.equal(action.Playlist, undefined);
+        }
+        assert.ok(!host.calls.some(call => call[0] === 'undo-backup'));
+    }
+    dropDenied();
+    host.reply(enter, { ok: true, mini_player: { enabled: true } });
+    dropDenied();
+    host.clickHit('HB_MINI', /^restore$/);
+    const restore = host.request('mini_player', host.writes.indexOf(enter) + 1);
+    host.resize(1360, 880);
+    host.reply(restore, { ok: true, mini_player: { enabled: false } });
+    for (const callback of [c.on_drag_enter, c.on_drag_over, c.on_drag_drop]) {
+        const action = { Effect: 1, IsInternal: false };
+        callback(action, x, y, 0);
+        assert.equal(action.Effect, 1);
+        if (callback === c.on_drag_drop)
+            assert.deepEqual([action.Playlist, action.Base, action.ToSelect], [0, 1, true]);
+    }
+    assert.deepEqual(host.calls.filter(call => call[0] === 'undo-backup'), [['undo-backup', 0]]);
+});
+
+for (const [local, global] of [['Alt+F', ''], ['', 'Ctrl+Alt+G'], ['Alt+F', 'Ctrl+Alt+G'], ['', '']]) {
+    test('shortcut scopes: local=' + local + ', global=' + global, () => {
+        const host = createHost({ state: { shortcuts: [{ id: 12, label: 'Test command',
+            local_key: local, global_key: global, key: global || local }] } });
+        section(host, /^快捷键$/);
+        host.expectText(/^Test command$/);
+        // Find both scope labels next to the first command, excluding the other unbound rows.
+        const command = host.labelBox(/^Test command$/);
+        const fields = host.paint().filter(d => d.kind === 'text' &&
+            d.y + d.h / 2 > command.y && d.y + d.h / 2 < command.y + command.h && d.x > command.x);
+        const lines = new Map();
+        for (const d of fields) lines.set(d.y, (lines.get(d.y) || '') + d.text.trim());
+        const values = [...lines.values()].map(value => value.replace(/\s/g, ''));
+        assert.ok(values.includes('应用内' + (local || '未绑定')), values.join(' / '));
+        assert.ok(values.includes('全局' + (global || '未绑定')), values.join(' / '));
+    });
+}
+
+test('legacy snapshot shows an unqualified shortcut with unknown scope', () => {
+    const host = createHost({ state: { shortcuts: [{ id: 12, label: 'Test command', key: 'Alt+F' }] } });
+    section(host, /^快捷键$/);
+    host.expectLine(/范围未知\s*Alt\+F/);
+});

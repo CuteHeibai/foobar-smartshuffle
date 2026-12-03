@@ -19,7 +19,17 @@ function syncOrderFromFb(){ var o=readOrder(); pbRepeat=o===2?2:(o===1?1:0); }
 function toggleShuffle(){ ssSend('enable',{enabled:!pbShuffle}); repaintAll(); }
 function cycleRepeat(){ pbRepeat=(pbRepeat+1)%3; applyPlaybackOrder(); }
 var ROUTE='__verdant_np__', SHUF='__smartshuffle__';
-function isHiddenPl(nm){ return nm===SHUF||nm===ROUTE||nm==='__smartshuffle_library__'||nm==='__smartshuffle_artist__'||nm==='__smartshuffle_album__'; }
+function isHiddenPl(nm){ return nm===SHUF||nm===ROUTE||nm==='__smartshuffle_library__'||nm==='__smartshuffle_artist__'||nm==='__smartshuffle_album__'||nm==='__smartshuffle_radio__'||nm==='__smartshuffle_smart__'; }
+function ssStartSimilarRadio(trackId,limit){
+  if(!trackId)return false;
+  if(typeof rightTab!=='undefined')rightTab='queue';
+  if(typeof ssSetRightPane==='function'&&typeof ssRightOpen!=='undefined'&&!ssRightOpen)ssSetRightPane('queue',true);
+  var args={track_id:trackId};
+  if(typeof limit==='number'&&isFinite(limit)&&limit>0)args.limit=Math.floor(limit);
+  ssSend('play_similar',args);
+  if(typeof repaintAll==='function')repaintAll();
+  return true;
+}
 function playlistOfName(nm){ for(var i=0;i<plman.PlaylistCount;i++) if(plman.GetPlaylistName(i)===nm) return i; return -1; }
 function sameHandle(a,b){ return !!(a&&b&&a.Path===b.Path&&a.SubSong===b.SubSong); }
 function ssPlayOrPause(){ssSend('play_pause');}
@@ -63,8 +73,16 @@ function playPlaylistItem(pl,item){
 }
 function playQueueNext(pl,item){ playPlaylistItem(pl,item); }
 function ssRemoveQueueRow(row){
-  var queue=ssState&&ssState.queue,at=row&&row.queueIndex;
-  if(!row||row.scope!=='priority'||!queue||!queue[at]||queue[at].id!==row.track_id)return false;
+  if(!row)return false;
+  var at=row.queueIndex;
+  if(row.scope==='remaining'){
+    var rem=ssState&&ssState.remaining;
+    if(!rem||!rem[at]||rem[at].id!==row.track_id)return false;
+    ssSend('queue_remove',{scope:'remaining',index:at,track_id:row.track_id});
+    return true;
+  }
+  var queue=ssState&&ssState.queue;
+  if(row.scope!=='priority'||!queue||!queue[at]||queue[at].id!==row.track_id)return false;
   try{
     var live=plman.GetPlaybackQueueContents();
     if(!live||live.length!==queue.length)return false;

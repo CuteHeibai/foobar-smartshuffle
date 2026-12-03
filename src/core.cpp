@@ -148,6 +148,31 @@ std::vector<double> frequency_scores(const std::vector<const Track*>& tracks, co
     }
     return result;
 }
+// Restrained, deadlock-safe preference signal bonus added to the log-weight exponent.
+// Returns exact 0.0 when 2D preference is at neutral (0, 0), and smoothly ramps outside
+// center. Low-sample tracks (< 3 ended samples) never incur a skip penalty; penalties are
+// hard-floored so no track can ever be starved out.
+double signal_bonus(const Track& t, Point p) {
+    const double mag = std::hypot(p.x, p.y);
+    if (!(mag > 0.0)) return 0.0;
+    const double strength = std::min(1.0, mag / 0.25);
+    double bonus = 0.0;
+    if (t.is_favorite) bonus += 0.45;
+    if (std::isfinite(t.listening_score) && t.listening_score >= 0.0 && t.listening_samples >= 3) {
+        const double s = std::clamp(t.listening_score, 0.0, 1.0);
+        if (s > 0.55) {
+            bonus += 0.35 * ((s - 0.55) / 0.45);
+        } else if (s < 0.45 && t.confirmed_switches > 0) {
+            const double skip_rate = std::clamp(
+                static_cast<double>(t.confirmed_switches) / static_cast<double>(t.listening_samples), 0.0, 1.0);
+            if (skip_rate >= 0.35) {
+                const double severity = std::clamp((0.45 - s) / 0.45, 0.0, 1.0) * skip_rate;
+                bonus -= std::min(0.45, 0.55 * severity);
+            }
+        }
+    }
+    return std::clamp(bonus, -0.45, 0.75) * strength;
+}
 double uniform(std::mt19937_64& rng) {
     // Exactly 52 random bits, strictly inside (0,1), independent of STL distributions.
     return (static_cast<double>(rng() >> 12) + .5) / 4503599627370496.0;
@@ -206,6 +231,140 @@ void spread_artists_local(std::vector<std::string>& ids,
 
 double similarity(const Track& a, const Track& b) { return combined(a, b, nullptr); }
 
+double mood_style_similarity(const Track& a, const Track& b, const Corpus& corpus) {
+    // Emphasize key style dimensions in the 65-dim analyzer vector:
+    // [59] tempo (BPM), [60] onset_std (rhythm punch), [61] rms_mean (energy),
+    // [62] rms_std (dynamics), [63] centroid_mean (brightness).
+    if (a.features.size() < 64 || a.features.size() != b.features.size() || corpus.size() < 64) return unknown;
+    constexpr std::size_t dims[5] = {59, 60, 61, 62, 63};
+    constexpr double weights[5] = {0.22, 0.24, 0.28, 0.12, 0.14};
+    double weighted_sq = 0.0, total_w = 0.0;
+    for (std::size_t k = 0; k < 5; ++k) {
+        const auto d = dims[k];
+        const double av = a.features[d], bv = b.features[d];
+        if (!std::isfinite(av) || !std::isfinite(bv)) continue;
+        double diff = 0.0;
+        if (d == 59 && av >= 40.0 && bv >= 40.0) {
+            // Octave-tolerant log BPM difference (penalizes fast rock vs slow ballad).
+            const double log_ratio = std::abs(std::log2(av / bv));
+            diff = std::min(log_ratio, std::abs(log_ratio - 1.0) + 0.55) / 0.28;
+        } else {
+            const auto& s = corpus[d];
+            if (s.spread <= 0) continue;
+            diff = (av / s.magnitude - bv / s.magnitude) / s.spread;
+        }
+        diff = std::clamp(diff, -6.0, 6.0);
+        weighted_sq += weights[k] * diff * diff;
+        total_w += weights[k];
+    }
+    if (total_w <= 0.0) return unknown;
+    return std::exp(-std::sqrt(weighted_sq / total_w));
+}
+
+std::vector<std::string> similar_tracks(const Track& seed_track, const std::vector<Track>& candidates, std::size_t limit) {
+    if (limit == 0 || candidates.empty()) return {};
+    const auto all_items = canonical(candidates);
+    std::vector<const Track*> pool;
+    pool.reserve(all_items.size());
+    for (const auto* t : all_items) if (t->id != seed_track.id) pool.push_back(t);
+    if (pool.empty()) return {};
+
+    auto acoustic_items = pool;
+    acoustic_items.push_back(&seed_track);
+    const auto corpus = scales(acoustic_items);
+
+    bool has_audio_matches = false;
+    for (const auto* t : pool) {
+        if (std::isfinite(audio_similarity(seed_track, *t, &corpus))) {
+            has_audio_matches = true;
+            break;
+        }
+    }
+
+    struct Scored {
+        const Track* track;
+        std::string artist;
+        double base;
+        bool used = false;
+    };
+    std::vector<Scored> scored;
+    scored.reserve(pool.size());
+    for (const auto* t : pool) {
+        const double audio = audio_similarity(seed_track, *t, &corpus);
+        const double mood = mood_style_similarity(seed_track, *t, corpus);
+        const double tags = tag_similarity(seed_track, *t);
+        double base = -1.0;
+        if (std::isfinite(audio)) {
+            if (std::isfinite(mood) && mood < 0.30) continue; // Reject starkly incompatible energy/tempo/brightness.
+            const double acoustic = std::isfinite(mood) ? (0.55 * audio + 0.45 * mood) : audio;
+            base = std::isfinite(tags) ? (0.82 * acoustic + 0.18 * tags) : acoustic;
+        } else if (std::isfinite(tags) && tags > 0.0) {
+            base = has_audio_matches ? (0.45 * tags) : tags;
+        } else {
+            continue; // Never pad radio with tracks having zero audio & zero tag similarity.
+        }
+        const double min_floor = has_audio_matches ? 0.36 : 0.25;
+        if (base < min_floor) continue;
+        scored.push_back({t, label(t->artist), base, false});
+    }
+    if (scored.empty()) return {};
+
+    std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) {
+        if (std::abs(a.base - b.base) > 1e-12) return a.base > b.base;
+        return a.track->id < b.track->id;
+    });
+
+    // Relative drop-off threshold: better to return fewer cohesive tracks than force-fill with off-style songs.
+    const double rel_floor = scored.front().base * (has_audio_matches ? 0.62 : 0.50);
+    scored.erase(std::remove_if(scored.begin(), scored.end(), [&](const Scored& s) {
+        return s.base < rel_floor;
+    }), scored.end());
+    if (scored.empty()) return {};
+
+    // Restrict artist spreading strictly inside the cohesive high-similarity candidate pool.
+    const std::size_t cohesive_cap = std::min(scored.size(), std::max(limit * 2, limit + 10));
+    scored.resize(cohesive_cap);
+
+    std::vector<const Track*> cohesive_tracks;
+    cohesive_tracks.reserve(scored.size());
+    for (const auto& s : scored) cohesive_tracks.push_back(s.track);
+    const bool spread = has_multiple_artists(cohesive_tracks);
+    const std::size_t target = std::min(limit, scored.size());
+    std::vector<std::string> result;
+    result.reserve(target);
+    std::string prev_artist_1 = label(seed_track.artist), prev_artist_2;
+    std::unordered_map<std::string, int> artist_counts;
+
+    for (std::size_t step = 0; step < target; ++step) {
+        std::size_t best = scored.size();
+        double best_score = -std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < scored.size(); ++i) {
+            if (scored[i].used) continue;
+            double s = scored[i].base;
+            if (spread && !scored[i].artist.empty()) {
+                // Gentle tie-breaking spread within the already-filtered cohesive pool so off-style tracks
+                // can never jump ahead of strong style matches.
+                if (scored[i].artist == prev_artist_1) s -= 0.08;
+                else if (scored[i].artist == prev_artist_2) s -= 0.035;
+                const auto it = artist_counts.find(scored[i].artist);
+                if (it != artist_counts.end()) s -= 0.015 * static_cast<double>(it->second);
+            }
+            if (best == scored.size() || s > best_score + 1e-12 ||
+                (std::abs(s - best_score) <= 1e-12 && scored[i].track->id < scored[best].track->id)) {
+                best = i;
+                best_score = s;
+            }
+        }
+        if (best == scored.size()) break;
+        scored[best].used = true;
+        result.push_back(scored[best].track->id);
+        prev_artist_2 = prev_artist_1;
+        prev_artist_1 = scored[best].artist;
+        if (!prev_artist_1.empty()) ++artist_counts[prev_artist_1];
+    }
+    return result;
+}
+
 std::size_t cooldown_size(std::size_t total) {
     if (total <= 1) return 0;
     const std::size_t cap = std::min<std::size_t>(25, std::max<std::size_t>(1, total / 2));
@@ -226,7 +385,8 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
     }
     auto acoustic_items = items;
     if (anchor && !by_id.count(anchor->id)) acoustic_items.push_back(anchor);
-    p = normalized(p);
+    const Point pref = normalized(p);
+    p = pref;
     if (p.y != 0 && !has_style_evidence(acoustic_items)) p.y = 0;
     std::mt19937_64 rng(seed);
     const auto frequencies = frequency_scores(items, recent);
@@ -293,7 +453,7 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
         for (std::size_t c = 0; c < candidates.size(); ++c) {
             const auto i = candidates[c];
             const double style = (p.y != 0 && previous) ? combined(*previous, *items[i], &corpus) : unknown;
-            double exponent = 2.5 * p.x * frequencies[i] - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
+            double exponent = 2.5 * p.x * frequencies[i] + signal_bonus(*items[i], pref) - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
             if (spread_strength > 0 && !artists[i].empty()) {
                 if (artists[i] == prev_artist_1) exponent -= 2.2 * spread_strength;
                 else if (artists[i] == prev_artist_2) exponent -= 0.7 * spread_strength;
@@ -325,7 +485,8 @@ std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64
     auto acoustic_items = items;
     if (anchor && std::none_of(items.begin(), items.end(), [&](const auto* item) { return item->id == anchor->id; }))
         acoustic_items.push_back(anchor);
-    p = normalized(p);
+    const Point pref = normalized(p);
+    p = pref;
     if (p.y != 0 && !has_style_evidence(acoustic_items)) p.y = 0;
     std::mt19937_64 rng(seed);
     const auto frequencies = frequency_scores(items, recent);
@@ -341,7 +502,7 @@ std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64
         std::vector<std::pair<double, std::size_t>> keys;
         keys.reserve(items.size());
         for (std::size_t i = 0; i < items.size(); ++i)
-            keys.emplace_back(-std::log(uniform(rng)) / std::exp(2.5 * p.x * frequencies[i]), i);
+            keys.emplace_back(-std::log(uniform(rng)) / std::exp(2.5 * p.x * frequencies[i] + signal_bonus(*items[i], pref)), i);
         std::sort(keys.begin(), keys.end());
         for (const auto& [key, i] : keys) result.push_back(items[i]->id);
         if (spread) {
@@ -365,7 +526,7 @@ std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64
         for (std::size_t c = 0; c < candidates.size(); ++c) {
             const auto i = candidates[c];
             const double style = previous ? combined(*previous, *items[i], &corpus) : unknown;
-            double exponent = 2.5 * p.x * frequencies[i] - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
+            double exponent = 2.5 * p.x * frequencies[i] + signal_bonus(*items[i], pref) - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
             if (spread_strength > 0 && !artists[i].empty()) {
                 if (artists[i] == prev_artist_1) exponent -= 2.2 * spread_strength;
                 else if (artists[i] == prev_artist_2) exponent -= 0.7 * spread_strength;

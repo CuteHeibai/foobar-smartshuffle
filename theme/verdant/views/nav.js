@@ -2,19 +2,26 @@
    Part of Verdant, an Apple Music-style theme for foobar2000. Loaded by main.js;
    every module shares one global scope, so load order is set there. */
 
-var HB_ARTISTS_NAV=null,HB_STATS_NAV=null;
+var HB_ARTISTS_NAV=null,HB_STATS_NAV=null,HB_SMART_NAV=null;
 // one sidebar playlist row: compact cover + name + subtitle
 function ssNavSelectFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?22:16):COL.rowActive;}
 function ssNavHoverFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?12:8):COL.rowHover;}
-function drawNavRow(gr,y,h,on,hov,pi,name,sub,picked){
+function drawNavRow(gr,y,h,on,hov,pi,name,sub,picked,isSource){
   var s=ssDensity,pad=Math.round(12*s),rm=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rs=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
   if(on||hov||picked) ssFillContinuousRect(gr,R.navLib.x+pad,y+2,R.navLib.w-pad*2,h-4,rm,rm,on||picked?ssNavSelectFill():ssNavHoverFill());
+  else if(isSource&&typeof ssAccent==='function') ssFillContinuousRect(gr,R.navLib.x+pad,y+2,R.navLib.w-pad*2,h-4,rm,rm,ssAccent(14));
+  if(isSource){
+    var barH=Math.max(12,Math.round(h*.48)),barW=Math.max(3,Math.round(3*s));
+    ssFillContinuousRect(gr,R.navLib.x+pad,y+Math.round((h-barH)/2),barW,barH,barW/2,barW/2,COL.green);
+  }
   var cs=Math.round(34*s), cx=R.navLib.x+Math.round(18*s), cy=y+Math.round((h-cs)/2);
   if(pi>=0) drawPlCover(gr,cx,cy,cs,rs,pi,name); else drawLibCover(gr,cx,cy,cs,rs);
-  var right=R.navLib.x+R.navLib.w,tx=cx+cs+Math.round(10*s),tw=Math.max(1,right-pad-Math.round(8*s)-tx-(picked?36:(hov&&pi>=0)?24:0));
-  tL(gr,name,FONT.pl,on?COL.text:COL.text,tx,y+Math.round(7*s),tw,Math.round(18*s));
-  tL(gr,sub,FONT.plSub,COL.text3,tx,y+Math.round(25*s),tw,Math.round(15*s));
+  var right=R.navLib.x+R.navLib.w,badgeReserve=picked?36:(isSource&&!(hov&&pi>=0))?26:(hov&&pi>=0)?24:0;
+  var tx=cx+cs+Math.round(10*s),tw=Math.max(1,right-pad-Math.round(8*s)-tx-badgeReserve);
+  tL(gr,name,FONT.pl,isSource?COL.green:COL.text,tx,y+Math.round(7*s),tw,Math.round(18*s));
+  tL(gr,isSource?('播放来源 · '+sub):sub,FONT.plSub,isSource?COL.green:COL.text3,tx,y+Math.round(25*s),tw,Math.round(15*s));
   if(picked)tC(gr,'\uE73E',FONT.icon,COL.green,right-52,y,24,h);
+  else if(isSource&&!(hov&&pi>=0)&&typeof drawIcon==='function')drawIcon(gr,'equalizer',COL.green,right-pad-Math.round(22*s),y,Math.round(16*s),h,Math.round(13*s));
 }
 function ssDrawNavItem(gr,x,w,y,h,icon,label,on,hov,rightText,s){
   var pad=Math.round(12*s),rItem=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
@@ -63,7 +70,7 @@ function drawNav(gr){
   var secX=R.navLib.x+Math.round(20*s),secW=Math.max(1,R.navLib.w-Math.round(36*s)),secH=Math.round(20*s),secPad=Math.round(4*s);
   var active=plman.ActivePlaylist, pls=visiblePlaylists();
   var footH=72*s, footTop=R.navLib.y+R.navLib.h-footH;   // pinned "add playlist" footer, always visible
-  var rowH=Math.round(30*s),pinY=R.navLib.y+Math.round(48*s),libRowsH=rowH*4;
+  var rowH=Math.round(30*s),pinY=R.navLib.y+Math.round(48*s),libRowsH=rowH*5;
   tL(gr,'音乐库',FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
   var personalEnabled=typeof ssPersonalEnabled==='function'&&ssPersonalEnabled();
   var personalRoom=R.navLib.h-footH-48*s-libRowsH-40*s;
@@ -77,7 +84,7 @@ function drawNav(gr){
   var scrollTop=pinY,shortRail=viewH<30*s,headerSpan=listTop-pinY;
   if(shortRail){
     viewH=Math.max(0,cropY-scrollTop);
-    if(!viewH){HB_ALLSONGS=HB_ALBUMS=HB_ARTISTS_NAV=HB_STATS_NAV=SBN=null;NAV_MAX=0;drawAddPlaylist(gr,footTop,footH);return;}
+    if(!viewH){HB_ALLSONGS=HB_ALBUMS=HB_ARTISTS_NAV=HB_STATS_NAV=HB_SMART_NAV=SBN=null;NAV_MAX=0;drawAddPlaylist(gr,footTop,footH);return;}
   }
   var contentH=pls.length*rh+(shortRail?headerSpan:0), maxPx=Math.max(0,contentH-viewH);
   NAV_MAX=maxPx;
@@ -100,15 +107,18 @@ function drawNav(gr){
     gr.FillSolidRect(R.navLib.x,scrollTop,R.navLib.w,viewH,COL.black);
     pinY-=navScroll;listTop-=navScroll;playlistScroll=0;
   }
+  var playingSourceGuid=typeof ssState!=='undefined'&&ssState&&ssState.source?ssState.source:'';
   for(var k=Math.max(0,Math.floor((shortRail?scrollTop-listTop:playlistScroll)/rh)); k<pls.length; k++){
     var ry=listTop+k*rh-playlistScroll; if(ry>=cropY) break;
     var i2=pls[k], nm=plName(i2);
     var hy0=Math.max(ry,listTop,shortRail?scrollTop:listTop), hy1=Math.min(ry+rh,cropY);
     var rowHov=(hy1>hy0) && hv(R.navLib.x,hy0,R.navLib.x+R.navLib.w,hy1);
-    var info=ssPickedPlaylists.size&&ssPlaylistInfo(i2);
-    drawNavRow(gr,ry,rh,view==='playlist'&&i2===active,rowHov,i2,nm,plCount(i2)+' 首歌曲',info&&ssPickedPlaylists.has(info.guid));
+    var info=typeof ssPlaylistInfo==='function'?ssPlaylistInfo(i2):null;
+    var isPicked=!!(ssPickedPlaylists&&ssPickedPlaylists.size&&info&&ssPickedPlaylists.has(info.guid));
+    var isSource=!!(playingSourceGuid&&info&&info.guid===playingSourceGuid);
+    drawNavRow(gr,ry,rh,view==='playlist'&&i2===active,rowHov,i2,nm,plCount(i2)+' 首歌曲',isPicked,isSource);
     if(rowHov && ry>=Math.max(listTop,shortRail?scrollTop:listTop)) drawDots(gr,R.navLib.x+R.navLib.w-32,ry+(rh-24)/2,i2);
-    if(hy1>hy0) HB_PL.push({x0:R.navLib.x,y0:hy0,x1:R.navLib.x+R.navLib.w,y1:hy1,i:i2});
+    if(hy1>hy0) HB_PL.push({x0:R.navLib.x,y0:hy0,x1:R.navLib.x+R.navLib.w,y1:hy1,i:i2,isSource:isSource});
   }
   // crop partial rows top & bottom, redraw the sticky header block, then the scrollbar
   if(!shortRail){
@@ -120,13 +130,14 @@ function drawNav(gr){
     {icon:'songs',label:'全部歌曲',on:view==='songs'&&songsGroup!=='artist',count:''},
     {icon:'album',label:'专辑',on:view==='albums'||view==='album',count:''},
     {icon:'artist',label:'歌手',on:view==='artist'||(view==='songs'&&songsGroup==='artist'),count:''},
-    {icon:'stats',label:'聆听统计',on:view==='stats',count:''}
+    {icon:'stats',label:'聆听统计',on:view==='stats',count:''},
+    {icon:'sparkle',label:'智能合集',on:view==='smart_collections',count:''}
   ];
   for(var e=0;e<libEntries.length;e++){
     var ey=pinY+e*rowH,entry=libEntries[e];
     var eb=e===0?{x0:R.navLib.x,y0:ey,x1:R.navLib.x+R.navLib.w,y1:ey+rowH}:{x0:R.navLib.x+pad,y0:ey,x1:R.navLib.x+R.navLib.w-pad,y1:ey+rowH};
     ssDrawNavItem(gr,R.navLib.x,R.navLib.w,ey,rowH,entry.icon,entry.label,entry.on,hv(eb.x0,ey,eb.x1,eb.y1),entry.count,s);
-    if(e===0)HB_ALLSONGS=eb;else if(e===1)HB_ALBUMS=eb;else if(e===2)HB_ARTISTS_NAV=eb;else HB_STATS_NAV=eb;
+    if(e===0)HB_ALLSONGS=eb;else if(e===1)HB_ALBUMS=eb;else if(e===2)HB_ARTISTS_NAV=eb;else if(e===3)HB_STATS_NAV=eb;else HB_SMART_NAV=eb;
   }
   if(personalH){
     var pBase=pinY+libRowsH+secGap;
@@ -147,7 +158,7 @@ function drawNav(gr){
       return box.y0<box.y1?box:null;
     }
     HB_ALLSONGS=clipped(HB_ALLSONGS);HB_ALBUMS=clipped(HB_ALBUMS);
-    HB_ARTISTS_NAV=clipped(HB_ARTISTS_NAV);HB_STATS_NAV=clipped(HB_STATS_NAV);
+    HB_ARTISTS_NAV=clipped(HB_ARTISTS_NAV);HB_STATS_NAV=clipped(HB_STATS_NAV);HB_SMART_NAV=clipped(HB_SMART_NAV);
     if(personalH)HB_PERSONAL=HB_PERSONAL.filter(clipped);
     layer.finish();gr=outer;listTop=scrollTop;
   }

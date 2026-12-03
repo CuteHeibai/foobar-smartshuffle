@@ -157,6 +157,14 @@ function ssPreferenceLabel(){
   var x=ssDraft.x, y=ssDraft.y;
   return (x<-.2?'少听探索':x>.2?'常听优先':'均衡聆听')+' · '+(y>.2?'风格跳跃':y<-.2?'风格相似':'风格均衡');
 }
+function ssPreferenceSignalHint(){
+  var ps=ssState&&ssState.preference_signals;
+  var fav=!ps||ps.favorites!==false, lis=!ps||ps.listening!==false;
+  if(fav&&lis)return '已启用收藏/评分联动';
+  if(fav)return '已启用收藏加成';
+  if(lis)return '已启用评分联动';
+  return '未启用收藏/评分联动';
+}
 function ssGeometry(w,h){
   var tracks=ssState&&ssState.preview&&ssState.preview.tracks;
   var withPreview=SS_GRID&&ssDragging?SS_GRID.withPreview:!!(tracks&&tracks.length);
@@ -197,7 +205,8 @@ function drawPreference(gr,staticOnly){
     SS_HB.push({x0:sx,y0:sy,x1:sx+sww,y1:sy+sh,act:sItems[si].act,enabled:!ssApplyId});
   }
   var cd=ssState&&typeof ssState.cooldown==='number'?ssState.cooldown:25;
-  var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  同歌手防扎堆'):(ssPreferenceLabel()+'  ·  整轮全覆盖 · 跨轮防近距重复');
+  var sigHint=ssPreferenceSignalHint();
+  var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  '+sigHint):(ssPreferenceLabel()+'  ·  整轮全覆盖  ·  '+sigHint);
   tL(gr,subHint,FONT.meta,COL.text2,x+24,y+56,w-48,26);
   var px=x+24,pw=m.left-12, available=Math.max(0,m.areaH-34), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
   var minRowH=Math.ceil(24*UISCALE),capacity=Math.min(8,Math.floor(available/minRowH));
@@ -287,15 +296,106 @@ function ssQueueSongCounts(priority,following){
   ssQueueCountCache={priority:priority,following:following,manual:manualIds.size,automatic:followingIds.size,total:total};
   return ssQueueCountCache;
 }
+var HB_QUEUE_HDR=[];
+function ssQueueSourceSummary(){
+  if(!ssState)return {label:'未选择播放来源',temp:false,kind:'none'};
+  var src=ssState.source_name||'';
+  if(src==='__smartshuffle_radio__'){
+    var title=ssState.radio&&ssState.radio.title?ssState.radio.title:'';
+    return {label:title?('相似电台 · '+title):'相似电台',temp:true,kind:'radio'};
+  }
+  if(src==='__smartshuffle_smart__'){
+    var stitle=ssState.smart_collection&&ssState.smart_collection.title?ssState.smart_collection.title:'';
+    return {label:stitle?('智能合集 · '+stitle):'智能合集',temp:true,kind:'smart'};
+  }
+  if(src&&!(typeof isHiddenPl==='function'&&isHiddenPl(src))){
+    return {label:'来源 · '+src,temp:false,kind:'playlist'};
+  }
+  return {label:ssState.source?'临时歌曲列表':'未选择播放来源',temp:!!ssState.source,kind:'temp'};
+}
+function ssOpenSourcePicker(box){
+  if(!ssState||typeof ssShowPopup!=='function')return;
+  var items=[],sum=ssQueueSourceSummary(),ret=ssState.return_source;
+  if(sum.temp){
+    if(ret&&ret.name){
+      items.push({label:'返回原歌单「'+ret.name+'」',primary:true,icon:'back',run:function(){ssSend('return_source',{play:false});repaintAll();}});
+      items.push({label:'立即切回并播放「'+ret.name+'」',icon:'play',run:function(){ssSend('return_source',{play:true});repaintAll();}});
+    }
+    items.push({label:'将当前列表另存为新歌单',icon:'add',run:function(){ssSend('save_source_playlist',{});repaintAll();}});
+    items.push({separator:true});
+  }
+  var playlists=(ssState.playlists||[]).filter(function(p){return p&&p.name&&!(typeof isHiddenPl==='function'&&isHiddenPl(p.name));});
+  if(playlists.length){
+    items.push({heading:true,label:'切换后续待播来源（不打断当前曲）'});
+    for(var i=0;i<playlists.length;i++){
+      (function(p){
+        items.push({label:p.name,checked:p.guid===ssState.source,run:function(){ssSend('set_source',{playlist_guid:p.guid,play:false});repaintAll();}});
+      })(playlists[i]);
+    }
+    items.push({separator:true});
+    var playNowChildren=playlists.map(function(p){
+      return {label:p.name,checked:p.guid===ssState.source,run:function(){ssSend('set_source',{playlist_guid:p.guid,play:true});repaintAll();}};
+    });
+    items.push({label:'立即切换并播放歌单',icon:'play',children:playNowChildren});
+  }else{
+    items.push({label:'暂无可切换的用户歌单',disabled:true});
+  }
+  ssShowPopup(items,box.x0,box.y1+4,'',false,'playback',box,true);
+}
+function ssQueueHeaderAt(x,y){
+  for(var i=HB_QUEUE_HDR.length-1;i>=0;i--)if(inRect(x,y,HB_QUEUE_HDR[i]))return HB_QUEUE_HDR[i];
+  return null;
+}
+function ssActivateQueueHeader(act){
+  if(!act)return false;
+  if(act.act==='source-picker'){ssOpenSourcePicker(act);return true;}
+  if(act.act==='return-source'){ssSend('return_source',{play:false});repaintAll();return true;}
+  if(act.act==='clear-priority'){ssSend('queue_clear',{scope:'priority'});repaintAll();return true;}
+  if(act.act==='reshuffle'){ssSend('restart');repaintAll();return true;}
+  return false;
+}
 function ssDrawNativeQueue(gr,r,x,qy,bottom){
   if(!ssState) return false;
+  HB_QUEUE_HDR=[];
   var list=(pbShuffle?ssState.remaining:ssState.native_next)||[], priority=ssState.queue||[], rowCount=priority.length+list.length;
   var counts=ssQueueSongCounts(priority,list);
   var metrics=ssTrackTextMetrics(ssDensity,true);
   var rh=Math.max(56,metrics.height+metrics.title+4);
   var headerH=Math.round(30*ssDensity),act=Math.max(34,Math.round(32*ssDensity)),width=r.w-36;
+  var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   var source=ssState.source_name,showSource=source&&!isHiddenPl(source);
-  var autoLabel=pbShuffle?(ssState.shuffle_strategy==='free'?'智能随机 · 自由偏好':'智能随机 · 本轮剩余'):showSource?'歌单 · '+source:'歌单后续';
+  var radio=source==='__smartshuffle_radio__'&&ssState.radio&&ssState.radio.title?ssState.radio:null;
+  var smartCol=source==='__smartshuffle_smart__'&&ssState.smart_collection&&ssState.smart_collection.title?ssState.smart_collection:null;
+  var autoLabel=radio?('相似电台 · '+radio.title):smartCol?('智能合集 · '+smartCol.title):(source==='__smartshuffle_radio__'?'相似电台':source==='__smartshuffle_smart__'?'智能合集':pbShuffle?(ssState.shuffle_strategy==='free'?'智能随机 · 自由偏好':'智能随机 · 本轮剩余'):showSource?'歌单 · '+source:'歌单后续');
+
+  // Compact Active Playback Source selector bar (always visible at top of Queue pane)
+  var sum=ssQueueSourceSummary(),srcH=Math.round(28*s);
+  var srcBox={x0:x,y0:qy,x1:x+width,y1:qy+srcH,act:'source-picker',label:'切换播放来源：'+sum.label};
+  var srcHot=hv(srcBox.x0,srcBox.y0,srcBox.x1,srcBox.y1);
+  ssFillContinuousRect(gr,srcBox.x0,srcBox.y0,width,srcH,rMd,rMd,srcHot?COL.rowHover:COL.elev);
+  if(typeof strokeRound==='function')strokeRound(gr,srcBox.x0,srcBox.y0,width,srcH,rMd,1,sum.temp?COL.green:COL.line);
+  if(typeof drawIcon==='function'){
+    drawIcon(gr,sum.temp?'sparkle':'equalizer',sum.temp?COL.green:COL.text2,srcBox.x0+Math.round(8*s),srcBox.y0,Math.round(14*s),srcH,Math.round(13*s));
+    drawIcon(gr,'chevron',COL.text2,srcBox.x1-Math.round(20*s),srcBox.y0,Math.round(14*s),srcH,Math.round(13*s));
+  }
+  tL(gr,sum.label,FONT.plSub,sum.temp?COL.text:COL.text2,srcBox.x0+Math.round(26*s),srcBox.y0,Math.max(20,width-Math.round(48*s)),srcH);
+  HB_QUEUE_HDR.push(srcBox);
+  qy+=srcH+Math.round(6*s);
+
+  // One-click Return to Previous Playlist pill when in temporary Radio / Smart Collection
+  var ret=sum.temp&&ssState.return_source&&ssState.return_source.name?ssState.return_source:null;
+  if(ret){
+    var retH=Math.round(26*s),retText='返回 '+ret.name;
+    var retBox={x0:x,y0:qy,x1:x+width,y1:qy+retH,act:'return-source',label:'返回原歌单 '+ret.name};
+    var retHot=hv(retBox.x0,retBox.y0,retBox.x1,retBox.y1);
+    ssFillContinuousRect(gr,retBox.x0,retBox.y0,width,retH,rMd,rMd,retHot?(COL.greenHover||COL.rowHover):(typeof ssAccent==='function'?ssAccent(24):COL.rowActive));
+    if(typeof strokeRound==='function')strokeRound(gr,retBox.x0,retBox.y0,width,retH,rMd,1,COL.green);
+    if(typeof drawIcon==='function')drawIcon(gr,'back',retHot?COL.onAccent:COL.green,retBox.x0+Math.round(8*s),retBox.y0,Math.round(14*s),retH,Math.round(13*s));
+    tL(gr,retText,FONT.plSub,retHot?COL.onAccent:COL.green,retBox.x0+Math.round(26*s),retBox.y0,Math.max(20,width-Math.round(34*s)),retH);
+    HB_QUEUE_HDR.push(retBox);
+    qy+=retH+Math.round(8*s);
+  }
+
   var sections=[];
   if(priority.length)sections.push({label:'手动待播',scope:'priority',items:priority,songs:counts.manual});
   if(list.length)sections.push({label:autoLabel,scope:pbShuffle?'remaining':'native',items:list,songs:counts.automatic});
@@ -322,8 +422,23 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
       var rowTop=sectionY+headerH,first=Math.max(0,Math.floor((top-rowTop)/rh));
       if(rowTop>top){
         gr.FillSolidRect(x,sectionY,width,1,COL.line);
-        tL(gr,section.label,FONT.pl,COL.text,x,sectionY+1,width-58,headerH-1);
-        tR(gr,section.songs+' 首',FONT.qArtist,COL.text2,x,sectionY+1,width,headerH-1);
+        var secAction=section.scope==='priority'?{act:'clear-priority',text:'清空',label:'清空手动待播队列'}:
+          (section.scope==='remaining'&&pbShuffle&&source!=='__smartshuffle_radio__'?{act:'reshuffle',text:'换一批',label:'重排待播队列'}:null);
+        var countText=section.songs+' 首';
+        var countW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,countText,FONT.qArtist))+Math.round(8*s):Math.round(44*s);
+        var actBtnW=secAction?(typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,secAction.text,FONT.plSub))+Math.round(14*s):Math.round(48*s)):0;
+        var rightReserve=countW+(actBtnW?actBtnW+Math.round(6*s):0);
+        tL(gr,section.label,FONT.pl,COL.text,x,sectionY+1,Math.max(24,width-rightReserve-Math.round(6*s)),headerH-1);
+        var countX=x+width-countW-(actBtnW?actBtnW+Math.round(6*s):0);
+        tR(gr,countText,FONT.qArtist,COL.text2,countX,sectionY+1,countW,headerH-1);
+        if(secAction&&sectionY>=top-2&&rowTop<=bottom){
+          var abH=Math.round(20*s),abX=x+width-actBtnW,abY=sectionY+Math.round((headerH-abH)/2);
+          var abHot=hv(abX,abY,abX+actBtnW,abY+abH);
+          ssFillContinuousRect(gr,abX,abY,actBtnW,abH,rSm,rSm,abHot?COL.rowHover:COL.elev);
+          if(typeof strokeRound==='function')strokeRound(gr,abX,abY,actBtnW,abH,rSm,1,COL.line);
+          tC(gr,secAction.text,FONT.plSub,abHot?COL.text:COL.text2,abX,abY,actBtnW,abH);
+          HB_QUEUE_HDR.push({x0:abX,y0:Math.max(top,abY),x1:abX+actBtnW,y1:Math.min(bottom,abY+abH),act:secAction.act,label:secAction.label});
+        }
       }
       for(var i=first;i<section.items.length;i++){
         var rowY=rowTop+i*rh;
@@ -338,6 +453,10 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
         if(tr.playlist!==undefined){hb.pl=tr.playlist;hb.item=tr.item;}
         var right=r.x+r.w-18,actionY=rowY+Math.round((rh-act)/2);
         hb.more={x0:right-act,y0:actionY,x1:right,y1:actionY+act};
+        if(section.scope==='priority'||section.scope==='remaining'){
+          var rmW=Math.max(26,Math.round(28*s));
+          hb.remove={x0:hb.more.x0-rmW-2,y0:actionY,x1:hb.more.x0-2,y1:actionY+act};
+        }
         HB_Q.push(hb);
         ssDrawCachedRow(gr,'queue:'+section.scope+':'+i+':'+tr.id+':'+meta.t+':'+meta.a+(next?':next':''),r.x,rowY,r.w,rh,function(gr){
           ssDrawQueueTrackLabels(gr,meta.t,meta.a,x,rowY,hb.more.x0-x-Math.round(6*ssDensity),rh,metrics,next);

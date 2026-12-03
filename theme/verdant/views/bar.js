@@ -36,7 +36,7 @@ function ssTransportLayout(w,left,right,s){
   var room=Math.max(0,Math.min(center-left,right-center));
   return {center:center,seekWidth:Math.max(24,Math.min(380*s,room*2-112*s))};
 }
-function ssResumeTrack(){return !NP&&typeof ssState!=='undefined'&&ssState?ssState.resume:null;}
+function ssResumeTrack(){return (typeof NP==='undefined'||!NP)&&typeof ssState!=='undefined'&&ssState?ssState.resume:null;}
 function ssHasTransportSource(){
   if(ssResumeTrack()||NP||fb.IsPlaying||fb.IsPaused)return true;
   if(ssState&&ssState.queue&&ssState.queue.length)return true;
@@ -219,8 +219,9 @@ function ssBeginPlaybackReveal(){
     repaintBar();
   },24);
 }
+var HB_BAR_TRACK=null;
 function drawBar(gr){
-  HB_CTRL=[];
+  HB_CTRL=[];HB_BAR_TRACK=null;
   var by=R.barY;
   var s=ssDensity;
   gr.FillSolidRect(0,by,W,M.barH,COL.black);
@@ -232,6 +233,7 @@ function drawBar(gr){
   var activeTrack=NP||resume;
   var personalSpace=R.barInfoW-tx>=216*s&&activeTrack&&typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()?56*s:0;
   var titleW=Math.max(20,R.barInfoW-tx-12*s-personalSpace),idleTitle=!NP&&!resume;
+  if(activeTrack)HB_BAR_TRACK={x0:cx,y0:by+Math.round(4*s),x1:Math.max(cx+cs,R.barInfoW-personalSpace-Math.round(8*s)),y1:by+M.barH-Math.round(4*s)};
   var titleY=idleTitle?by+Math.round((M.barH-20*s)/2):by+26*s;
   ssDrawFooterTitle(gr,NP?npTitleStr:resume?resume.title:'尚未播放',FONT.npTitle,idleTitle?COL.text2:COL.text,tx,titleY,titleW,20*s);
   if(!idleTitle)tL(gr,resume?resume.artist:npArtistStr,FONT.npArtist,COL.text2,tx,by+50*s,titleW,18*s);
@@ -243,11 +245,13 @@ function drawBar(gr){
     var summary=ssState&&ssState.personal||{},fx=R.barInfoW-personalSpace-6*s,fy=by+(M.barH-28*s)/2;
     var favOn=!!summary.now_favorite,laterOn=!!summary.now_later;
     if(!NP&&resume&&resume.id){
-      if(typeof ssPersonalFlags!=='undefined'&&ssPersonalFlags&&!ssPersonalFlags[resume.id]&&typeof ssPersonalVisible==='function'){
+      if((typeof summary.resume_favorite!=='boolean'||typeof summary.resume_later!=='boolean')&&typeof ssPersonalFlags!=='undefined'&&ssPersonalFlags&&!ssPersonalFlags[resume.id]&&typeof ssPersonalVisible==='function'){
         var vis=typeof ssPersonalVisibleIDs!=='undefined'&&Array.isArray(ssPersonalVisibleIDs)?ssPersonalVisibleIDs:[];
         ssPersonalVisible(vis.concat([resume.id]));
       }
-      if(typeof ssPersonalFlag==='function'){
+      if(typeof summary.resume_favorite==='boolean'&&typeof summary.resume_later==='boolean'){
+        favOn=summary.resume_favorite;laterOn=summary.resume_later;
+      }else if(typeof ssPersonalFlag==='function'){
         var rFlag=ssPersonalFlag(resume.id);
         favOn=!!rFlag.favorite;laterOn=!!rFlag.later;
       }

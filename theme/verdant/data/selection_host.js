@@ -56,15 +56,19 @@ function ssQueueRowSelected(row){
   var index=row.queueIndex===undefined?row.item:row.queueIndex,item=ssQueueRows[index];
   return !!(item&&(!row.track_id||row.track_id===item.track_id)&&ssQueueSelect.isSelected(index));
 }
-var ssQueueActionDown=null;
+var ssQueueActionDown=null,ssQueueRemoveDown=null;
 function ssQueueActionAt(x,y){
   return HB_Q.find(function(row){return row.more&&inRect(x,y,row)&&inRect(x,y,row.more);})||null;
 }
+function ssQueueRemoveAt(x,y){
+  return HB_Q.find(function(row){return row.remove&&inRect(x,y,row)&&inRect(x,y,row.remove);})||null;
+}
 function ssOpenQueueMenu(row,x,y){
-  var manual=row.scope==='priority',extra=[];
-  if(manual)extra.push({label:'从待播队列移除',run:function(){if(ssRemoveQueueRow(row))repaintQueue();}});
-  if(row.track_id)ssOpenNativeMenu('context',{track_id:row.track_id},x,y,extra,manual);
-  else if(manual)ssShowPopup(extra,x,y,'',false,'context');
+  var removable=row.scope==='priority'||row.scope==='remaining',extra=[];
+  if(removable)extra.push({label:'从待播队列移除',run:function(){if(ssRemoveQueueRow(row))repaintQueue();}});
+  if(row.track_id)extra.push({label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(row.track_id);else ssSend('play_similar',{track_id:row.track_id});}});
+  if(row.track_id)ssOpenNativeMenu('context',{track_id:row.track_id},x,y,extra,removable);
+  else if(removable)ssShowPopup(extra,x,y,'',false,'context');
   ssSetContextTargets([row]);
 }
 function ssQueueSelectionContext(row){
@@ -220,7 +224,9 @@ function ssBatchTrackMenu(row,x,y){
   copy.push({label:'新建歌单',run:function(){transfer('',false,true);}});move.push({label:'新建歌单',run:function(){transfer('',true,true);}});
   for(var i=0;i<lists.length;i++)(function(p){if(isHiddenPl(p.name)||!p.writable||p.index===row.pl)return;copy.push({label:p.name,run:function(){transfer(p.guid,false,false);}});move.push({label:p.name,run:function(){transfer(p.guid,true,false);}});})(lists[i]);
   if(copy.length>1){copy.splice(1,0,{separator:true});move.splice(1,0,{separator:true});}
-  var extra=[{label:'排到待播队尾',run:function(){ssSend('queue_add',args);}},{label:'添加到歌单',children:copy}];
+  var extra=[{label:'排到待播队尾',run:function(){ssSend('queue_add',args);}}];
+  if(args.tracks.length===1)extra.push({label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(args.tracks[0]);else ssSend('play_similar',{track_id:args.tracks[0]});}});
+  extra.push({label:'添加到歌单',children:copy});
   if(args.tracks.length>1)extra.unshift({label:'已选 '+args.tracks.length+' 首歌曲',heading:true});
   if(canMove)extra.push({label:'移动到歌单',children:move},{label:'从此歌单移除',run:function(){ssSend('tracks_remove',args);}});
   if(typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()){

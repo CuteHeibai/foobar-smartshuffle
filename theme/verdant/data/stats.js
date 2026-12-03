@@ -1,6 +1,6 @@
 ﻿/* Statistics requests are scoped to this page and the active filter. */
 var ssStats={tab:'rank',from:'',to:'',order:'score',ascending:false,offset:0,limit:20,
-  data:null,error:'',edit:null,timer:0,request:'',key:'',next:0,revision:null,dirty:false};
+  mergeByTrack:false,data:null,error:'',edit:null,timer:0,request:'',key:'',next:0,revision:null,dirty:false};
 var HB_STATS=[],ssStatsDown=null,ssStatsScroll=0,ssStatsScrollT=0,ssStatsMax=0;
 var ssFsStatsPrevious='default';
 function ssStatsActive(){return fsMode?fsView==='stats':view==='stats';}
@@ -31,11 +31,71 @@ function ssStatsQuery(){
   if(ssStats.request||!ssStatsActive())return;
   ssStats.dirty=false;ssStats.next=Date.now()+15000;
   ssStats.request=ssSend('listening_stats',{from:ssStats.from,to:ssStats.to,order:ssStats.order,
-    ascending:ssStats.ascending,offset:ssStats.offset,limit:ssStats.limit});
+    ascending:ssStats.ascending,offset:ssStats.offset,limit:ssStats.limit,merge_by_track:!!ssStats.mergeByTrack});
   ssStats.key=ssStatsFilterKey();
 }
 function ssStatsFilterKey(){
-  return [ssStats.from,ssStats.to,ssStats.order,ssStats.ascending,ssStats.offset].join('|');
+  return [ssStats.from,ssStats.to,ssStats.order,ssStats.ascending,ssStats.offset,ssStats.mergeByTrack?1:0].join('|');
+}
+function ssStatsNormalizeOverview(raw){
+  var o=raw&&typeof raw==='object'?raw:{};
+  var sec=typeof o.seconds==='number'&&isFinite(o.seconds)&&o.seconds>=0?o.seconds:0;
+  var totalSec=(typeof o.total_seconds==='number'&&isFinite(o.total_seconds)&&o.total_seconds>=0)?o.total_seconds:sec;
+  var dailyAvg=(typeof o.daily_avg_seconds==='number'&&isFinite(o.daily_avg_seconds)&&o.daily_avg_seconds>=0)?o.daily_avg_seconds:(totalSec/90);
+  var dailyMap=o.daily&&typeof o.daily==='object'?o.daily:{};
+  var hm=[];
+  if(Array.isArray(o.heatmap_90d)&&o.heatmap_90d.length>0){
+    for(var i=0;i<o.heatmap_90d.length;i++){
+      var d=o.heatmap_90d[i]||{};
+      var ds=Number(d.seconds);
+      var dt=Number(d.tracks!==undefined?d.tracks:d.plays);
+      hm.push({date:String(d.date||''),seconds:isFinite(ds)&&ds>0?ds:0,tracks:isFinite(dt)&&dt>0?Math.round(dt):0});
+    }
+  }else{
+    var end=new Date();
+    for(var hi=89;hi>=0;hi--){
+      var hd=new Date(end.getFullYear(),end.getMonth(),end.getDate()-hi,12);
+      var hdate=ssStatsDate(hd),hs=Number(dailyMap[hdate]);
+      hm.push({date:hdate,seconds:isFinite(hs)&&hs>0?hs:0,tracks:0});
+    }
+  }
+  var activeDays;
+  if(typeof o.active_days==='number'&&isFinite(o.active_days)&&o.active_days>=0){
+    activeDays=Math.round(o.active_days);
+  }else{
+    activeDays=0;
+    for(var ai=0;ai<hm.length;ai++)if(hm[ai].seconds>0||hm[ai].tracks>0)activeDays++;
+  }
+  var h24=[],h24t=[];
+  var srcH=Array.isArray(o.hourly_24)?o.hourly_24:[],srcHT=Array.isArray(o.hourly_24_tracks)?o.hourly_24_tracks:[];
+  for(var hr=0;hr<24;hr++){
+    var hv=Number(srcH[hr]),htv=Number(srcHT[hr]);
+    h24.push(isFinite(hv)&&hv>0?hv:0);
+    h24t.push(isFinite(htv)&&htv>0?Math.round(htv):0);
+  }
+  var topSrc=Array.isArray(o.top_artists)?o.top_artists:(Array.isArray(o.artists)?o.artists:[]);
+  var topArtists=[];
+  for(var ti=0;ti<topSrc.length&&topArtists.length<5;ti++){
+    var ta=topSrc[ti]||{};
+    var tSec=Number(ta.seconds);tSec=isFinite(tSec)&&tSec>0?tSec:0;
+    var tShare=typeof ta.share==='number'&&isFinite(ta.share)?Math.max(0,Math.min(1,ta.share)):(totalSec>0?Math.max(0,Math.min(1,tSec/totalSec)):0);
+    topArtists.push({artist:String(ta.artist||ta.name||'未知歌手'),seconds:tSec,share:tShare});
+  }
+  return Object.assign({},o,{
+    seconds:sec,
+    plays:Math.max(0,Math.round(Number(o.plays)||0)),
+    unique:Math.max(0,Math.round(Number(o.unique)||0)),
+    daily:dailyMap,
+    artists:Array.isArray(o.artists)?o.artists:[],
+    albums:Array.isArray(o.albums)?o.albums:[],
+    total_seconds:totalSec,
+    daily_avg_seconds:dailyAvg,
+    active_days:activeDays,
+    heatmap_90d:hm,
+    hourly_24:h24,
+    hourly_24_tracks:h24t,
+    top_artists:topArtists
+  });
 }
 function ssStatsChanged(){
   ssStats.error='';ssStats.data=null;ssStats.dirty=true;ssStatsScroll=ssStatsScrollT=0;
@@ -52,8 +112,13 @@ function ssAcceptStats(done,state){
       var result=state.response&&state.response.stats;
       if(result){
         if(ssStats.offset>=result.total&&ssStats.offset){ssStats.offset=0;ssStatsChanged();}
-        else{ssStats.data=result;ssStats.error='';}
+        else{
+          if(result.overview)result.overview=ssStatsNormalizeOverview(result.overview);
+          ssStats.data=result;ssStats.error='';
+        }
       }else ssStats.error=state.response&&state.response.message||'当前组件无法读取统计';
+    }else if(ssStatsActive()&&ssStats.dirty){
+      ssStatsQuery();
     }
   }
   if(!ssStatsActive())return;
@@ -85,8 +150,10 @@ function ssStatsInput(code){
   ssStatsRepaint();return true;
 }
 function ssStatsActivate(item){
+  if(!item||item.hoverOnly)return;
   if(item.settings){if(typeof ssOpenSettings==='function')ssOpenSettings(false);else ssSend('settings');return;}
   if(item.tab){ssStats.tab=item.tab;ssStatsScroll=ssStatsScrollT=0;ssStatsRepaint();return;}
+  if(item.mergeToggle){ssStats.mergeByTrack=!ssStats.mergeByTrack;ssStats.offset=0;ssStatsChanged();return;}
   if(item.days){var r=ssStatsRange(item.days);ssStatsApplyRange(r[0],r[1]);return;}
   if(item.field){
     if(!ssStats.edit)ssStats.edit={from:ssStats.from,to:ssStats.to};

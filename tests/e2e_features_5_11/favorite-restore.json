@@ -1,0 +1,41 @@
+{
+  "before": {
+    "favorites_count": 2,
+    "history_count": 2,
+    "later_count": 1,
+    "now_favorite": false,
+    "now_later": false,
+    "revision": 6
+  },
+  "members": [
+    "file://P:\\Music\\Destination.flac|0",
+    "file://P:\\Music\\Same.flac|0",
+    "file://P:\\Music\\Source.flac|0"
+  ],
+  "personal": {
+    "favorites_count": 3,
+    "history_count": 3,
+    "later_count": 2,
+    "now_favorite": true,
+    "now_later": true,
+    "revision": 7
+  },
+  "response": {
+    "backup_dir": "P:\\Fixture\\backups\\2026-11-30T080020Z",
+    "mode": "merge",
+    "ok": true,
+    "restored_at": "2026-11-30T08:00:20Z",
+    "stats": {
+      "favorites": 3,
+      "history": 3,
+      "later": 2
+    }
+  },
+  "track": {
+    "album": "Fixture Album",
+    "artist": "Fixture Artist",
+    "duration": 180,
+    "id": "file://P:\\Music\\Source.flac|0",
+    "title": "Source"
+  }
+}

@@ -6,7 +6,15 @@
 #include "json.hpp"
 
 namespace ss {
-struct Track { std::string id, title, artist, genre; double duration = 0, play_count = 0; std::vector<double> features; };
+struct Track {
+    std::string id, title, artist, genre;
+    double duration = 0, play_count = 0;
+    std::vector<double> features;
+    bool is_favorite = false;
+    double listening_score = -1.0; // normalized [0, 1]; < 0 means unknown/disabled
+    unsigned listening_samples = 0; // ended listening samples
+    unsigned confirmed_switches = 0; // confirmed manual 'switched' outcomes
+};
 // Coordinates are continuous in [-1,1]: right=frequent, up=style jumps.
 struct Point { double x = 0, y = 0; };
 struct Round { uint64_t number = 1; Point preference; std::vector<std::string> remaining, seen; std::string last; };
@@ -15,6 +23,7 @@ struct Round { uint64_t number = 1; Point preference; std::vector<std::string> r
 std::size_t cooldown_size(std::size_t total);
 std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::string& reference, const std::map<std::string, int>& recent, const Track* anchor = nullptr);
 std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::vector<std::string>& cooldown, const std::map<std::string, int>& recent, std::size_t count, const Track* anchor = nullptr);
+std::vector<std::string> similar_tracks(const Track& seed_track, const std::vector<Track>& candidates, std::size_t limit = 25);
 void reconcile(Round& round, const std::vector<Track>& tracks, uint64_t seed, const std::map<std::string, int>& recent);
 // Fresh Round starts at 1 via reconcile; begin_round advances to the next round.
 void begin_round(Round& round, const std::vector<Track>& tracks, uint64_t seed, const std::map<std::string, int>& recent);

@@ -94,8 +94,8 @@ test('queue rows share one visible action column and give manual titles the same
  c.ssDrawNativeQueue(graphics(),{x:0,y:0,w:300,h:600},18,150,580);
  assert.equal(c.HB_Q.length,3);
  assert.ok(c.HB_Q[0].more.x1-c.HB_Q[0].more.x0>=34);
- for(const row of c.HB_Q){assert.ok(row.more,'every queue row exposes a more button');assert.ok(icons.some(i=>i.name==='more'&&i.x>=row.more.x0&&i.x+i.w<=row.more.x1+1&&i.y>=row.more.y0-1));}
- assert.ok(c.HB_Q.every(row=>!row.remove));
+ for(const row of c.HB_Q){assert.ok(row.more,'every queue row exposes a more button');assert.ok(row.remove,'editable queue rows expose hover remove bounds');assert.ok(icons.some(i=>i.name==='more'&&i.x>=row.more.x0&&i.x+i.w<=row.more.x1+1&&i.y>=row.more.y0-1));}
+ assert.ok(c.HB_Q.every(row=>!!row.remove),'manual & remaining rows expose hover remove target');
  assert.ok(icons.every(icon=>icon.name!=='close'));
  for(const m of marks){const row=c.HB_Q.find(r=>m.title.endsWith(r.track_id==='m'?'Manual':r.track_id.toUpperCase()));assert.ok(m.x+m.w<=row.more.x0,'labels end before the action button');}
  assert.ok(words.includes('长按拖动排序'),'the header explains how to start a reorder');
@@ -117,15 +117,18 @@ test('the queue row menu offers safe removal only for the matching manual item',
  c.ssPopupChoose(c.ssPopup.levels[0].items.find(item=>item.label===remove.label));
  assert.deepEqual(removed,['manual']);
  c.ssOpenQueueMenu({...manual,scope:'remaining'},22,80);
- assert.ok(!c.ssPopup.levels[0].items.some(item=>item.label===remove.label));
+ assert.ok(c.ssPopup.levels[0].items.some(item=>item.label===remove.label));
 });
 test('queue remove button drops the matching manual queue entry',()=>{
- const {c,load}=context();load('views/queue.js');load('data/playback.js');const removed=[];
+ const {c,load}=context();load('views/queue.js');load('data/playback.js');const removed=[],sent=[];
+ c.ssSend=(op,args)=>sent.push({op,...args});
  c.plman.GetPlaybackQueueContents=()=>[{Handle:{Path:'x',RawPath:'x',SubSong:0}},{Handle:{Path:'y',RawPath:'y',SubSong:0}}];c.plman.RemoveItemFromPlaybackQueue=i=>removed.push(i);
- c.ssState={queue:[{id:'x|0'},{id:'y|0'}]};
+ c.ssState={queue:[{id:'x|0'},{id:'y|0'}],remaining:[{id:'y|0'}]};
  c.HB_Q=[{scope:'priority',track_id:'y|0',queueIndex:1}];
  assert.ok(c.ssRemoveQueueRow(c.HB_Q[0]));assert.deepEqual([...removed],[1]);
- assert.ok(!c.ssRemoveQueueRow({scope:'remaining',track_id:'y|0',queueIndex:0}));
+ assert.ok(c.ssRemoveQueueRow({scope:'remaining',track_id:'y|0',queueIndex:0}));
+ assert.deepEqual(sent.at(-1),{op:'queue_remove',scope:'remaining',index:0,track_id:'y|0'});
+ assert.ok(!c.ssRemoveQueueRow({scope:'remaining',track_id:'mismatch|0',queueIndex:0}));
 });
 test('long queue titles wrap before routing actions and retain the artist and next cue',()=>{
  const {c,load}=context();load('views/cards.js');load('views/queue.js');

@@ -338,6 +338,28 @@ function ssPopupKey(key){
   }
   return true;
 }
+function ssActiveTrackId(){
+  if(typeof NP!=='undefined'&&NP&&typeof ssTrackID==='function')return ssTrackID(NP);
+  if(typeof ssResumeTrack==='function'){var r=ssResumeTrack();if(r&&r.id)return r.id;}
+  return (typeof ssState!=='undefined'&&ssState&&(ssState.now_id||(ssState.resume&&ssState.resume.id)))||'';
+}
+function ssOpenNowPlayingMenu(x,y){
+  var id=ssActiveTrackId();if(!id)return false;
+  var extra=[{label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(id);else ssSend('play_similar',{track_id:id});}}];
+  if(typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()){
+    var favOn=typeof ssTrackPersonalFlag==='function'?ssTrackPersonalFlag(id,'favorite'):!!(ssState&&ssState.personal&&ssState.personal.now_favorite);
+    var laterOn=typeof ssTrackPersonalFlag==='function'?ssTrackPersonalFlag(id,'later'):!!(ssState&&ssState.personal&&ssState.personal.now_later);
+    extra.push({separator:true});
+    extra.push(favOn
+      ?{label:'取消收藏',run:function(){ssPersonalSet('favorites',[id],false);}}
+      :{label:'收藏',run:function(){ssPersonalSet('favorites',[id],true);}});
+    extra.push(laterOn
+      ?{label:'从稍后听移除',run:function(){ssPersonalSet('later',[id],false);}}
+      :{label:'添加到稍后听',run:function(){ssPersonalSet('later',[id],true);}});
+  }
+  ssOpenNativeMenu('context',{track_id:id},x,y,extra,true);
+  return true;
+}
 function ssShowPlaybackModes(x,y,anchor){
   var smart=!!(ssState&&ssState.enabled),update=ssState&&ssState.update;
   var items=[{label:'智能随机',icon:'shuffle',checked:smart,run:function(){ssSend('playback_mode',{mode:'smart'});}}];
@@ -350,6 +372,8 @@ function ssShowPlaybackModes(x,y,anchor){
       run:function(){ssSend('playback_mode',{mode:'native',order:index});}});
   });
   items.push({separator:true},{label:'调整随机偏好…',run:ssOpen});
+  var activeId=ssActiveTrackId();
+  if(activeId)items.push({label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(activeId);else ssSend('play_similar',{track_id:activeId});}});
   if(smart)items.push({label:'重新开始一轮',run:function(){ssSend('restart');}});
   if(typeof ssStatsOpen==='function'&&ssState&&ssState.listening_stats)items.push({label:'聆听统计…',run:ssStatsOpen});
   var hasUpdate=update&&update.available;

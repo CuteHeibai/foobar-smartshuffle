@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -31,6 +32,7 @@ public:
         fresh.load_members(document.at("later"), fresh.later_, fresh.later_ids_);
         if (!document.at("history").is_array()) invalid("history must be an array");
         std::unordered_set<uint64_t> event_ids;
+        Ids play_uuids;
         bool recovered = false;
         for (const auto& source : document.at("history")) {
             auto event = normalized_track(source);
@@ -40,6 +42,18 @@ public:
             if (!event_id || event_id >= fresh.next_event_id_ || !event_ids.insert(event_id).second)
                 invalid("invalid or duplicate event id");
             auto started = timestamp(source.at("started_at"));
+            if (source.contains("play_uuid")) {
+                if (!source.at("play_uuid").is_string()) invalid("invalid play UUID");
+                const auto& uuid = source.at("play_uuid").get_ref<const std::string&>();
+                if (uuid.size() != 32 || uuid.find_first_not_of("0123456789abcdef") != std::string::npos ||
+                    !play_uuids.insert(uuid).second) invalid("invalid or duplicate play UUID");
+                event["play_uuid"] = uuid;
+            }
+            if (source.contains("origin_event_id")) {
+                auto origin = unsigned_value(source.at("origin_event_id"));
+                if (!origin) invalid("invalid legacy origin event id");
+                if (!source.contains("play_uuid")) event["origin_event_id"] = origin;
+            }
             auto listened = nonnegative_number(source.at("listened"));
             if (!source.at("outcome").is_string() || !source.at("qualified").is_boolean()) invalid("invalid history status");
             auto outcome = source.at("outcome").get<std::string>();
@@ -48,10 +62,15 @@ public:
             if (outcome == "playing") {
                 if (!source.at("ended_at").is_null()) invalid("playing event has an end time");
                 outcome = "interrupted"; ended = (std::max)(now, started); recovered = true;
+                event["estimated_end"] = true;
             } else {
                 auto value = timestamp(source.at("ended_at"));
                 if (value < started) invalid("end time precedes start time");
                 ended = value;
+                if (source.value("estimated_end", false)) {
+                    if (outcome != "interrupted") invalid("estimated end on completed play");
+                    event["estimated_end"] = true;
+                }
             }
             event.update({{"event_id", event_id}, {"started_at", started}, {"ended_at", ended},
                 {"listened", listened}, {"outcome", outcome}, {"qualified", qualifies(event, listened)}});
@@ -115,6 +134,7 @@ public:
     void begin(const json& track, int64_t now) {
         auto event = normalized_track(track); valid_time(now);
         if (next_event_id_ == (std::numeric_limits<uint64_t>::max)()) throw std::overflow_error("personal event id exhausted");
+        event["play_uuid"] = new_play_uuid();
         if (active_) finish("interrupted", now);
         bump();
         event.update({{"event_id", next_event_id_++}, {"started_at", now}, {"ended_at", nullptr},
@@ -142,6 +162,7 @@ public:
     }
     bool active() const { return active_; }
     const auto& history() const { return history_; }
+    const auto& favorites() const { return favorites_; }
     double active_seconds() const { return active_ ? history_.front().at("listened").get<double>() : 0; }
     bool expire(int64_t now) { if (!prune(now)) return false; bump(); return true; }
 
@@ -152,6 +173,20 @@ private:
     Ids favorite_ids_, later_ids_;
     uint64_t revision_ = 0, next_event_id_ = 1;
     bool active_ = false;
+    // RFC 4122 version 4, stored as 32 lowercase hexadecimal digits.
+    static std::string new_play_uuid() {
+        static thread_local std::random_device random;
+        std::uniform_int_distribution<uint32_t> word;
+        constexpr char hex[] = "0123456789abcdef";
+        std::string uuid(32, '0');
+        for (size_t i = 0; i < uuid.size(); i += 8) {
+            auto bits = word(random);
+            if (i == 16) bits = (bits & ~12u) | 8u;
+            for (size_t j = 0; j < 8; ++j, bits >>= 4) uuid[i+j] = hex[bits & 15];
+        }
+        uuid[12] = '4';
+        return uuid;
+    }
     [[noreturn]] static void invalid(const char* message) { throw std::invalid_argument(message); }
     static void valid_time(int64_t value) { if (value < 0) invalid("negative personal timestamp"); }
     static uint64_t unsigned_value(const json& value) {

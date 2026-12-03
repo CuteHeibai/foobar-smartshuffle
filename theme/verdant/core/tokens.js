@@ -67,7 +67,33 @@ function ssCreateFont(name,sz,style){
   SS_FONT_META.push({font:font,name:name,size:size,style:style});
   return font;
 }
-function ssUIFont(sz,style){return ssCreateFont('Segoe UI',sz,style);}
+function ssHasFont(name){
+  try{return typeof utils!=='undefined'&&utils&&typeof utils.CheckFont==='function'&&!!utils.CheckFont(name);}catch(e){return false;}
+}
+var ssHeadingLatinCache=null,ssCjkHeadingCache=null;
+function ssResetFontWeightCache(){ssHeadingLatinCache=null;ssCjkHeadingCache=null;SS_SCRIPT_FONTS={};}
+function ssHeadingLatinSpec(){
+  if(ssHeadingLatinCache)return ssHeadingLatinCache;
+  ssHeadingLatinCache=ssHasFont('Segoe UI Semibold')?{name:'Segoe UI Semibold',style:0}:{name:'Segoe UI',style:1};
+  return ssHeadingLatinCache;
+}
+function ssCjkHeadingSpec(){
+  if(ssCjkHeadingCache)return ssCjkHeadingCache;
+  var mediums=['PingFang SC Medium','HarmonyOS Sans SC Medium','MiSans Medium','Source Han Sans SC Medium','Source Han Sans CN Medium','Noto Sans SC Medium'];
+  for(var i=0;i<mediums.length;i++){
+    if(ssHasFont(mediums[i])){ssCjkHeadingCache={name:mediums[i],style:0};return ssCjkHeadingCache;}
+  }
+  if(ssHasFont('DengXian')){ssCjkHeadingCache={name:'DengXian',style:1};return ssCjkHeadingCache;}
+  ssCjkHeadingCache={name:'Microsoft YaHei UI',style:1};
+  return ssCjkHeadingCache;
+}
+function ssUIFont(sz,style){
+  if(style===1){
+    var spec=ssHeadingLatinSpec();
+    return ssCreateFont(spec.name,sz,spec.style);
+  }
+  return ssCreateFont('Segoe UI',sz,style||0);
+}
 function ssCreateFonts(){return {
   // Page titles, sections and artwork captions.
   title:ssUIFont(28,1), sect2:ssUIFont(20,1), sect:ssUIFont(15,1),
@@ -81,7 +107,7 @@ function ssCreateFonts(){return {
   head:ssUIFont(12), qName:ssUIFont(13), qArtist:ssUIFont(12), lyric:ssUIFont(16),
   npTitle:ssUIFont(15,1), npArtist:ssUIFont(12), time:ssUIFont(12),
   // Fullscreen text.
-  fsTitle:ssCreateFont('Segoe UI',26,1), fsArtist:ssCreateFont('Segoe UI',18),
+  fsTitle:ssUIFont(26,1), fsArtist:ssCreateFont('Segoe UI',18),
   fsSrc:ssCreateFont('Segoe UI',13), fsSrcName:ssCreateFont('Segoe UI',13), fsLyric:ssCreateFont('Segoe UI',28),
   // Fallback symbols.
   icon:ssCreateFont('Segoe MDL2 Assets',15), iconBtn:ssCreateFont('Segoe MDL2 Assets',18),
@@ -132,12 +158,14 @@ var SS_RUN_FORMAT=0x1800; // NoWrap and MeasureTrailingSpaces
 var SS_GRAPHEMES=typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'?new Intl.Segmenter():null;
 function ssCjkFont(font){
   var meta=null;for(var i=0;i<SS_FONT_META.length;i++)if(SS_FONT_META[i].font===font){meta=SS_FONT_META[i];break;}
-  if(!meta||(meta.name!=='Inter'&&meta.name!=='Segoe UI'))return font;
-  var size=meta.size,style=meta.style||0,key=size+'|'+style;
-  // YaHei UI covers both Chinese and kana while matching the requested weight.
+  if(!meta||(meta.name!=='Inter'&&meta.name!=='Segoe UI'&&meta.name!=='Segoe UI Semibold'))return font;
+  var heading=!!(meta.style&1)||meta.name==='Segoe UI Semibold';
+  var spec=heading?ssCjkHeadingSpec():{name:'Microsoft YaHei UI',style:meta.style||0};
+  var size=meta.size,key=spec.name+'|'+size+'|'+spec.style;
+  // Prefer refined Medium/Semibold CJK heading faces over heavy 700 YaHei UI Bold when installed.
   if(!SS_SCRIPT_FONTS[key]){
-    var face=gdi.Font('Microsoft YaHei UI',size,style);
-    SS_FONT_META.push({font:face,name:'Microsoft YaHei UI',size:size,style:style});
+    var face=gdi.Font(spec.name,size,spec.style);
+    SS_FONT_META.push({font:face,name:spec.name,size:size,style:spec.style});
     SS_SCRIPT_FONTS[key]=face;
   }
   return SS_SCRIPT_FONTS[key];
@@ -184,12 +212,40 @@ function ssRunWidth(gr,text,font){
   var measure=typeof gr.MeasureString==='function'&&gr.MeasureString(text,font,0,0,Math.max(4096,text.length*(font.Size||32)*2),1024,SS_RUN_FORMAT);
   return measure&&measure.Width>0?measure.Width:gr.CalcTextWidth(text,font,true);
 }
+function ssFontSizeOf(font){
+  for(var i=0;i<SS_FONT_META.length;i++)if(SS_FONT_META[i].font===font)return SS_FONT_META[i].size;
+  return font&&font.Size?font.Size:14;
+}
+function ssResizeRunFont(font,size){
+  if(!font||ssFontSizeOf(font)<=size)return font;
+  var meta=null;for(var i=0;i<SS_FONT_META.length;i++)if(SS_FONT_META[i].font===font){meta=SS_FONT_META[i];break;}
+  var name=meta?meta.name:(font.Name||'Segoe UI'),style=meta?meta.style:(font.Style||0);
+  var key='sync|'+name+'|'+size+'|'+style;
+  for(i=0;i<SS_FIT_FONTS.length;i++)if(SS_FIT_FONTS[i].key===key)return SS_FIT_FONTS[i].font;
+  var f=gdi.Font(name,size,style);
+  SS_FONT_META.push({font:f,name:name,size:size,style:style});
+  if(SS_FIT_FONTS.length>=192)SS_FIT_FONTS=[];
+  SS_FIT_FONTS.push({base:font,height:0,key:key,font:f});
+  return f;
+}
+function ssFitRuns(gr,runs,h,fixed){
+  if(fixed||h===undefined)return;
+  var minSize=Infinity;
+  for(var i=0;i<runs.length;i++){
+    runs[i].font=ssFitFont(gr,runs[i].font,h);
+    var sz=ssFontSizeOf(runs[i].font);
+    if(sz<minSize)minSize=sz;
+  }
+  if(runs.length>1&&isFinite(minSize)){
+    for(i=0;i<runs.length;i++){
+      if(ssFontSizeOf(runs[i].font)>minSize)runs[i].font=ssResizeRunFont(runs[i].font,minSize);
+    }
+  }
+}
 function ssMeasuredRuns(gr,text,font,h,fixed){
   var runs=ssTextRuns(String(text),font);
-  for(var run of runs){
-    if(h!==undefined&&!fixed)run.font=ssFitFont(gr,run.font,h);
-    run.width=ssRunWidth(gr,run.text,run.font);
-  }
+  ssFitRuns(gr,runs,h,fixed);
+  for(var run of runs)run.width=ssRunWidth(gr,run.text,run.font);
   return runs;
 }
 function ssMeasureText(gr,text,font,h){
@@ -197,7 +253,7 @@ function ssMeasureText(gr,text,font,h){
   for(var run of ssMeasuredRuns(gr,text,font,h,false))width+=run.width;
   return width;
 }
-var ssTextRenderingHint=5; // ClearTypeGridFit on opaque surfaces for crisp desktop typography; transparent fade bitmaps use 3 (AntiAliasGridFit).
+var ssTextRenderingHint=4; // GDI+ AntiAlias (unhinted grayscale): avoids ClearType RGB fringes on ARGB scenes and GridFit stroke warping on bold CJK.
 var ssTextTransparent=false;
 var ssPaneTextFade=false,ssPaneLabelWidths=new Map(),ssPaneLabelImages=new Map();
 function ssDrawPaneLabels(gr,draw){
@@ -244,7 +300,7 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
     if(ssDrawOverflowLabel(gr,s,f,c,x,y,w,h,fixed))return;
     ellipsis=false;
   }
-  gr.SetTextRenderingHint(ssTextTransparent?3:ssTextRenderingHint);
+  gr.SetTextRenderingHint(ssTextTransparent?4:ssTextRenderingHint);
   var runs=ssTextRuns(s,f);
   if(runs.length===1){
     var font=fixed?runs[0].font:ssFitFont(gr,runs[0].font,h);
@@ -252,9 +308,9 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
       (align<<28)|(1<<24)|((ellipsis?3:0)<<20)|0x1000);
     return;
   }
+  ssFitRuns(gr,runs,h,fixed);
   var width=0;
   for(var run of runs){
-    if(!fixed)run.font=ssFitFont(gr,run.font,h);
     run.width=ssRunWidth(gr,run.text,run.font);width+=run.width;
   }
   if(width>w&&ellipsis){
@@ -326,7 +382,8 @@ var STROKE_ICONS={
  stats:"<path d='M6 20v-6'/><path d='M12 20V4'/><path d='M18 20v-10'/>",
  clock:"<circle cx='12' cy='12' r='9.5'/><path d='M12 7v5l3.5 2'/>",
  add:"<path d='M5 12h14'/><path d='M12 5v14'/>",
- back:"<path d='m15 18-6-6 6-6'/>"
+ back:"<path d='m15 18-6-6 6-6'/>",
+ sparkle:"<path d='M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z'/>"
 };
 var svgCache={},ssIconSources={};
 var SS_SVG_FILES={lyric:'captions',heart:'heart',heartFilled:'heart',bookmark:'bookmark',bookmarkFilled:'bookmark',

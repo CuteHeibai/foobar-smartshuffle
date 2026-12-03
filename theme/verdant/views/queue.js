@@ -56,6 +56,13 @@ function ssDrawQueueAction(gr,box){
   if(hot)ssFillContinuousRect(gr,box.x0+1,box.y0+1,w-2,h-2,rSm,rSm,COL.buttonHover);
   drawIcon(gr,'more',hot?COL.text:COL.text2,box.x0,box.y0,w,h,Math.round(h*.64));
 }
+function ssDrawQueueRemove(gr,box){
+  if(!box)return;
+  var w=box.x1-box.x0,h=box.y1-box.y0,rSm=typeof ssRad==='function'?ssRad('sm'):4;
+  var hot=!(typeof ssQuietRows!=='undefined'&&ssQuietRows)&&hv(box.x0,box.y0,box.x1,box.y1);
+  ssFillContinuousRect(gr,box.x0+1,box.y0+1,w-2,h-2,rSm,rSm,hot?COL.buttonHover:COL.elev);
+  drawIcon(gr,'close',hot?(COL.dangerHover||COL.text):COL.text2,box.x0,box.y0,w,h,Math.round(h*.48));
+}
 // hover cue + click target for one queue row; rows are rh apart so the boxes tile exactly
 function qRow(gr,r,x,qy,rh){
   var x0=x-8, y0=qy-6, x1=r.x+r.w-10, y1=qy+rh-6, rSm=typeof ssRad==='function'?ssRad('sm'):4;
@@ -112,12 +119,12 @@ function ssDrawResizeLyrics(gr,r,drag){
 }
 function drawQueue(gr){
   if(typeof ssScrollGeometry!=='undefined')delete ssScrollGeometry.scrollq;
-  if(!R.queue||R.queue.w<=0){HB_TABS=[];HB_Q=[];SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;return;}
+  if(!R.queue||R.queue.w<=0){HB_TABS=[];HB_Q=[];if(typeof HB_QUEUE_HDR!=='undefined')HB_QUEUE_HDR=[];SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;return;}
   ssDrawQueueContent(gr);
   var r=R.queue;roundBottom(gr,r.x,r.y,r.w,r.h);
 }
 function ssDrawQueueContent(gr){
-  HB_TABS=[]; HB_Q=[]; SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;
+  HB_TABS=[]; HB_Q=[]; if(typeof HB_QUEUE_HDR!=='undefined')HB_QUEUE_HDR=[]; SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;
   var r=R.queue; panelBg(gr,r,COL.base);
   var x=r.x+18;
   var qOn=rightTab==='queue';

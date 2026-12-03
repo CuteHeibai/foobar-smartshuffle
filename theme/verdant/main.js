@@ -24,7 +24,7 @@
 
 // the key is `features`, not `options` -- without features.drag_n_drop the panel is never
 // registered as an OLE drop target, so no on_drag_* fires
-window.DefineScript('Verdant 中文 · 智能随机', { author:'superziper / Smart Shuffle contributors', version:'1.0.23', features:{ drag_n_drop:true, grab_focus:true } });
+window.DefineScript('Verdant 中文 · 智能随机', { author:'superziper / Smart Shuffle contributors', version:'1.0.26', features:{ drag_n_drop:true, grab_focus:true } });
 var DLGC_WANTALLKEYS=0x0004;   // capture ALL keys; applied only in Search view (see applyKeyMode)
 var DLGC_WANTCHARS=0x0080;     // capture character keys only -- enough for Space = play/pause
 
@@ -71,6 +71,7 @@ include('ui/accessibility.js');
 include('ui/layout.js');
 include('ui/appearance.js');
 include('ui/files.js');
+include('ui/toast.js');
 include('ui/selection.js');
 include('data/selection_host.js');
 
@@ -87,6 +88,7 @@ include('views/track_info.js');
 include('views/search.js');
 include('views/queue.js');
 include('views/bar.js');
+include('views/mini_player.js');
 include('views/fullscreen.js');
 include('views/preference.js');
 

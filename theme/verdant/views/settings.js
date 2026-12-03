@@ -12,9 +12,54 @@ var SS_SETTINGS_TABS=[
   {id:'playback',label:'播放与音频',icon:'headphones'},
   {id:'personal',label:'个人与统计',icon:'heart'},
   {id:'updates',label:'软件更新',icon:'refresh'},
-  {id:'advanced',label:'高级',icon:'tools'}
+  {id:'advanced',label:'高级',icon:'tools'},
+  {id:'shortcuts',label:'快捷键',icon:'tools'},
+  {id:'duplicates',label:'重复文件体检',icon:'library'}
 ];
 
+var ssDuplicateRows=[],ssDuplicateStatus='',ssDuplicateLoading=false;
+var ssRestoreChoice=false,ssBackupDetail='';
+var SS_EQ_CHOICES=[
+  ['平坦','flat'],['低音增强','bass_boost'],['人声清晰','vocal'],['流行','pop'],
+  ['ACG 摇滚','acg_rock'],['爵士','jazz'],['古典','classical']
+];
+function ssScanDuplicates(){
+  if(ssDuplicateLoading)return;
+  ssDuplicateLoading=true;ssDuplicateRows=[];ssDuplicateStatus='正在检查曲库…';
+  ssSend('library_duplicates',{},function(reply){
+    ssDuplicateLoading=false;
+    ssDuplicateStatus=reply.ok?'未发现重复文件':(reply.error||reply.message||'体检失败');
+    if(!reply.ok)return;
+    (reply.groups||[]).forEach(function(group){
+      ssDuplicateRows.push({group:group});
+      (group.items||[]).forEach(function(copy){ssDuplicateRows.push({copy:copy});});
+    });
+  });
+}
+function ssBackupStamp(value){
+  if(!value)return '';
+  var date=new Date(typeof value==='number'&&value<1e12?value*1000:value);
+  return isNaN(date.getTime())?'':date.toISOString().slice(0,19).replace('T',' ')+' UTC';
+}
+function ssSettingsBackup(mode){
+  ssRestoreChoice=false;ssBackupDetail='';ssToastTick();
+  ssSend(mode?'backup_import':'backup_export',mode?{browse:true,mode:mode}:{browse:true},function(reply){
+    if(!reply.ok||reply.cancelled)return;
+    var backup=ssState.backup||{},label;
+    if(mode){
+      backup.last_restore_at=reply.restored_at||backup.last_restore_at;
+      var stats=reply.stats||{};
+      label='恢复成功';
+      if(stats.favorites!==undefined)ssBackupDetail='收藏 '+stats.favorites+' · 稍后听 '+(stats.later||0)+' · 历史 '+(stats.history||0);
+    }else{
+      backup.last_backup_path=reply.path||backup.last_backup_path;
+      backup.last_backup_at=reply.created_at||backup.last_backup_at;
+      label='备份成功';
+      if(reply.file_count!==undefined)ssBackupDetail=reply.file_count+' 个文件';
+    }
+    ssState.backup=backup;ssShowToast(label);
+  });
+}
 function ssSettingsRepaint(){
   ssSettingsDamage=null;
   if(typeof repaintMain==='function')repaintMain(true);
@@ -133,6 +178,7 @@ function ssRefreshSettingsOutput(){
 function ssOpenSettings(checkUpdate){
   if(view!=='settings')ssSettingsBackView=view||'home';
   view='settings';
+  ssRestoreChoice=false;
   ssSettingsTab=checkUpdate?'updates':'appearance';
   ssSettingsScroll=ssSettingsScrollT=0;
   ssSettingsDown='';ssSettingsHoverId='';ssSettingsPending={};
@@ -145,6 +191,7 @@ function ssOpenSettings(checkUpdate){
 function ssSettingsLiveToggleVal(animKey){
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
   var upd=st.update||{};
+  if(animKey==='sw-eq')return !!(st.dsp&&st.dsp.equalizer&&st.dsp.equalizer.enabled);
   if(animKey==='sw-reduced')return typeof ssReducedMotion!=='undefined'&&!!ssReducedMotion;
   if(animKey==='sw-personal')return ssSettingsResolve('sw-personal',!!(st.personal&&st.personal.enabled));
   if(animKey==='sw-stats'){
@@ -152,12 +199,24 @@ function ssSettingsLiveToggleVal(animKey){
     return ssSettingsResolve('sw-stats',raw);
   }
   if(animKey==='sw-auto')return ssSettingsResolve('sw-auto',upd.automatic!==false);
+  if(animKey==='sw-sig-fav'){
+    var ps=st.preference_signals||{};
+    return ssSettingsResolve('sw-sig-fav',ps.favorites!==false);
+  }
+  if(animKey==='sw-sig-score'){
+    var ps2=st.preference_signals||{};
+    return ssSettingsResolve('sw-sig-score',ps2.listening!==false);
+  }
   return false;
 }
 function ssSettingsLiveSegVal(animKey){
   if(animKey==='seg-wheel'){var w=typeof WHEEL_PX==='number'?WHEEL_PX:72;return w<=56?48:(w>=90?108:72);}
   if(animKey==='seg-ceil'){var c=typeof VOL_CEIL==='number'?VOL_CEIL:0;return c<=-9?-12:(c<=-3?-6:0);}
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
+  if(animKey==='seg-crossfade'){
+    var cf=st.dsp&&st.dsp.crossfade;
+    return cf&&cf.enabled?Number(cf.duration_ms):0;
+  }
   if(animKey==='seg-strategy')return ssSettingsResolve('seg-strategy',st.shuffle_strategy==='free'?'free':'round');
   var raw=st.enabled?'smart':String(typeof st.native_order==='number'?st.native_order:0);
   return ssSettingsResolve('seg-mode',raw);
@@ -339,11 +398,14 @@ function ssDrawSettingsTabNav(gr,originX,bodyTop,totalW,wide,available,s,recordH
     }
     return {x:originX-2,y:bodyTop-2,w:railW+4,h:SS_SETTINGS_TABS.length*(tabH+tabGap)+4};
   }
-  var stripH=Math.round(32*s),gapP=Math.round(6*s),pillW=Math.floor((totalW-gapP*(SS_SETTINGS_TABS.length-1))/SS_SETTINGS_TABS.length);
+  // The small strip keeps the five main categories. Advanced links to its two detail pages.
+  var stripCount=5;
+  if(curTabIdx>=stripCount)animTabIdx=ssSettingsTabIndex('advanced');
+  var stripH=Math.round(32*s),gapP=Math.round(6*s),pillW=Math.floor((totalW-gapP*(stripCount-1))/stripCount);
   var slideX=originX+animTabIdx*(pillW+gapP);
   ssFillContinuousRect(gr,slideX,bodyTop,pillW,stripH,rMd,rMd,selFill);
-  for(var ci=0;ci<SS_SETTINGS_TABS.length;ci++){
-    var ct=SS_SETTINGS_TABS[ci],px=originX+ci*(pillW+gapP),pw=ci===SS_SETTINGS_TABS.length-1?(originX+totalW-px):pillW;
+  for(var ci=0;ci<stripCount;ci++){
+    var ct=SS_SETTINGS_TABS[ci],px=originX+ci*(pillW+gapP),pw=ci===stripCount-1?(originX+totalW-px):pillW;
     var cId='tab:'+ct.id,cOn=ssSettingsTab===ct.id,cHot=hv(px,bodyTop,px+pw,bodyTop+stripH);
     var cHovT=ssSettingsAnimVal('h-'+cId,cHot?1:0);
     if(!cOn&&cHovT>0.02){
@@ -449,6 +511,8 @@ function drawSettings(gr,r){
   var personalOn=ssSettingsLiveToggleVal('sw-personal');
   var statsOn=ssSettingsLiveToggleVal('sw-stats');
   var reducedOn=ssSettingsLiveToggleVal('sw-reduced');
+  var sigFavOn=ssSettingsLiveToggleVal('sw-sig-fav');
+  var sigScoreOn=ssSettingsLiveToggleVal('sw-sig-score');
   var wheelBucket=ssSettingsLiveSegVal('seg-wheel');
   var ceilBucket=ssSettingsLiveSegVal('seg-ceil');
   var curMode=ssSettingsLiveSegVal('seg-mode');
@@ -460,11 +524,15 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.25')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.26')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
-  var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(442*s):Math.round(270*s);
+  var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
+  if(ssSettingsTab==='duplicates')estH=(ssDuplicateRows.length+2)*rowH;
+  if(ssSettingsTab==='shortcuts')estH=7*rowH+2*secH;
+  if(ssSettingsTab==='personal')estH=6*rowH+3*secH;
+  if(ssSettingsTab==='playback')estH+=Math.round(236*s);
   SS_SETTINGS_MAX=Math.max(0,estH-viewH);
   ssSettingsScroll=clampPx(ssSettingsScroll,SS_SETTINGS_MAX);
   ssSettingsScrollT=clampPx(ssSettingsScrollT,SS_SETTINGS_MAX);
@@ -544,6 +612,28 @@ function drawSettings(gr,r){
       tL(g,'播放与音频',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
 
+      if(st.version===1||st.dsp){
+        var dsp=st.dsp||{},cf=dsp.available===false?dsp:(dsp.crossfade||{}),eq=dsp.available===false?dsp:(dsp.equalizer||{});
+        var dspH=Math.round(204*s),p4=drawGroupBox(dspH);
+        var innerX=detailX+pad,innerW=detailW-pad*2;
+        drawRow(p4,'淡入淡出',cf.available?'短档为 1 秒':cf.reason||'等待读取 DSP 状态',cf.available?seg3W:0);
+        if(cf.available){
+          var durations=[0,1000,2000,3000,5000],applied=ssSettingsLiveSegVal('seg-crossfade');
+          if(applied>0&&durations.indexOf(applied)<0)durations.push(applied);
+          var segments=durations.map(function(ms){return {label:ms===1000?'短':ms?(ms/1000)+' 秒':'关闭',act:'crossfade',val:ms};});
+          drawSegRow(detailX+detailW-pad-seg3W,p4+(rowH-segH)/2,seg3W,segH,segments,applied,'seg-crossfade');
+        }
+        drawSep(p4+rowH);
+        drawRow(p4+rowH,'均衡器',eq.available?'':eq.reason||'等待读取 DSP 状态',swW);
+        drawToggleRow(detailX+detailW-pad-swW,p4+rowH+(rowH-swH)/2,!!eq.enabled,!eq.available,'sw-eq','toggle-eq');
+        if(eq.available){
+          var gap=Math.round(5*s),pw=Math.floor((innerW-gap*3)/4);
+          SS_EQ_CHOICES.forEach(function(choice,i){
+            drawBtnRow(innerX+(i%4)*(pw+gap),p4+2*rowH+Math.floor(i/4)*(btnH+gap),pw,btnH,
+              choice[0],eq.enabled&&eq.preset===choice[1],false,'eq-'+choice[1]);
+          });
+        }
+      }
       var p1=drawGroupBox(rowH*2);
       var outW=Math.round(104*s);
       drawRow(p1,'音频输出设备',ssSettingsOutputName||'跟随 foobar2000 当前输出设置',outW);
@@ -572,6 +662,13 @@ function drawSettings(gr,r){
       var prefW=Math.round(112*s);
       drawRow(p2+rowH*2,'二维随机偏好','调节常听/少听与风格相似/跳跃权重',prefW);
       drawBtnRow(detailX+detailW-pad-prefW,p2+rowH*2+Math.round((rowH-btnH)/2),prefW,btnH,'调整偏好…',false,false,'open-preference');
+
+      var p3=drawGroupBox(rowH*2);
+      drawRow(p3,'收藏优先加成','已收藏曲目在偏好随机中温和加权，居中时保持纯随机',swW);
+      drawToggleRow(detailX+detailW-pad-swW,p3+Math.round((rowH-swH)/2),sigFavOn,false,'sw-sig-fav','toggle-sig-fav');
+      drawSep(p3+rowH);
+      drawRow(p3+rowH,'聆听评分联动','高完播曲目温和加权，高频切歌仅在样本 ≥ 3 首时温和降权',swW);
+      drawToggleRow(detailX+detailW-pad-swW,p3+rowH+Math.round((rowH-swH)/2),sigScoreOn,false,'sw-sig-score','toggle-sig-score');
     }else if(ssSettingsTab==='personal'){
       tL(g,'个人与统计',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
@@ -581,6 +678,62 @@ function drawSettings(gr,r){
       drawSep(pe+rowH);
       drawRow(pe+rowH,'记录听歌统计','统计有效收听时长与排行，关闭后保留已有记录',swW);
       drawToggleRow(detailX+detailW-pad-swW,pe+rowH+Math.round((rowH-swH)/2),statsOn,false,'sw-stats','toggle-stats');
+      var backup=st.backup||{},actionW=Math.min(detailW*.46,Math.round(148*s));
+      var backupY=drawGroupBox(rowH*(ssRestoreChoice?3:2));
+      drawRow(backupY,'上次备份',ssBackupStamp(backup.last_backup_at)||'暂无备份',actionW);
+      drawBtnRow(detailX+detailW-pad-actionW,backupY+(rowH-btnH)/2,actionW,btnH,'备份个人数据…',false,false,'backup-export');
+      drawSep(backupY+rowH);
+      drawRow(backupY+rowH,'上次恢复',ssBackupStamp(backup.last_restore_at)||'暂无恢复记录',actionW);
+      drawBtnRow(detailX+detailW-pad-actionW,backupY+rowH+(rowH-btnH)/2,actionW,btnH,'从备份恢复…',false,false,'backup-choose');
+      if(ssRestoreChoice){
+        var half=(detailW-pad*3)/2,modeY=backupY+2*rowH+(rowH-btnH)/2;
+        drawBtnRow(detailX+pad,modeY,half,btnH,'覆盖恢复',false,false,'backup-overwrite');
+        drawBtnRow(detailX+2*pad+half,modeY,half,btnH,'合并收藏与历史',false,false,'backup-merge');
+      }
+      if(backup.last_backup_path)tL(g,backup.last_backup_path,FONT.plSub,COL.text2,detailX,y,detailW,secH);
+      if(ssBackupDetail)tL(g,ssBackupDetail,FONT.plSub,COL.text2,detailX,y+secH,detailW,secH);
+    }else if(ssSettingsTab==='shortcuts'){
+      tL(g,'应用内快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH;
+      var shortcutsY=drawGroupBox(2*rowH);
+      function shortcutRow(ry,name,key){
+        var keyW=Math.min(detailW*.42,142*s);
+        drawRow(ry,name,'',keyW);
+        tC(g,key,FONT.plSub,COL.text2,detailX+detailW-pad-keyW,ry,keyW,rowH);
+      }
+      shortcutRow(shortcutsY,'收藏或取消收藏当前曲','Ctrl+L');
+      shortcutRow(shortcutsY+rowH,'播放 / 暂停','Space');
+      tL(g,'foobar2000 快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH;
+      var bindings=st.shortcuts||[],bindingsY=drawGroupBox(rowH*4);
+      ['收藏或取消收藏当前曲','加入或移出稍后听','切换整轮 / 自由偏好'].forEach(function(label,i){
+        var binding=bindings.find(function(entry){return Number(entry.id)===12+i;})||{};
+        var ry=bindingsY+i*rowH,keyW=Math.min(detailW*.48,200*s),keyX=detailX+detailW-pad-keyW;
+        drawRow(ry,binding.label||label,'',keyW);
+        if(binding.key&&binding.local_key===undefined&&binding.global_key===undefined){
+          tL(g,'范围未知  '+binding.key,FONT.plSub,COL.text2,keyX,ry,keyW,rowH);
+        }else{
+          tL(g,'应用内  '+(binding.local_key||'未绑定'),FONT.plSub,COL.text2,keyX,ry,keyW,rowH/2);
+          tL(g,'全局  '+(binding.global_key||'未绑定'),FONT.plSub,COL.text2,keyX,ry+rowH/2,keyW,rowH/2);
+        }
+      });
+      drawBtnRow(detailX+pad,bindingsY+3*rowH+(rowH-btnH)/2,148*s,btnH,'打开快捷键设置',false,false,'open-shortcuts');
+    }else if(ssSettingsTab==='duplicates'){
+      var scanW=Math.round(108*s),head=drawGroupBox(rowH);
+      drawRow(head,'曲库体检',ssDuplicateRows.length?'':ssDuplicateStatus,scanW);
+      drawBtnRow(detailX+detailW-pad-scanW,head+(rowH-btnH)/2,scanW,btnH,'重新检查',false,ssDuplicateLoading,'scan-duplicates');
+      var first=Math.max(0,Math.floor((bodyTop-y)/rowH)),end=Math.min(ssDuplicateRows.length,Math.ceil((bottom-y)/rowH));
+      for(var di=first;di<end;di++){
+        var row=ssDuplicateRows[di],ry=y+di*rowH;
+        if(row.group){
+          drawRow(ry,row.group.title,row.group.artist+' · '+fmtTime(row.group.duration||0),0);
+        }else{
+          var item=row.copy,bw=Math.min(100*s,detailW*.18),gapX=5*s;
+          var meta=item.format+' · 播放 '+(item.play_count||0)+' 次'+(item.shared_file?' · 共享文件 / 分轨':'');
+          drawRow(ry,item.path,meta,bw*2+gapX);
+          var bx=detailX+detailW-pad-2*bw-gapX,by=ry+(rowH-btnH)/2;
+          drawBtnRow(bx,by,bw,btnH,'定位文件',false,false,'locate-'+di);
+          drawBtnRow(bx+bw+gapX,by,bw,btnH,'移入回收站',false,false,'recycle-'+di);
+        }
+      }
     }else if(ssSettingsTab==='updates'){
       tL(g,'软件更新',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
@@ -619,13 +772,21 @@ function drawSettings(gr,r){
     }else{
       tL(g,'高级',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
-      var a1=drawGroupBox(rowH*2);
+      var a1=drawGroupBox(rowH*(wide?3:4));
       var advW=Math.round(132*s);
       drawRow(a1,'音乐库监控目录','添加或管理 foobar2000 扫描的本地音乐文件夹',advW);
       drawBtnRow(detailX+detailW-pad-advW,a1+Math.round((rowH-btnH)/2),advW,btnH,'配置目录…',false,false,'library-configure');
       drawSep(a1+rowH);
       drawRow(a1+rowH,'foobar2000 原生设置','管理组件、DSP、快捷键、格式转换器与切回原版界面',advW);
       drawBtnRow(detailX+detailW-pad-advW,a1+rowH+Math.round((rowH-btnH)/2),advW,btnH,'打开原生设置…',false,false,'native-settings');
+      drawSep(a1+2*rowH);
+      drawRow(a1+2*rowH,'全局快捷键','管理可在其他应用中使用的按键',advW);
+      drawBtnRow(detailX+detailW-pad-advW,a1+2*rowH+(rowH-btnH)/2,advW,btnH,'配置全局快捷键',false,false,'open-shortcuts');
+      if(!wide){
+        drawSep(a1+3*rowH);
+        drawRow(a1+3*rowH,'曲库体检','按标题、歌手和时长检查副本',advW);
+        drawBtnRow(detailX+detailW-pad-advW,a1+3*rowH+(rowH-btnH)/2,advW,btnH,'重复文件体检',false,false,'open-duplicates');
+      }
     }
   }finally{layer.finish();}
   drawScrollbar(gr,r.x+r.w-10,bodyTop,viewH,ssSettingsScroll,SS_SETTINGS_MAX,viewH,estH,[r.x,bodyTop,r.x+r.w,bottom]);
@@ -657,8 +818,49 @@ function ssSettingsClick(x,y){
     var prevIdx=ssSettingsAnimVal('tab',ssSettingsTabIndex(ssSettingsTab)),nextIdx=ssSettingsTabIndex(b.val);
     ssSettingsTab=b.val;ssSettingsScroll=ssSettingsScrollT=0;
     ssSettingsAnimStart('tab',prevIdx,nextIdx,165);
-    if(b.val==='playback')ssRefreshSettingsOutput();
+    ssRestoreChoice=false;
+    if(b.val==='playback'){ssRefreshSettingsOutput();if(st.version===1)ssSend('dsp_state');}
+    if(b.val==='duplicates')ssScanDuplicates();
     ssSettingsRepaint();return true;
+  }
+  if(b.act==='open-shortcuts'){
+    ssSettingsTab='shortcuts';ssSettingsScroll=ssSettingsScrollT=0;
+    ssSend('open_shortcuts');ssSettingsRepaint();return true;
+  }
+  if(b.act==='open-duplicates'){
+    ssSettingsTab='duplicates';ssSettingsScroll=ssSettingsScrollT=0;ssScanDuplicates();ssSettingsRepaint();return true;
+  }
+  if(b.act==='scan-duplicates'){ssScanDuplicates();ssSettingsRepaint();return true;}
+  if(/^(locate|recycle)-\d+$/.test(b.act)){
+    var copyRow=ssDuplicateRows[Number(b.act.split('-')[1])],copy=copyRow&&copyRow.copy;
+    if(copy&&copy.track_id){
+      if(b.act.indexOf('locate-')===0)ssSend('open_folder',{track_id:copy.track_id,path:copy.path});
+      else{
+        ssRecyclePrepare(copy.track_id);
+        confirmDel.shared_file=copy.shared_file===true;
+      }
+    }
+    return true;
+  }
+  if(b.act==='backup-choose'){ssRestoreChoice=!ssRestoreChoice;ssSettingsRepaint();return true;}
+  if(b.act==='backup-export'||b.act==='backup-overwrite'||b.act==='backup-merge'){
+    ssSettingsBackup(b.act==='backup-export'?'':b.act.slice(7));ssSettingsRepaint();return true;
+  }
+  if(b.act==='crossfade'||b.act==='toggle-eq'||b.act.indexOf('eq-')===0){
+    var dsp=st.dsp||{},patch;
+    if(dsp.available===false)return true;
+    if(b.act==='crossfade'&&dsp.crossfade&&dsp.crossfade.available){
+      patch={crossfade:b.val>0?{enabled:true,duration_ms:b.val}:{enabled:false}};
+    }else if(b.act!=='crossfade'&&dsp.equalizer&&dsp.equalizer.available){
+      var disable=b.act==='toggle-eq'&&dsp.equalizer.enabled;
+      var preset=b.act==='toggle-eq'?dsp.equalizer.preset||'flat':b.act.slice(3);
+      patch={equalizer:disable?{enabled:false}:{enabled:true,preset:preset}};
+    }
+    if(patch)ssSend('dsp_update',patch,function(reply){
+      if(reply.ok&&b.act==='crossfade')ssSettingsAnimStart('seg-crossfade',b.fromIdx,b.toIdx,180);
+      if(reply.ok&&b.act==='toggle-eq')ssSettingsAnimStart('sw-eq',patch.equalizer.enabled?0:1,patch.equalizer.enabled?1:0,175);
+    });
+    return true;
   }
   if(b.animKey&&b.fromIdx!==undefined&&b.toIdx!==undefined){
     var liveIdx=ssSettingsAnimVal(b.animKey,b.fromIdx);
@@ -702,6 +904,22 @@ function ssSettingsClick(x,y){
     ssSettingsSetPending('seg-strategy',String(b.val));
     ssSend('shuffle_strategy',{strategy:String(b.val)});
     if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();return true;
+  }
+  if(b.act==='toggle-sig-fav'){
+    var fOn=ssSettingsLiveToggleVal('sw-sig-fav');
+    var fLive=ssSettingsAnimVal('sw-sig-fav',fOn?1:0),fNext=!fOn;
+    ssSettingsSetPending('sw-sig-fav',fNext);
+    ssSettingsAnimStart('sw-sig-fav',fLive,fNext?1:0,175);
+    ssSend('preference_signals',{favorites:fNext});
+    if(!ssSettingsQueueWidgets(['sw-sig-fav']))ssSettingsRepaint();return true;
+  }
+  if(b.act==='toggle-sig-score'){
+    var lOn=ssSettingsLiveToggleVal('sw-sig-score');
+    var lLive=ssSettingsAnimVal('sw-sig-score',lOn?1:0),lNext=!lOn;
+    ssSettingsSetPending('sw-sig-score',lNext);
+    ssSettingsAnimStart('sw-sig-score',lLive,lNext?1:0,175);
+    ssSend('preference_signals',{listening:lNext});
+    if(!ssSettingsQueueWidgets(['sw-sig-score']))ssSettingsRepaint();return true;
   }
   if(b.act==='open-preference'){
     delete ssSettingsAnim['p-'+id];

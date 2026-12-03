@@ -9,7 +9,30 @@ var ssDraftDue=0;
 function ssClamp(v){ v=Number(v); return isFinite(v)?Math.max(-1,Math.min(1,v)):0; }
 function ssPoint(p){ return {x:ssClamp(p&&p.x),y:ssClamp(p&&p.y)}; }
 function ssPointSame(a,b){ return !!a&&!!b&&Math.abs(a.x-b.x)<0.00001&&Math.abs(a.y-b.y)<0.00001; }
-function ssSend(op,args){
+function ssCurrentTrackId(playing){
+  if(arguments.length===0)playing=fb.GetNowPlaying();
+  var resume=ssState&&(ssState.resume||ssState.lastTrack);
+  return playing&&playing.RawPath?ssTrackID(playing):resume&&typeof resume.id==='string'?resume.id:'';
+}
+function ssCurrentFavorite(playing,id){
+  if(arguments.length===0){playing=fb.GetNowPlaying();id=ssCurrentTrackId(playing);}
+  if(!id)return false;
+  var p=ssState&&ssState.personal||{},flag=playing?p.now_favorite:p.resume_favorite;
+  if(typeof flag==='boolean'&&(!playing||!ssState.now_id||ssState.now_id===id))return flag;
+  var membership=(p.flags&&p.flags[id])||ssPersonalFlag(id);
+  return !!membership.favorite;
+}
+function ssToggleCurrentFavorite(){
+  var playing=fb.GetNowPlaying(),id=ssCurrentTrackId(playing);
+  if(!id)return;
+  function pending(r){return r&&r.op==='personal_set'&&r.kind==='favorites'&&r.tracks.indexOf(id)>=0;}
+  if(pending(ssFlight)||ssOut.some(pending))return;
+  var value=!ssCurrentFavorite(playing,id);
+  ssSend('personal_set',{kind:'favorites',tracks:[id],value:value},function(reply){
+    if(reply.ok===true)ssShowToast(value?'已收藏':'已取消收藏');
+  });
+}
+function ssSend(op,args,onReply){
   var r={version:1,id:ssSession+'-'+(++ssSerial),op:op}, k;
   for(k in (args||{})) if(k!=='version'&&k!=='id'&&k!=='op') r[k]=args[k];
   if(op==='preview') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
@@ -17,13 +40,15 @@ function ssSend(op,args){
   if(op==='menu_open') ssOut=ssOut.filter(function(q){return q.op!=='menu_open';});
   if(op==='cancel') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
   if(r.theme_accessibility)ssOut=ssOut.filter(function(q){return !q.theme_accessibility;});
+  if(onReply)r.onReply=onReply;
   ssOut.push(r); ssPump(); return r.id;
 }
 function ssPump(){
   if(ssFlight||!ssOut.length) return;
   ssFlight=ssOut.shift(); ssFlight.sentAt=Date.now();
+  if(ssFlight.op==='mini_player'&&ssFlight.enabled&&typeof ssApplyWindowMinimum==='function')ssApplyWindowMinimum();
   try{
-    var wire={}; for(var k in ssFlight) if(k!=='sentAt') wire[k]=ssFlight[k];
+    var wire={}; for(var k in ssFlight) if(k!=='sentAt'&&k!=='onReply') wire[k]=ssFlight[k];
     if(utils.WriteTextFile(SS_ROOT+'request.json',JSON.stringify(wire),false)===false) throw Error('无法写入请求文件');
     ssError='';
   }catch(e){ ssError='请求未发送：'+e.message+'。请检查 smartshuffle 目录和组件。'; ssOut.unshift(ssFlight); ssFlight=null; }
@@ -32,7 +57,28 @@ function ssAcceptState(s){
   if(!s||s.version!==1) return;
   if(ssState&&s.pid&&ssState.pid!==s.pid)ssSeenOpen=0;
   if(ssStarting)ssSeenOpen=s.ui_open||0;
+  var done=ssFlight&&s.request_id===ssFlight.id?ssFlight:null;
+  if(done){
+    if(!s.response||typeof s.response.ok!=='boolean')s.response={ok:false,error:'组件返回了无效的响应'};
+    if(done.op==='recycle_prepare'&&s.response.ok&&!(s.response.recycle&&typeof s.response.recycle.token==='string'&&s.response.recycle.token)){
+      s.response={ok:false,error:'组件未返回有效的回收站确认凭据'};
+    }
+    if(done.op==='recycle_prepare'&&s.response.ok&&confirmDel&&confirmDel.request===done.id&&confirmDel.shared_file){
+      s.response.recycle.shared_file=true;
+    }
+    ssFlight=null;
+  }
+  var previous=ssState&&ssState.pid===s.pid?ssState:{};
+  ['dsp','mini_player','backup','shortcuts'].forEach(function(k){
+    if(done&&s.response.ok===true&&s.response[k]!==undefined)s[k]=s.response[k];
+    if(s[k]===undefined&&previous[k]!==undefined)s[k]=previous[k];
+  });
   ssState=s;
+  if(previous.mini_player&&previous.mini_player.enabled&&s.mini_player&&!s.mini_player.enabled){
+    // Native exit has already restored the user's placement, including on a compact startup.
+    window.SetProperty('SmartShuffle: proportional window initialized',true);
+  }
+  if(typeof ssSyncMiniWindow==='function')ssSyncMiniWindow();
   if(typeof ssApplyWindowMinimum==='function')ssApplyWindowMinimum();
   if(s.theme&&typeof ssApplyAppearance==='function')ssApplyAppearance(s.theme.appearance);
   if(!ssStarting&&typeof ssApplyDefaultWindow==='function'){
@@ -46,11 +92,14 @@ function ssAcceptState(s){
     }
   }
   if(typeof s.enabled==='boolean') pbShuffle=s.enabled;
-  var done=null;
-  if(ssFlight&&s.request_id===ssFlight.id){ done=ssFlight; ssFlight=null; }
+  if(done&&done.onReply)done.onReply(s.response);
+  if(typeof ssAcceptTrackEdit==='function')ssAcceptTrackEdit(done,s);
+  if(s.response&&s.response.error&&!s.response.message)s.response.message=s.response.error;
+  if(done&&done.op==='recycle_apply'&&s.response.ok&&typeof ssSettingsTab!=='undefined'&&view==='settings'&&ssSettingsTab==='duplicates')ssScanDuplicates();
   if(typeof ssAcceptMenu==='function')ssAcceptMenu(done,s);
   if(typeof ssAcceptFiles==='function')ssAcceptFiles(done,s);
   if(typeof ssAcceptPersonal==='function')ssAcceptPersonal(done,s);
+  if(typeof ssAcceptSmartCollections==='function')ssAcceptSmartCollections(done,s);
   if(typeof ssAcceptStats==='function')ssAcceptStats(done,s);
   if(s.ui_open>ssSeenOpen){
     ssSeenOpen=s.ui_open;
@@ -61,9 +110,10 @@ function ssAcceptState(s){
     // A ball moved while the open request was in flight always wins.
     if(!ssDraftTimer&&!ssOut.some(function(q){return q.op==='preview';})) ssDraft=ssPoint((s.preview&&s.preview.point)||s.point);
   }
-  if(done&&done.op!=='listening_stats'&&s.response&&s.response.ok===false){
+  if(done&&done.op!=='listening_stats'&&done.op!=='smart_collections'&&s.response&&s.response.ok===false){
     ssMessage=s.response.code==='stale_preview'?'歌单已变化，预览已更新；请核对后再次应用。':('操作失败：'+(s.response.message||s.response.code||'请重试'));
     if(!ssModal)ssError=ssMessage;
+    if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
   }else if(done){ ssMessage=''; }
   if(done&&done.id===ssApplyId){
     ssApplyId='';
@@ -84,16 +134,19 @@ function ssPoll(){
     raw=raw.replace(/^\uFEFF/,'');
     if(raw!==ssLastJSON){ var s=JSON.parse(raw); if(s&&s.version===1){ ssLastJSON=raw; ssAcceptState(s); } }
   }catch(e){ /* Atomic replacement/first startup: retain the last complete state. */ }
-  if(ssFlight&&Date.now()-ssFlight.sentAt>6000){
+  var choosingFile=ssFlight&&ssFlight.browse&&
+    (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover');
+  var nativePending=ssFlight&&ssFlight.id&&ssState&&ssState.pending_request_id===ssFlight.id;
+  if(ssFlight&&!choosingFile&&!nativePending&&Date.now()-ssFlight.sentAt>6000){
     var msg='组件尚未回应。请确认智能随机组件已加载，再重新打开播放器。';
-    if(ssError!==msg){ ssError=msg; repaintAll(); }
+    if(ssError!==msg){ ssError=msg; if(typeof ssShowToast==='function')ssShowToast(msg,'error'); repaintAll(); }
   }
   if(!ssFlight&&ssOut.length) ssPump();
 }
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.25',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.26',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});
@@ -104,6 +157,7 @@ function ssStop(){ if(typeof ssReaderTimer!=='undefined'&&ssReaderTimer)window.C
 function ssShow(local){
   if(typeof ssDropModalImage==='function')ssDropModalImage();
   ssModal=true; ssDragging=false; ssMessage=''; ssApplyId='';
+  if(typeof ssSyncMiniWindow==='function')ssSyncMiniWindow();
   if(typeof ssSyncLyricPanel==='function') ssSyncLyricPanel();
   ssDraft=ssPoint(ssState&&((ssState.preview&&ssState.preview.point)||ssState.point));
   if(typeof stopScrollAnim==='function') stopScrollAnim();

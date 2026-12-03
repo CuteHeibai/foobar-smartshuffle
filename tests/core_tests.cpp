@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "listening_stats.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -286,6 +287,241 @@ void artist_spread_reduces_clumping() {
     CHECK(round_clumps < 80); // < 2 clumps per 40-track round on average
     CHECK(free_clumps < 120); // < 3 clumps per 20-track free sequence even under strong x=.75
 }
+void similar_tracks_radio_ranking_fallback_and_artist_spread() {
+    auto seed = track("seed", 10, {1.0, 0.0, 0.5}, "J-Rock");
+    seed.artist = "BandA";
+    auto near_diff_artist = track("near_b", 0, {1.012, 0.0, 0.5}, "J-Rock");
+    near_diff_artist.artist = "BandB";
+    auto near_same_artist_1 = track("near_a1", 0, {1.01, 0.0, 0.5}, "J-Rock");
+    near_same_artist_1.artist = "BandA";
+    auto near_same_artist_2 = track("near_a2", 0, {1.011, 0.0, 0.5}, "J-Rock");
+    near_same_artist_2.artist = "BandA";
+    auto near_c = track("near_c", 0, {1.013, 0.0, 0.5}, "J-Rock");
+    near_c.artist = "BandC";
+    auto far_d = track("far_d", 100, {50.0, -40.0, 12.0}, "Classical");
+    far_d.artist = "BandD";
+    auto far_e = track("far_e", 80, {46.0, -35.0, 10.0}, "Classical");
+    far_e.artist = "BandF";
+    auto unanalyzed_same_genre = track("tag_rock", 0, {}, "J-Rock");
+    unanalyzed_same_genre.artist = "BandE";
+    auto untagged = track("plain");
+
+    std::vector<ss::Track> pool{seed, far_d, far_e, near_same_artist_1, near_same_artist_2, near_diff_artist, near_c, unanalyzed_same_genre, untagged, near_diff_artist};
+    const auto ranked = ss::similar_tracks(seed, pool, 10);
+    // Strict similarity floor: distant classical & untagged tracks are NEVER force-padded into radio!
+    CHECK(ranked.size() >= 4 && ranked.size() <= 5);
+    // Excludes seed itself and deduplicates
+    CHECK(std::find(ranked.begin(), ranked.end(), "seed") == ranked.end());
+    CHECK(std::set<std::string>(ranked.begin(), ranked.end()).size() == ranked.size());
+    // Acoustic near match with a different artist beats back-to-back same-artist clump right after seed
+    CHECK(ranked[0] == "near_b" || ranked[0] == "near_c");
+    // Distant classical / untagged tracks are completely filtered out (never mixed in!)
+    CHECK(std::find(ranked.begin(), ranked.end(), "far_d") == ranked.end());
+    CHECK(std::find(ranked.begin(), ranked.end(), "far_e") == ranked.end());
+    CHECK(std::find(ranked.begin(), ranked.end(), "plain") == ranked.end());
+    // Input order independence
+    std::reverse(pool.begin(), pool.end());
+    CHECK(ss::similar_tracks(seed, pool, 10) == ranked);
+
+    // 65-dim mood/energy consistency: fast loud rock seed rejects slow quiet ballad even if MFCCs are close
+    auto make65 = [](double tempo, double onset, double rms, double rms_std, double centroid) {
+        std::vector<double> f(65, 1.0);
+        f[59] = tempo; f[60] = onset; f[61] = rms; f[62] = rms_std; f[63] = centroid; f[64] = 0.05;
+        return f;
+    };
+    auto rock_seed = track("rock_seed", 0, make65(172, 0.92, 0.34, 0.11, 3300), "Rock"); rock_seed.artist = "BandA";
+    auto rock_match = track("rock_match", 0, make65(168, 0.88, 0.32, 0.10, 3200), "Rock"); rock_match.artist = "BandB";
+    auto rock_same_art = track("rock_same", 0, make65(170, 0.90, 0.33, 0.11, 3250), "Rock"); rock_same_art.artist = "BandA";
+    auto slow_ballad = track("slow_ballad", 0, make65(68, 0.08, 0.04, 0.01, 900), "Ballad"); slow_ballad.artist = "BandC";
+    auto slow_ambient = track("slow_amb", 0, make65(62, 0.05, 0.03, 0.01, 800), "Ambient"); slow_ambient.artist = "BandD";
+    const auto rock_radio = ss::similar_tracks(rock_seed, {rock_seed, rock_match, rock_same_art, slow_ballad, slow_ambient}, 10);
+    CHECK(rock_radio.size() == 2);
+    CHECK(rock_radio[0] == "rock_match" && rock_radio[1] == "rock_same");
+    CHECK(std::find(rock_radio.begin(), rock_radio.end(), "slow_ballad") == rock_radio.end());
+
+    // Unanalyzed seed smoothly degrades to tag/genre/artist similarity and excludes unrelated 0-similarity tracks
+    auto raw_seed = track("raw_seed", 0, {}, "Anime;Rock");
+    raw_seed.artist = "MyGO";
+    auto t_same_genre = track("g1", 0, {}, "Anime"); t_same_genre.artist = "Toge";
+    auto t_both = track("g2", 0, {}, "Anime;Rock"); t_both.artist = "Toge";
+    auto t_other = track("g3", 0, {}, "Jazz"); t_other.artist = "Other";
+    const auto fallback = ss::similar_tracks(raw_seed, {raw_seed, t_other, t_same_genre, t_both}, 5);
+    CHECK(fallback.size() == 2);
+    CHECK(fallback[0] == "g2");
+    CHECK(fallback[1] == "g1");
+    CHECK(std::find(fallback.begin(), fallback.end(), "g3") == fallback.end());
+    CHECK(ss::similar_tracks(raw_seed, {raw_seed}, 10).empty());
+    CHECK(ss::similar_tracks(raw_seed, {t_other}, 0).empty());
+}
+void preference_signals_favorites_listening_guard_and_neutrality() {
+    // 1. Listening signal aggregation from personal history
+    using json = nlohmann::json;
+    std::vector<json> history{
+        {{"id", "hit"}, {"started_at", 100}, {"duration", 200.0}, {"listened", 200.0}, {"qualified", true}, {"outcome", "completed"}},
+        {{"id", "hit"}, {"started_at", 200}, {"duration", 200.0}, {"listened", 195.0}, {"qualified", true}, {"outcome", "completed"}},
+        {{"id", "hit"}, {"started_at", 300}, {"duration", 200.0}, {"listened", 200.0}, {"qualified", true}, {"outcome", "completed"}},
+        {{"id", "skip"}, {"started_at", 400}, {"duration", 200.0}, {"listened", 8.0}, {"qualified", false}, {"outcome", "switched"}},
+        {{"id", "skip"}, {"started_at", 500}, {"duration", 200.0}, {"listened", 10.0}, {"qualified", false}, {"outcome", "switched"}},
+        {{"id", "skip"}, {"started_at", 600}, {"duration", 200.0}, {"listened", 5.0}, {"qualified", false}, {"outcome", "switched"}},
+        {{"id", "low_sample"}, {"started_at", 700}, {"duration", 200.0}, {"listened", 5.0}, {"qualified", false}, {"outcome", "switched"}},
+        {{"id", "low_sample"}, {"started_at", 800}, {"duration", 200.0}, {"listened", 6.0}, {"qualified", false}, {"outcome", "switched"}},
+        {{"id", "low_sample"}, {"started_at", 900}, {"duration", 200.0}, {"listened", 1.0}, {"qualified", false}, {"outcome", "playing"}}
+    };
+    const auto sigs = ss::track_listening_signals(history);
+    CHECK(sigs.at("hit").samples == 3 && sigs.at("hit").switches == 0 && sigs.at("hit").score > 0.9);
+    CHECK(sigs.at("skip").samples == 3 && sigs.at("skip").switches == 3 && sigs.at("skip").score < 0.1);
+    CHECK(sigs.at("low_sample").samples == 2 && sigs.at("low_sample").switches == 2); // ignores active 'playing'
+
+    // 2. Neutrality at (0, 0): signals must be completely inactive
+    auto fav = track("fav", 10); fav.is_favorite = true; fav.listening_score = 1.0; fav.listening_samples = 10;
+    auto skipped = track("skipped", 10); skipped.listening_score = 0.0; skipped.listening_samples = 20; skipped.confirmed_switches = 20;
+    auto plain = track("plain", 10);
+    auto fav_off = track("fav", 10);
+    auto skipped_off = track("skipped", 10);
+    for (uint64_t seed = 1; seed <= 50; ++seed) {
+        CHECK(ss::order({fav, skipped, plain}, {0, 0}, seed, "", {}) ==
+              ss::order({fav_off, skipped_off, plain}, {0, 0}, seed, "", {}));
+        CHECK(ss::order_free({fav, skipped, plain}, {0, 0}, seed, {}, {}, 6) ==
+              ss::order_free({fav_off, skipped_off, plain}, {0, 0}, seed, {}, {}, 6));
+    }
+
+    // 3. Low-sample anti-false-kill guard (samples < 3 receives zero penalty)
+    auto accidental = track("accidental", 10);
+    accidental.listening_score = 0.0; accidental.listening_samples = 2; accidental.confirmed_switches = 2;
+    auto accidental_clean = track("accidental", 10);
+    auto peer = track("peer", 10);
+    for (uint64_t seed = 1; seed <= 50; ++seed) {
+        CHECK(ss::order({accidental, peer}, {0.6, 0}, seed, "", {}) ==
+              ss::order({accidental_clean, peer}, {0.6, 0}, seed, "", {}));
+        CHECK(ss::order_free({accidental, peer}, {0.6, 0}, seed, {}, {}, 4) ==
+              ss::order_free({accidental_clean, peer}, {0.6, 0}, seed, {}, {}, 4));
+    }
+    // Also zero penalty if low score has no confirmed manual skips (e.g. only stopped/interrupted)
+    auto stopped_only = track("stopped", 10);
+    stopped_only.listening_score = 0.1; stopped_only.listening_samples = 5; stopped_only.confirmed_switches = 0;
+    auto stopped_clean = track("stopped", 10);
+    for (uint64_t seed = 1; seed <= 50; ++seed) {
+        CHECK(ss::order({stopped_only, peer}, {0.6, 0}, seed, "", {}) ==
+              ss::order({stopped_clean, peer}, {0.6, 0}, seed, "", {}));
+    }
+
+    // 4. Favorite boost lifts favorited tracks without overpowering 2D coordinates
+    int fav_wins = 0, free_fav_wins = 0;
+    auto f_eq = track("fav", 10); f_eq.is_favorite = true;
+    auto n_eq = track("norm", 10);
+    for (uint64_t seed = 1; seed <= 1000; ++seed) {
+        if (ss::order({f_eq, n_eq}, {0.6, 0}, seed, "", {}).front() == "fav") ++fav_wins;
+        if (ss::order_free({f_eq, n_eq}, {0.6, 0}, seed, {}, {}, 1).front() == "fav") ++free_fav_wins;
+    }
+    // exp(0.45)/(1+exp(0.45)) ≈ 61.1%
+    CHECK(fav_wins > 560 && fav_wins < 670);
+    CHECK(free_fav_wins > 560 && free_fav_wins < 670);
+
+    // Restrained: heavy 2D preference (x = +0.8) still dominates favorite boost
+    auto unplayed_fav = track("unplayed_fav", 0); unplayed_fav.is_favorite = true;
+    auto heavy_nonfav = track("heavy_nonfav", 200);
+    int heavy_wins = 0;
+    for (uint64_t seed = 1; seed <= 1000; ++seed)
+        if (ss::order({unplayed_fav, heavy_nonfav}, {0.8, 0}, seed, "", {}).front() == "heavy_nonfav") ++heavy_wins;
+    CHECK(heavy_wins > 900);
+
+    // 5. High-score boost & high-skip restrained penalty with non-starvation floor
+    auto high_sc = track("high", 10); high_sc.listening_score = 0.95; high_sc.listening_samples = 8; high_sc.confirmed_switches = 0;
+    auto bad_sc = track("bad", 10); bad_sc.listening_score = 0.05; bad_sc.listening_samples = 8; bad_sc.confirmed_switches = 7;
+    int high_vs_peer = 0, bad_vs_peer = 0;
+    for (uint64_t seed = 1; seed <= 2000; ++seed) {
+        if (ss::order({high_sc, peer}, {0.6, 0}, seed, "", {}).front() == "high") ++high_vs_peer;
+        if (ss::order({bad_sc, peer}, {0.6, 0}, seed, "", {}).front() == "bad") ++bad_vs_peer;
+    }
+    CHECK(high_vs_peer > 1080); // gentle positive lift (~58%)
+    CHECK(bad_vs_peer < 900 && bad_vs_peer > 650); // gentle penalty (~39%), never starved!
+}
+void smart_collections_compute_and_mood_partition() {
+    using json = nlohmann::json;
+    const int64_t now = 100LL * 86400; // day 100
+    auto make_features = [](double tempo, double onset, double rms, double rms_std, double centroid) {
+        std::vector<double> f(65, 0.0);
+        f[59] = tempo; f[60] = onset; f[61] = rms; f[62] = rms_std; f[63] = centroid; f[64] = 0.05;
+        return f;
+    };
+    std::vector<ss::SmartTrackInput> catalog{
+        {"t_hot", "Hot Song", "ArtistA", "AlbumA", 200, 15, make_features(160, 0.90, 0.35, 0.12, 3400)},
+        {"t_fav_old", "Forgotten Fav", "ArtistB", "AlbumB", 210, 8, make_features(72, 0.10, 0.06, 0.02, 1100)},
+        {"t_fav_recent", "Recent Fav", "ArtistC", "AlbumC", 190, 12, make_features(142, 0.72, 0.28, 0.09, 2900)},
+        {"t_gem0", "Zero Gem", "ArtistD", "AlbumD", 180, 0, make_features(68, 0.08, 0.05, 0.015, 950)},
+        {"t_gem1", "One Gem", "ArtistE", "AlbumE", 185, 1, {}}, // unanalyzed!
+        {"t_mid", "Mid Track", "ArtistF", "AlbumF", 220, 5, make_features(110, 0.40, 0.16, 0.05, 2000)}
+    };
+    std::vector<json> history{
+        // Recent high-score plays for t_hot (2 completed listens within 30d)
+        {{"id", "t_hot"}, {"started_at", now - 2 * 86400}, {"duration", 200.0}, {"listened", 200.0}, {"qualified", true}, {"outcome", "completed"}},
+        {{"id", "t_hot"}, {"started_at", now - 5 * 86400}, {"duration", 200.0}, {"listened", 195.0}, {"qualified", true}, {"outcome", "completed"}},
+        // Recent play for t_fav_recent (within 30d -> must NOT appear in forgotten_favorites)
+        {{"id", "t_fav_recent"}, {"started_at", now - 10 * 86400}, {"duration", 190.0}, {"listened", 120.0}, {"qualified", true}, {"outcome", "completed"}},
+        // Old play for t_fav_old (45 days ago -> MUST appear in forgotten_favorites, NOT top_recent)
+        {{"id", "t_fav_old"}, {"started_at", now - 45 * 86400}, {"duration", 210.0}, {"listened", 210.0}, {"qualified", true}, {"outcome", "completed"}}
+    };
+    std::vector<json> favorites{
+        {{"id", "t_fav_old"}, {"added_at", now - 60 * 86400}},
+        {{"id", "t_fav_recent"}, {"added_at", now - 50 * 86400}},
+        {{"id", "t_gem0"}, {"added_at", now - 40 * 86400}} // never played -> also forgotten favorite
+    };
+
+    const auto res = ss::build_smart_collections(catalog, history, favorites, now, 20, 42);
+    CHECK(res.catalog_count == 6);
+    CHECK(res.analyzed_count == 5);
+    CHECK(res.collections.size() == 5);
+
+    auto findCol = [&](const std::string& id) -> const ss::SmartCollection& {
+        for (const auto& c : res.collections) if (c.id == id) return c;
+        throw std::runtime_error("missing collection " + id);
+    };
+
+    // 1. 最近高分常听
+    const auto& top = findCol("top_recent");
+    CHECK(top.total == 2 && top.tracks[0].id == "t_hot" && top.tracks[1].id == "t_fav_recent");
+    CHECK(top.tracks[0].reason.find("评分") != std::string::npos);
+
+    // 2. 收藏久未听 (never-played t_gem0 + 45d-ago t_fav_old; excludes t_fav_recent)
+    const auto& favOld = findCol("forgotten_favorites");
+    CHECK(favOld.total == 2);
+    CHECK(favOld.tracks[0].id == "t_gem0" && favOld.tracks[1].id == "t_fav_old");
+    CHECK(favOld.tracks[1].reason == "45 天未听");
+
+    // 3. 曲库遗珠 (0-play t_gem0 ranked before 1-play t_gem1; excludes high-play tracks)
+    const auto& gems = findCol("hidden_gems");
+    CHECK(gems.total == 2 && gems.tracks[0].id == "t_gem0" && gems.tracks[1].id == "t_gem1");
+    CHECK(gems.tracks[0].reason == "尚未听过");
+
+    // 4. 动感 / 舒缓 (skips unanalyzed t_gem1; separates high-energy from low-energy)
+    const auto& energetic = findCol("energetic");
+    const auto& chill = findCol("chill");
+    CHECK(energetic.mood_ready && chill.mood_ready);
+    CHECK(energetic.total == 2 && chill.total == 2);
+    CHECK(energetic.tracks[0].id == "t_hot" && energetic.tracks[1].id == "t_fav_recent");
+    CHECK(chill.tracks[0].id == "t_gem0" && chill.tracks[1].id == "t_fav_old");
+    for (const auto& item : energetic.tracks) CHECK(item.id != "t_gem1");
+    for (const auto& item : chill.tracks) CHECK(item.id != "t_gem1");
+
+    // JSON wire shape & < 2 analyzed mood fallback
+    const auto wire = ss::smart_collections_json(res, now);
+    CHECK(wire.at("analyzed_count") == 5 && wire.at("collections").size() == 5);
+    const auto sparse = ss::build_smart_collections({catalog[0], catalog[4]}, std::vector<json>{}, std::vector<json>{}, now, 10, 1);
+    CHECK(sparse.analyzed_count == 1);
+    CHECK(!sparse.collections[3].mood_ready && sparse.collections[3].tracks.empty());
+    CHECK(!sparse.collections[4].mood_ready && sparse.collections[4].tracks.empty());
+
+    // Issue 1: default limit=0 returns ALL matching tracks (e.g. 83 tracks, no 50-item truncation),
+    // and total strictly equals tracks.size() for every collection (even when an explicit cap is passed).
+    std::vector<ss::SmartTrackInput> big_catalog;
+    for (int i = 0; i < 83; ++i) {
+        big_catalog.push_back({"gem_" + std::to_string(i), "Gem " + std::to_string(i), "Art", "Alb", 180, 0, {}});
+    }
+    const auto full_res = ss::build_smart_collections(big_catalog, std::vector<json>{}, std::vector<json>{}, now);
+    CHECK(full_res.collections[2].total == 83 && full_res.collections[2].tracks.size() == 83);
+    const auto capped_res = ss::build_smart_collections(big_catalog, std::vector<json>{}, std::vector<json>{}, now, 25);
+    CHECK(capped_res.collections[2].total == 25 && capped_res.collections[2].tracks.size() == 25);
+}
 }
 int main() {
     const std::pair<const char*, void(*)()> tests[]{
@@ -307,7 +543,10 @@ int main() {
         {"large permutations", large_round_no_replacement},
         {"free mode cooldown & preference sampling", free_mode_cooldown_and_preference_sampling},
         {"cross-round boundary cooldown", cross_round_boundary_cooldown},
-        {"artist spread anti-clumping", artist_spread_reduces_clumping}
+        {"artist spread anti-clumping", artist_spread_reduces_clumping},
+        {"similar tracks radio ranking & fallback", similar_tracks_radio_ranking_fallback_and_artist_spread},
+        {"preference signals favorites/listening/guard/neutral", preference_signals_favorites_listening_guard_and_neutrality},
+        {"smart collections compute & mood partition", smart_collections_compute_and_mood_partition}
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {
