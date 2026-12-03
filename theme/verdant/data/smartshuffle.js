@@ -126,7 +126,14 @@ function ssAcceptState(s){
   if(done&&done.op==='lyrics_panel'&&typeof ssResizing!=='undefined'&&ssResizing&&!ssModal){
     repaintPanes();return;
   }
-  if(ssModal&&typeof ssRepaintPreference==='function')ssRepaintPreference();else repaintAll();
+  if(ssModal&&typeof ssRepaintPreference==='function')ssRepaintPreference();
+  else if(typeof view!=='undefined'&&view==='settings'&&typeof ssSettingsRepaint==='function'&&
+          !(typeof confirmDel!=='undefined'&&confirmDel)&&!(typeof ssPopup!=='undefined'&&ssPopup)&&
+          !(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)&&
+          ((done&&(done.op==='dsp_update'||done.op==='dsp_state'||done.op==='library_duplicates'||done.op==='backup_export'||done.op==='backup_import'||done.op==='open_shortcuts'))||
+           s.dsp!==previous.dsp||s.backup!==previous.backup||s.shortcuts!==previous.shortcuts)){
+    ssSettingsRepaint();
+  }else repaintAll();
 }
 function ssPoll(){
   try{
@@ -146,7 +153,7 @@ function ssPoll(){
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.26',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.27',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});

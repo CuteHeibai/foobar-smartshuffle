@@ -22,8 +22,8 @@ function ssShowToast(text,kind){
 }
 function ssDrawToast(gr){
   if(!ssToast)return;
-  var b=ssToastBounds();
-  ssFillCapsule(gr,b.x,b.y,b.w,b.h,COL.elev);
-  ssStrokeCapsule(gr,b.x,b.y,b.w,b.h,1,COL.line);
+  var b=ssToastBounds(),isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  ssFillCapsule(gr,b.x,b.y,b.w,b.h,isDark?(COL.popupAlt||COL.elev):COL.elev);
+  ssStrokeCapsule(gr,b.x,b.y,b.w,b.h,1,isDark?(COL.submenuLine||COL.line):COL.line);
   tC(gr,ssToast.text,FONT.plSub,ssToast.kind==='error'?COL.error:COL.text,b.x+6,b.y,b.w-12,b.h);
 }

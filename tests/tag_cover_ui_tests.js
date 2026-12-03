@@ -664,5 +664,30 @@ test('click-to-caret snaps off UTF-16 surrogate pairs and ssTrackInfoChar(127) r
   assert.equal(c.ssTrackInfo.draft.TITLE, before, 'DEL (127) must not be inserted');
 });
 
+test('track info keeps consistent modal width across View/Edit and never invalidates row rasters on caret blink or hover', () => {
+  const { c, timers, stats } = makeContext({ W: 1280, H: 800 });
+  c.ssSceneImage = { Width: 1280, Height: 800 };
+  const rects = [];
+  c.window.RepaintRect = (x, y, w, h) => rects.push({ x, y, w, h });
+  c.ssOpenTrackInfo(sampleHandle(), () => {});
+  c.drawTrackInfo(graphics());
+  const viewWidth = c.ssTrackInfoBox.x1 - c.ssTrackInfoBox.x0;
+  clickBox(c, 'edit');
+  c.drawTrackInfo(graphics());
+  const editWidth = c.ssTrackInfoBox.x1 - c.ssTrackInfoBox.x0;
+  assert.equal(editWidth, viewWidth, 'View and Edit modes share exact modal width without horizontal jump');
+
+  const beforeRasters = stats().rowRasterInvalidations;
+  const beforeRects = rects.length;
+  for (const [, t] of timers) t.fn();
+  assert.equal(stats().rowRasterInvalidations, beforeRasters, 'caret blink must not invalidate row rasters');
+  assert.ok(rects.length > beforeRects, 'caret blink uses localized RepaintRect on modal box');
+
+  // Verify app.js ssPaintFrame includes ssTrackInfo in modal & hover/selection guards
+  const appSrc = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(appSrc, /var modal=.*hasTrackInfo/, 'app.js modal guard includes ssTrackInfo so 1 Hz dirtyBar never erases it');
+  assert.match(appSrc, /if\(ssHoverDirty&&[\s\S]*?!hasTrackInfo\)/, 'app.js hover fast-path skips background rows while ssTrackInfo is open');
+});
+
 console.log(`Summary: ${passed} passed, ${failed} failed.`);
 if (failed > 0) process.exit(1);

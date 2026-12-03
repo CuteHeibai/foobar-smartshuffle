@@ -89,14 +89,16 @@ function drawArtist(gr,r){
     else{HB_ARTIST_PLAY.artist=viewArtist;HB_ARTIST_PLAY.label='播放歌手全部歌曲';}
     infoX+=button+Math.round(10*s);
   }
-  var bw=Math.max(1,Math.min(right-infoX,Math.round((albumOnly?82:112)*s)));
+  var btnLbl=albumOnly?'返回':'歌手资料';
+  var btnNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,btnLbl,FONT.pl,button))+Math.round((albumOnly?38:28)*s):Math.round((albumOnly?82:112)*s);
+  var bw=Math.max(1,Math.min(right-infoX,Math.max(Math.round((albumOnly?82:112)*s),btnNeed)));
   var link={x0:infoX,y0:by,x1:infoX+bw,y1:by+button},linkHot=hv(link.x0,link.y0,link.x1,link.y1);
   if(albumOnly){
     if(linkHot)ssFillContinuousRect(gr,infoX,by,bw,button,rMd,rMd,COL.rowHover);
     if(linkHot&&typeof strokeRound==='function')strokeRound(gr,infoX,by,bw,button,rMd,1,COL.line);
     var isz=Math.round(15*s);
     drawIcon(gr,'back',linkHot?COL.text:COL.text2,infoX+Math.round(8*s),by+Math.round((button-isz)/2),isz,isz,isz);
-    tL(gr,'返回',FONT.pl,linkHot?COL.text:COL.text2,infoX+Math.round(28*s),by,Math.max(1,bw-Math.round(34*s)),button);
+    tL(gr,'返回',FONT.pl,linkHot?COL.text:COL.text2,infoX+Math.round(28*s),by,Math.max(1,bw-Math.round(32*s)),button);
   }else{
     ssFillContinuousRect(gr,infoX,by,bw,button,rMd,rMd,linkHot?COL.rowHover:COL.elev);
     if(typeof strokeRound==='function')strokeRound(gr,infoX,by,bw,button,rMd,1,linkHot?COL.text3:COL.line);

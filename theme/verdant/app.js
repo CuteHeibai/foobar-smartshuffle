@@ -268,14 +268,15 @@ function ssPaintFocusBox(gr,b){
   ssStrokeContinuousRect(gr,b.x0+1,b.y0+1,b.x1-b.x0-2,b.y1-b.y0-2,rSm,rSm,2,COL.green);
 }
 function ssPaintFrame(gr){
-  if(typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
-  if(typeof ssPaintSettingsDamage==='function'&&ssPaintSettingsDamage(gr))return true;
-  if(ssPaintMeterDamage(gr))return true;
-  if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode){
+  var hasTrackInfo=typeof ssTrackInfo!=='undefined'&&!!ssTrackInfo;
+  if(!hasTrackInfo&&typeof ssPaintSettingsDamage==='function'&&ssPaintSettingsDamage(gr))return true;
+  if(!hasTrackInfo&&typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
+  if(!hasTrackInfo&&ssPaintMeterDamage(gr))return true;
+  if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
   }
   if(ssHoverDirty&&!dirtyAll&&!anyDirty()&&ssSceneImage&&!fsMode&&!ssModal&&!ssPopup&&
-     !renameEdit&&!confirmDel&&!dupPrompt&&!rgPrompt&&!sgMenuOpen&&!plSortMenuOpen){
+     !renameEdit&&!confirmDel&&!dupPrompt&&!rgPrompt&&!sgMenuOpen&&!plSortMenuOpen&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
   }
   if(!ssPopup)ssSyncLyricPanel();
@@ -306,7 +307,13 @@ function ssPaintFrame(gr){
   // A partial paint skips drawOverlays, so a modal's dim backdrop would not be reapplied over the
   // region it redraws (the bar's 1 Hz repaint would flash back to full brightness). While an
   // overlay owns the screen, every paint takes the full path.
-  var modal=ssPopup||renameEdit||confirmDel||dupPrompt||rgPrompt;
+  var modal=ssPopup||renameEdit||confirmDel||dupPrompt||rgPrompt||hasTrackInfo;
+  if(hasTrackInfo&&ssSceneImage&&!dirtyAll&&!anyPartial&&!stale&&!(ssPopup||renameEdit||confirmDel||dupPrompt||rgPrompt)){
+    gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);
+    drawOverlays(gr);
+    ssDrawTransitions(gr);
+    return;
+  }
   if(dirtyAll || !anyPartial || modal || stale || !ssSceneImage){ // full paint, or an OS/stale paint we can't scope
     clearDirty();
     var baseGraphics=ssBeginScene();ssDrawBase(baseGraphics);ssEndScene(gr,baseGraphics);ssPaintInteractions(gr,true);
@@ -488,7 +495,7 @@ function ssSeekPlayback(frac){
   if(!res||!res.id)return;
   var dur=Number(res.duration)||0,sec=Math.max(0,Math.min(dur,dur*frac));
   res.seconds=sec;
-  var request={track_id:res.id,tracks:[res.id],seconds:sec};
+  var request={track_id:res.id,tracks:[res.id],seconds:sec,resume:true};
   if(typeof res.playlist==='string'&&res.playlist){
     request.source_guid=res.playlist;
     if(Number.isInteger(res.item)&&res.item>=0)request.source_item=res.item;
@@ -517,6 +524,13 @@ function doCtrl(act,button){
   else if(act==='scan_pause') ssSend('scan_pause',{paused:!(ssState&&ssState.scan&&ssState.scan.paused)});
   else if(act==='scan_retry') ssSend('scan_retry');
   else if(act==='restart') ssSend('restart');
+  else if(act==='mini_player'){
+    if(view==='settings'){
+      if(typeof ssSettingsAnimStop==='function')ssSettingsAnimStop();
+      view=typeof ssSettingsBackView==='string'&&ssSettingsBackView?ssSettingsBackView:'home';
+    }
+    ssSend('mini_player',{enabled:true});return;
+  }
   else if(act==='fullscreen'){if(fsMode)exitFullscreen();else enterFullscreen();return;}
   repaintAll();
 }
@@ -803,6 +817,14 @@ function on_mouse_move(x,y,mask){
     if(fullSig!==hoverKey){hoverKey=fullSig;repaintAll();}
     return;
   }
+  if(typeof ssTrackInfo!=='undefined'&&ssTrackInfo){
+    var tiSig=hoverSig(x,y);
+    if(tiSig!==hoverKey){
+      hoverKey=tiSig;
+      if(typeof ssTrackInfoRepaint==='function')ssTrackInfoRepaint(true);
+    }
+    return;
+  }
   if(ssSelectionMove(x,y,mask))return;
   if(typeof ssUpdateControlHover==='function')ssUpdateControlHover();
   var sig=hoverSig(x,y), sk=scrollSection(x,y), z=hoverZone(x,y);
@@ -813,7 +835,7 @@ function on_mouse_move(x,y,mask){
     var skChanged=sk!==scrollKey; hoverKey=sig; scrollKey=sk; var settingsHandled=view==='settings'&&!skChanged&&z==='main'&&hoverZoneKey==='main'&&typeof ssSettingsHoverChange==='function'&&ssSettingsHoverChange(sig); if(view==='settings'&&!settingsHandled&&typeof ssSettingsHoverChange==='function')ssSettingsHoverChange(z==='main'?sig:'');
 
     // an overlay owns the whole screen and on_paint forces a full paint while one is open
-    if(fsMode||renameEdit||confirmDel||dupPrompt||rgPrompt||sgMenuOpen||plSortMenuOpen) repaintAll();
+    if(fsMode||renameEdit||confirmDel||dupPrompt||rgPrompt||sgMenuOpen||plSortMenuOpen||(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)) repaintAll();
     else if(settingsHandled){}
     else if(localOnly&&!fsMode&&ssSceneImage){if(rowChanged)ssRequestRowHover();}
     else { repaintZone(hoverZoneKey); if(z!==hoverZoneKey) repaintZone(z); }   // clear the old highlight, then draw the new
@@ -838,13 +860,18 @@ function scrollSection(x,y){
 }
 function on_mouse_leave(){
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){mx=my=-1;ssMiniMove(-1,-1);return;}
+  if(typeof ssTrackInfo!=='undefined'&&ssTrackInfo){
+    mx=-1;my=-1;
+    if(hoverKey!==''){hoverKey='';if(typeof ssTrackInfoRepaint==='function')ssTrackInfoRepaint(true);}
+    return;
+  }
   ssMenuLeave();
   mx=-1; my=-1; if(typeof ssSettingsMouseLeave==='function')ssSettingsMouseLeave();
   if(typeof ssUpdateControlHover==='function')ssUpdateControlHover();
   if(fsMode){if(hoverKey){hoverKey='';repaintAll();}return;}
   if(hoverKey!==''||scrollKey!==''){
     var wasRow=/^(?:r\d+(?:-favorite)?|q\d+)$/.test(hoverKey),wasRail=/^(?:sb[hqn]?)?$/.test(hoverKey);hoverKey=''; scrollKey='';
-    if(renameEdit||confirmDel||dupPrompt||rgPrompt||sgMenuOpen||plSortMenuOpen) repaintAll();
+    if(renameEdit||confirmDel||dupPrompt||rgPrompt||sgMenuOpen||plSortMenuOpen||(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)) repaintAll();
     else if(wasRow&&ssSceneImage&&!fsMode)ssRequestRowHover();
     else if(!wasRail||!ssSceneImage)repaintZone(hoverZoneKey);
   }
@@ -1203,4 +1230,4 @@ drpSync();         // make foo_verdant agree with the Discord property before an
 
 ssLoadArtists();ssStart();
 ssStartCovers();
-console.log('Smart Shuffle Chinese Verdant 1.0.26 ready');
+console.log('Smart Shuffle Chinese Verdant 1.0.27 ready');

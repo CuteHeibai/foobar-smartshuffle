@@ -25,7 +25,7 @@ function ssMiniText(gr,title,artist,x,y,w,h,s){
   if(travel<=0||ssReducedMotion){
     ssMiniStopScroll();
     tL(gr,title,FONT.npTitle,COL.text,x,y,w,h);
-    tL(gr,artist,FONT.npArtist,COL.text2,x,y+h,w,h);
+    tL(gr,artist,FONT.npArtist,COL.textSecondary||COL.text2,x,y+h,w,h);
     return;
   }
   var key=[title,artist,x,y,w,h].join('|');
@@ -48,7 +48,7 @@ function ssMiniText(gr,title,artist,x,y,w,h,s){
   try{
     layer.gr.FillSolidRect(x,y,w,2*h,COL.base);
     line(title,titleW,FONT.npTitle,COL.text,y);
-    line(artist,artistW,FONT.npArtist,COL.text2,y+h);
+    line(artist,artistW,FONT.npArtist,COL.textSecondary||COL.text2,y+h);
   }finally{layer.finish();}
 }
 function ssDrawMiniPlayer(gr){
@@ -76,7 +76,7 @@ function ssDrawMiniPlayer(gr){
     HB_MINI.push(b);
     var active=act==='pin'&&ssState.mini_player.always_on_top||act==='favorite'&&favored;
     if(ssMiniHover===act)ssFillContinuousRect(gr,left,body,right-left,controls,ssRad('sm',s),ssRad('sm',s),COL.rowHover);
-    var color=i<4&&!hasTrack?COL.text3:active?COL.green:COL.text;
+    var color=i<4&&!hasTrack?(COL.onDisabled||COL.text3):active?(COL.accentText||COL.green):COL.text;
     if(act==='pin'){
       var cx=(left+right)/2,mid=body+controls/2;
       gr.FillPolygon(color,0,[cx-4*s,mid-7*s,cx+4*s,mid-7*s,cx+3*s,mid-s,

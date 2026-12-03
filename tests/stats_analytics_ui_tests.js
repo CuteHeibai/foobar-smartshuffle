@@ -609,4 +609,43 @@ test('responsive geometry across [250, 260, 360, 420, 1400] x dpi [1.0, 1.5, 2.0
   }
 });
 
+test('small-window overview and progress stack card headers onto a second line so right-side text never clips', () => {
+  const h = createHarness({ width: 420, height: 1800, appearance: 'dark' });
+  const { c, draws } = h;
+  c.ssStatsOpen();
+  const stats = makeAnalyticsStats();
+  stats.progress = {
+    strategy: 'round',
+    source: 'Main Library',
+    attempted: 42,
+    total: 100,
+    remaining: 58,
+    point: { x: 0.55, y: 0.62 },
+    first: [3, 2, 3],
+    distribution: [58, 25, 17]
+  };
+  c.ssAcceptStats(h.sent[0], { personal: c.ssState.personal, response: { stats } });
+
+  c.ssStatsActivate({ tab: 'overview' });
+  h.draw({ x: 0, y: 0, w: 420, h: 1800 });
+  const hmTitle = draws.texts.find(t => t.s.includes('听歌热力图'));
+  const hmSummary = draws.texts.find(t => t.s.includes('活跃 ') && t.y >= hmTitle.y);
+  assert.ok(hmTitle && hmSummary, 'heatmap title and summary both render');
+  assert.ok(hmSummary.y > hmTitle.y, 'small-window heatmap stacks summary underneath title');
+  assert.ok(hmSummary.x + hmSummary.w <= 420, 'stacked heatmap summary stays within small viewport');
+
+  const hrTitle = draws.texts.find(t => t.s.includes('听歌时段分布'));
+  const hrPeak = draws.texts.find(t => t.s.includes('高峰'));
+  assert.ok(hrTitle && hrPeak, 'hourly title and peak summary both render');
+  assert.ok(hrPeak.y > hrTitle.y, 'small-window hourly card stacks peak summary underneath title');
+
+  c.ssStatsActivate({ tab: 'progress' });
+  h.draw({ x: 0, y: 0, w: 420, h: 1000 });
+  const covTitle = draws.texts.find(t => t.s.includes('本轮覆盖'));
+  const covDetail = draws.texts.find(t => t.s.includes('已尝试'));
+  assert.ok(covTitle && covDetail, 'progress coverage title and detail both render');
+  assert.ok(covDetail.y > covTitle.y, 'small-window progress card stacks coverage detail below headline');
+  assert.ok(covDetail.x + covDetail.w <= 420, 'stacked progress detail stays inside viewport');
+});
+
 console.log(`${passed} stats analytics UI checks passed`);

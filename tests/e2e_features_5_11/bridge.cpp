@@ -349,6 +349,156 @@ void tagWrite(bool theme) {
     EXPECT(result.at("ok")==true && result.at("updated_track_id")=="song.flac|0" && result.at("id")==id);
 }
 
+void coldStartSeekPreservesPlaylist() {
+    const auto nativePath=fs::path(__FILE__).parent_path().parent_path().parent_path()/"src"/"native.cpp";
+    const auto src=e2e::read(nativePath);
+    auto extract=[&](const std::string& anchor)->std::string {
+        const auto pos=src.find(anchor);
+        EXPECT(pos!=std::string::npos);
+        const auto open=src.find('{',pos);
+        EXPECT(open!=std::string::npos);
+        int depth=0;
+        bool inStr=false,escape=false,lineComment=false,blockComment=false;
+        char quote=0;
+        for (size_t i=open;i<src.size();++i) {
+            const char ch=src[i],next=(i+1<src.size())?src[i+1]:'\0';
+            if (lineComment) { if (ch=='\n') lineComment=false; continue; }
+            if (blockComment) { if (ch=='*'&&next=='/') { blockComment=false; ++i; } continue; }
+            if (inStr) {
+                if (escape) { escape=false; continue; }
+                if (ch=='\\') { escape=true; continue; }
+                if (ch==quote) inStr=false;
+                continue;
+            }
+            if (ch=='/'&&next=='/') { lineComment=true; ++i; continue; }
+            if (ch=='/'&&next=='*') { blockComment=true; ++i; continue; }
+            if (ch=='"'||ch=='\'') { inStr=true; quote=ch; continue; }
+            if (ch=='{') ++depth;
+            else if (ch=='}'&&--depth==0) return src.substr(pos,i-pos+1);
+        }
+        EXPECT(false);
+        return {};
+    };
+
+    const auto findTrack=extract("bool find_track_in_playlist(");
+    EXPECT(findTrack.find("playlist_find_item")!=std::string::npos);
+    EXPECT(findTrack.find("idof(items[i])==id")!=std::string::npos);
+
+    const auto resumeFn=extract("bool resume_session(std::optional<double> seekOverride=std::nullopt)");
+    EXPECT(resumeFn.find("index_of_source()")!=std::string::npos);
+    EXPECT(resumeFn.find("find_track_in_playlist")!=std::string::npos);
+    EXPECT(resumeFn.find("lastTrack[\"seconds\"]=seekSeconds")!=std::string::npos);
+    EXPECT(resumeFn.find("pendingSeek=SeekTarget{idof(h),seekSeconds")!=std::string::npos);
+
+    const auto playMatch=extract("else if(op==\"play_match\")");
+    const auto fallbackPos=playMatch.find("find_or_create_playlist(\"__verdant_np__\")");
+    EXPECT(fallbackPos!=std::string::npos);
+    const auto beforeFallback=playMatch.substr(0,fallbackPos);
+    EXPECT(beforeFallback.find("\"source_guid\"")!=std::string::npos);
+    EXPECT(beforeFallback.find("pi>=pm->get_playlist_count()||internal(pi)")!=std::string::npos);
+    EXPECT(beforeFallback.find("index_of_source()")!=std::string::npos);
+    EXPECT(beforeFallback.find("playlist_find_item")!=std::string::npos);
+    EXPECT(beforeFallback.find("idof(items[i])==id")!=std::string::npos);
+    EXPECT(beforeFallback.find("\"seek_seconds\"")!=std::string::npos);
+    EXPECT(beforeFallback.find("resume_session(seek)")!=std::string::npos);
+
+    // Behavioral regression check covering stale Managed GUID, missing source_guid,
+    // idof fallback across handle mismatch, resume_session fallback, and ad-hoc search.
+    struct MockPlaylist { std::string guid,name; std::vector<std::shared_ptr<Handle>> items; };
+    struct ColdStartHarness {
+        std::vector<MockPlaylist> playlists;
+        std::string sourceGuid;
+        json lastTrack=nullptr;
+        bool resumeReady=false,enabled=true;
+        std::string playedPlaylist;
+        size_t playedItem=~size_t(0);
+        double soughtSeconds=-1.0;
+        bool usedVerdantNp=false,usedResumeSession=false;
+
+        size_t find_guid(const std::string& g) const {
+            for (size_t i=0;i<playlists.size();++i) if (playlists[i].guid==g) return i;
+            return ~size_t(0);
+        }
+        size_t index_of_source() const { return find_guid(sourceGuid); }
+        bool internal(size_t pi) const { return pi<playlists.size()&&playlists[pi].name=="__smartshuffle__"; }
+        bool locate(size_t pi,const std::shared_ptr<Handle>& target,const std::string& id,size_t hint,size_t& outAt) const {
+            if (pi>=playlists.size()||internal(pi)||playlists[pi].items.empty()) return false;
+            if (hint<playlists[pi].items.size()) {
+                const auto& row=playlists[pi].items[hint];
+                if (row==target||row->id==id) { outAt=hint; return true; }
+            }
+            for (size_t i=0;i<playlists[pi].items.size();++i) {
+                if (playlists[pi].items[i]==target) { outAt=i; return true; }
+            }
+            for (size_t i=0;i<playlists[pi].items.size();++i) {
+                if (playlists[pi].items[i]->id==id) { outAt=i; return true; }
+            }
+            return false;
+        }
+        void run_play_match(const json& req) {
+            playedPlaylist.clear(); playedItem=~size_t(0); soughtSeconds=-1.0;
+            usedVerdantNp=false; usedResumeSession=false;
+            const auto id=req.at("track_id").get<std::string>();
+            const auto seq=req.at("tracks").get<std::vector<std::string>>();
+            const double sec=req.value("seconds",0.0);
+            const bool explicitResume=req.contains("resume")&&req["resume"].is_boolean()&&req["resume"].get<bool>();
+            const bool isColdResume=resumeReady&&lastTrack.is_object()&&lastTrack.value("id",std::string{})==id;
+            const bool resumeIntent=explicitResume||(isColdResume&&seq.size()==1);
+            const bool hasSource=req.contains("source_guid")&&req["source_guid"].is_string()&&!req["source_guid"].get_ref<const std::string&>().empty();
+            // Fresh handle instance simulates post-restart handle pointer mismatch.
+            auto target=std::make_shared<Handle>(Handle{id,"song.flac",{}});
+            const size_t hint=(req.contains("source_item")&&req["source_item"].is_number_unsigned())?req["source_item"].get<size_t>():~size_t(0);
+            if (hasSource||resumeIntent) {
+                size_t resolvedPi=~size_t(0),resolvedAt=~size_t(0);
+                if (hasSource) {
+                    const size_t origPi=find_guid(req.at("source_guid").get<std::string>());
+                    size_t pi=origPi;
+                    if (pi>=playlists.size()||internal(pi)) pi=index_of_source();
+                    if (locate(pi,target,id,pi==origPi?hint:~size_t(0),resolvedAt)) resolvedPi=pi;
+                }
+                if (resolvedPi==~size_t(0)) {
+                    const size_t srcPi=index_of_source();
+                    if (locate(srcPi,target,id,~size_t(0),resolvedAt)) resolvedPi=srcPi;
+                }
+                if (resolvedPi<playlists.size()&&!internal(resolvedPi)) {
+                    playedPlaylist=playlists[resolvedPi].name; playedItem=resolvedAt; soughtSeconds=sec; return;
+                }
+                if (isColdResume) {
+                    usedResumeSession=true; lastTrack["seconds"]=sec; soughtSeconds=sec; playedPlaylist="__smartshuffle__"; return;
+                }
+            }
+            usedVerdantNp=true; playedPlaylist="__verdant_np__"; playedItem=0; soughtSeconds=sec;
+        }
+    };
+
+    ColdStartHarness h;
+    h.playlists.push_back({"{USER-PL}","My Playlist",{
+        std::make_shared<Handle>(Handle{"t1|0","t1.flac",{}}),
+        std::make_shared<Handle>(Handle{"t2|0","t2.flac",{}}),
+        std::make_shared<Handle>(Handle{"t3|0","t3.flac",{}})
+    }});
+    h.sourceGuid="{USER-PL}";
+    h.lastTrack={{"id","t2|0"},{"playlist","{DELETED-MANAGED}"},{"item",0},{"seconds",10.0}};
+    h.resumeReady=true;
+
+    // 1. Deleted Managed GUID after startup cleanup must resolve persisted multi-track source.
+    h.run_play_match({{"track_id","t2|0"},{"tracks",{"t2|0"}},{"seconds",42.5},{"source_guid","{DELETED-MANAGED}"},{"source_item",0}});
+    EXPECT(!h.usedVerdantNp && h.playedPlaylist=="My Playlist" && h.playedItem==1 && h.soughtSeconds==42.5);
+
+    // 2. Missing source_guid on cold-start single-track seek must still preserve source playlist.
+    h.run_play_match({{"track_id","t2|0"},{"tracks",{"t2|0"}},{"seconds",77.0},{"resume",true}});
+    EXPECT(!h.usedVerdantNp && h.playedPlaylist=="My Playlist" && h.playedItem==1 && h.soughtSeconds==77.0);
+
+    // 3. Saved track outside source falls back to resume_session(seek) instead of 1-track __verdant_np__.
+    h.lastTrack={{"id","ext|0"},{"playlist","{DELETED-RADIO}"},{"item",0},{"seconds",5.0}};
+    h.run_play_match({{"track_id","ext|0"},{"tracks",{"ext|0"}},{"seconds",33.25},{"source_guid","{DELETED-RADIO}"}});
+    EXPECT(!h.usedVerdantNp && h.usedResumeSession && h.lastTrack.at("seconds")==33.25 && h.sourceGuid=="{USER-PL}");
+
+    // 4. Genuine non-resume ad-hoc search result still uses __verdant_np__.
+    h.run_play_match({{"track_id","search1|0"},{"tracks",{"search1|0","search2|0"}},{"seconds",12.0}});
+    EXPECT(h.usedVerdantNp && h.playedPlaylist=="__verdant_np__" && h.soughtSeconds==12.0);
+}
+
 int main(int argc,char** argv) {
     std::vector<std::string> names;
     std::vector<e2e::Case> cases;
@@ -365,6 +515,7 @@ int main(int argc,char** argv) {
     }
     cases.push_back({3,"F9 uncached CLI tag writer preserves unedited fields",[]{tagWrite(false);}});
     cases.push_back({3,"F9 uncached theme tag writer preserves two-stage acknowledgement",[]{tagWrite(true);}});
+    cases.push_back({3,"Cold-start play_match seek preserves saved playlist and session",coldStartSeekPreservesPlaylist});
     int status=e2e::run(cases,argc,argv);
     if (!status && !replays.empty()) writejson("cover-replay.json",replays);
     return status;

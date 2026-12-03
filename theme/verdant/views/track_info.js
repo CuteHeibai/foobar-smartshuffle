@@ -58,9 +58,18 @@ function ssTrackInfoMeasure(gr,text,font,h){
   if(typeof gr.CalcTextWidth==='function'){try{return gr.CalcTextWidth(s,font);}catch(e){}}
   return s.length*((font&&font.Size)||13)*0.6;
 }
-function ssTrackInfoRepaint(){
+function ssTrackInfoRepaint(boxOnly){
+  var open=!!ssTrackInfo,hasScene=typeof ssSceneImage!=='undefined'&&!!ssSceneImage;
+  if((!open||!hasScene)&&typeof dirtyAll!=='undefined')dirtyAll=true;
+  if(typeof window!=='undefined'&&window){
+    if(boxOnly&&open&&hasScene&&ssTrackInfoBox&&typeof window.RepaintRect==='function'){
+      var bx=Math.max(0,Math.floor(ssTrackInfoBox.x0)-6),by=Math.max(0,Math.floor(ssTrackInfoBox.y0)-6);
+      var bw=Math.ceil(ssTrackInfoBox.x1-ssTrackInfoBox.x0)+12,bh=Math.ceil(ssTrackInfoBox.y1-ssTrackInfoBox.y0)+14;
+      if(bw>0&&bh>0){window.RepaintRect(bx,by,bw,bh,false);return;}
+    }
+    if(typeof window.Repaint==='function'){window.Repaint();return;}
+  }
   if(typeof repaintAll==='function')repaintAll();
-  else if(typeof window!=='undefined'&&window&&typeof window.Repaint==='function')window.Repaint();
 }
 function ssTrackInfoKeyPressed(vk){
   try{return typeof utils!=='undefined'&&utils&&typeof utils.IsKeyPressed==='function'&&!!utils.IsKeyPressed(vk);}
@@ -81,7 +90,7 @@ function ssStartTrackInfoCaret(){
       ssTrackInfoCaretTimer=window.SetInterval(function(){
         if(!ssTrackInfo||!ssTrackInfo.editing){ssStopTrackInfoCaret();return;}
         ssTrackInfo.caretOn=!ssTrackInfo.caretOn;
-        ssTrackInfoRepaint();
+        ssTrackInfoRepaint(true);
       },530);
     }
   }catch(e){ssTrackInfoCaretTimer=0;}
@@ -149,9 +158,9 @@ function ssTrackInfoEditLayout(){
   var s=ssTrackInfoScale();
   var wAvail=typeof W==='number'&&W>0?W:1280;
   var hAvail=typeof H==='number'&&H>0?H:800;
-  var mxMargin=Math.min(Math.round(40*s),Math.max(16,Math.round(wAvail*0.06)));
-  var myMargin=Math.min(Math.round(32*s),Math.max(16,Math.round(hAvail*0.06)));
-  var mw=Math.min(Math.round(580*s),Math.max(240,wAvail-mxMargin));
+  var mxMargin=Math.min(Math.round(48*s),Math.max(16,Math.round(wAvail*0.06)));
+  var myMargin=Math.min(Math.round(36*s),Math.max(16,Math.round(hAvail*0.06)));
+  var mw=Math.min(Math.round(540*s),Math.max(240,wAvail-mxMargin));
   var mh=Math.min(Math.round(528*s),Math.max(220,hAvail-myMargin));
   var x=Math.round((wAvail-mw)/2),y=Math.round((hAvail-mh)/2);
   var compact=mh<Math.round(420*s);
@@ -455,19 +464,20 @@ function ssDrawTrackInfoEdit(gr,info){
   var covW=Math.min(Math.round(108*s),Math.max(Math.round(82*s),Math.round(mw*0.24)));
   var covH=Math.min(Math.round(30*s),lay.art),covX=x+mw-pad-covW,covY=hy+Math.round((lay.art-covH)/2);
   var tx=hx+lay.art+Math.round(14*s),tw=Math.max(40,covX-Math.round(12*s)-tx);
+  var subInk=COL.textSecondary||COL.text2,mutedInk=COL.textMuted||COL.text3,accInk=COL.accentText||COL.green,disInk=COL.onDisabled||COL.text3;
   tL(gr,info.draft.TITLE||'编辑曲目信息',FONT.sect2,COL.text,tx,hy+Math.round(lay.art*0.06),tw,Math.min(Math.round(26*s),Math.max(16,Math.round(lay.art*0.48))));
-  tL(gr,info.draft.ARTIST||'未知歌手',FONT.pl,COL.text2,tx,hy+Math.round(lay.art*0.54),tw,Math.min(Math.round(20*s),Math.max(14,Math.round(lay.art*0.4))));
+  tL(gr,info.draft.ARTIST||'未知歌手',FONT.pl,subInk,tx,hy+Math.round(lay.art*0.54),tw,Math.min(Math.round(20*s),Math.max(14,Math.round(lay.art*0.4))));
 
   var covDisabled=info.coverBusy||info.saving;
   var covHot=!covDisabled&&hv(covX,covY,covX+covW,covY+covH);
   ssFillContinuousRect(gr,covX,covY,covW,covH,rMd,rMd,covHot?(COL.buttonHover||COL.hover):(COL.button||COL.elev));
   if(typeof strokeRound==='function')strokeRound(gr,covX,covY,covW,covH,rMd,1,COL.line);
-  tC(gr,info.coverBusy?'正在更换…':'更换封面…',FONT.plSub,covDisabled?COL.text3:COL.text,covX,covY,covW,covH);
+  tC(gr,info.coverBusy?'正在更换…':'更换封面…',FONT.plSub,covDisabled?disInk:COL.text,covX,covY,covW,covH);
   HB_TRACK_INFO.push({x0:covX,y0:covY,x1:covX+covW,y1:covY+covH,act:'cover'});
 
   var labelW=Math.min(Math.round(92*s),Math.round((mw-pad*2)*0.3));
   var ix=hx+labelW,iw=Math.max(80,x+mw-pad-ix),textPad=Math.round(10*s);
-  var dark=ssTrackInfoIsDark(),selCol=typeof ssAccent==='function'?ssAccent(dark?90:55):(COL.accentMuted||COL.hover);
+  var dark=ssTrackInfoIsDark(),selCol=typeof ssAccent==='function'?ssAccent(dark?105:55):(COL.accentMuted||COL.hover);
   var clipped=false;
   if(lay.bodyH>0&&lay.scrollMax>0&&typeof gr.SetClip==='function'&&typeof gr.ResetClip==='function'){
     gr.SetClip(hx,lay.bodyY,mw-pad*2,lay.bodyH);
@@ -481,10 +491,10 @@ function ssDrawTrackInfoEdit(gr,info){
       if(!clipped&&(ry<lay.bodyY||ry+lay.rowH>lay.bodyBot))continue;
       var isFocused=i===info.focusIndex;
       var isHot=hv(ix,ry,ix+iw,ry+lay.rowH);
-      tL(gr,f.label,FONT.plSub,isFocused?COL.text:COL.text2,hx,ry,labelW-Math.round(8*s),lay.rowH);
+      tL(gr,f.label,FONT.plSub,isFocused?COL.text:subInk,hx,ry,labelW-Math.round(8*s),lay.rowH);
       ssFillContinuousRect(gr,ix,ry,iw,lay.rowH,rSm,rSm,COL.input||COL.elev);
       if(typeof strokeRound==='function'){
-        strokeRound(gr,ix,ry,iw,lay.rowH,rSm,isFocused?2:1,isFocused?COL.green:(isHot?COL.text3:COL.line));
+        strokeRound(gr,ix,ry,iw,lay.rowH,rSm,isFocused?2:1,isFocused?COL.green:(isHot?mutedInk:COL.line));
       }
       var val=String(info.draft[f.key]||'');
       var textX=ix+textPad,textW=Math.max(20,iw-textPad*2);
@@ -503,7 +513,7 @@ function ssDrawTrackInfoEdit(gr,info){
         }
       }
       if(slice.visText){
-        tL(gr,slice.visText,FONT.pl,info.saving?COL.text2:COL.text,textX,ry,textW,lay.rowH);
+        tL(gr,slice.visText,FONT.pl,info.saving?subInk:COL.text,textX,ry,textW,lay.rowH);
       }
       if(isFocused&&info.caretOn&&!info.saving){
         var caretX=Math.max(textX,Math.min(textX+textW-2,textX+slice.caretPx-slice.actualOff));
@@ -523,7 +533,7 @@ function ssDrawTrackInfoEdit(gr,info){
   if(clipped)gr.ResetClip();
 
   var msg=info.error||(info.saving?'正在保存标签…':(info.coverBusy?'正在更换封面…':info.feedback));
-  var msgCol=info.error?COL.error:(info.saving||info.coverBusy?COL.text2:COL.green);
+  var msgCol=info.error?COL.error:(info.saving||info.coverBusy?subInk:accInk);
   if(msg)tL(gr,msg,FONT.plSub,msgCol,hx,lay.statusY,mw-pad*2,lay.statusH);
 
   var gap=Math.round(10*s),btnW=Math.min(Math.round(96*s),Math.floor((mw-pad*2-gap)/2));
@@ -531,14 +541,15 @@ function ssDrawTrackInfoEdit(gr,info){
   var cancelHot=!info.saving&&hv(cancelX,lay.by,cancelX+btnW,lay.by+lay.bh);
   ssFillContinuousRect(gr,cancelX,lay.by,btnW,lay.bh,rMd,rMd,cancelHot?(COL.buttonHover||COL.hover):(COL.button||COL.elev));
   if(typeof strokeRound==='function')strokeRound(gr,cancelX,lay.by,btnW,lay.bh,rMd,1,COL.line);
-  tC(gr,'取消',FONT.pl,info.saving?COL.text3:COL.text,cancelX,lay.by,btnW,lay.bh);
+  tC(gr,'取消',FONT.pl,info.saving?disInk:COL.text,cancelX,lay.by,btnW,lay.bh);
   HB_TRACK_INFO.push({x0:cancelX,y0:lay.by,x1:cancelX+btnW,y1:lay.by+lay.bh,act:'cancel'});
 
   var saveDisabled=info.saving||info.coverBusy;
   var saveHot=!saveDisabled&&hv(saveX,lay.by,saveX+btnW,lay.by+lay.bh);
-  var saveFill=saveDisabled?(COL.accentMuted||COL.button):(saveHot?COL.greenHover:COL.green);
+  var pFill=COL.accentFill||COL.green,pHover=COL.accentFillHover||COL.greenHover,pFg=COL.onAccentFill||COL.onAccent;
+  var saveFill=saveDisabled?(COL.accentMuted||COL.button):(saveHot?pHover:pFill);
   ssFillContinuousRect(gr,saveX,lay.by,btnW,lay.bh,rMd,rMd,saveFill);
-  tC(gr,info.saving?'保存中…':'保存',FONT.pl,saveDisabled?COL.text3:COL.onAccent,saveX,lay.by,btnW,lay.bh);
+  tC(gr,info.saving?'保存中…':'保存',FONT.pl,saveDisabled?disInk:pFg,saveX,lay.by,btnW,lay.bh);
   HB_TRACK_INFO.push({x0:saveX,y0:lay.by,x1:saveX+btnW,y1:lay.by+lay.bh,act:'save'});
 }
 function drawTrackInfo(gr){
@@ -551,13 +562,14 @@ function drawTrackInfo(gr){
   var hAvail=typeof H==='number'&&H>0?H:800;
   var hasMsg=!!(info.error||info.feedback||info.coverBusy);
   var mxMargin=Math.min(Math.round(48*s),Math.max(16,Math.round(wAvail*0.06)));
-  var myMargin=Math.min(Math.round(48*s),Math.max(16,Math.round(hAvail*0.06)));
+  var myMargin=Math.min(Math.round(36*s),Math.max(16,Math.round(hAvail*0.06)));
   var mw=Math.min(Math.round(540*s),Math.max(240,wAvail-mxMargin));
   var mh=Math.min(Math.round((hasMsg?456:430)*s),Math.max(200,hAvail-myMargin));
   var x=Math.round((wAvail-mw)/2),y=Math.round((hAvail-mh)/2);
   ssTrackInfoBox={x0:x,y0:y,x1:x+mw,y1:y+mh};
   var rLg=typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s);
   var rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+  var subInk=COL.textSecondary||COL.text2,mutedInk=COL.textMuted||COL.text3,accInk=COL.accentText||COL.green,disInk=COL.onDisabled||COL.text3;
   gr.FillSolidRect(0,0,wAvail,hAvail,COL.modalScrim);
   ssFillContinuousRect(gr,x-4,y+6,mw+8,mh+6,rLg+4,rLg+4,COL.shadow);
   ssFillContinuousRect(gr,x,y,mw,mh,rLg,rLg,COL.popup||COL.base);
@@ -584,8 +596,8 @@ function drawTrackInfo(gr){
   var hSub1H=Math.min(Math.round(20*s),Math.max(14,Math.round(art*0.28)));
   var hSub2H=Math.min(Math.round(18*s),Math.max(12,Math.round(art*0.24)));
   tL(gr,info.title,FONT.sect2,COL.text,tx,hy+Math.round(art*0.05),tw,hTitleH);
-  tL(gr,info.artist,FONT.pl,COL.text2,tx,hy+Math.round(art*0.44),tw,hSub1H);
-  tL(gr,info.album+(info.year?' · '+info.year:''),FONT.plSub,COL.text3,tx,hy+Math.round(art*0.72),tw,hSub2H);
+  tL(gr,info.artist,FONT.pl,subInk,tx,hy+Math.round(art*0.44),tw,hSub1H);
+  tL(gr,info.album+(info.year?' · '+info.year:''),FONT.plSub,mutedInk,tx,hy+Math.round(art*0.72),tw,hSub2H);
 
   var headGap=compact?Math.min(Math.round(18*s),Math.max(6,Math.round((cardBot-(hy+art))*0.12))):Math.round(18*s);
   var cardY=hy+art+headGap;
@@ -611,7 +623,7 @@ function drawTrackInfo(gr){
       for(var i=0;i<rows.length;i++){
         var ry=cardY+i*rh;
         if(i>0)gr.DrawLine(hx+Math.round(14*s),ry,x+mw-pad-Math.round(14*s),ry,1,COL.line);
-        tL(gr,rows[i][0],FONT.plSub,COL.text3,hx+Math.round(14*s),ry,labelW,rh);
+        tL(gr,rows[i][0],FONT.plSub,mutedInk,hx+Math.round(14*s),ry,labelW,rh);
         tL(gr,rows[i][1],FONT.pl,COL.text,valX,ry,valW,rh);
       }
     }
@@ -620,7 +632,7 @@ function drawTrackInfo(gr){
 
   if(hasMsg){
     var msg=info.error||(info.coverBusy?'正在更换封面…':info.feedback);
-    var msgCol=info.error?COL.error:(info.coverBusy?COL.text2:COL.green);
+    var msgCol=info.error?COL.error:(info.coverBusy?subInk:accInk);
     tL(gr,msg,FONT.plSub,msgCol,hx,statusY,mw-pad*2,statusH);
   }
 
@@ -638,21 +650,22 @@ function drawTrackInfo(gr){
 
   var closeX=x+mw-pad-closeW;
   var closeHot=hv(closeX,by,closeX+closeW,by+bh);
-  ssFillContinuousRect(gr,closeX,by,closeW,bh,rMd,rMd,closeHot?COL.greenHover:COL.green);
-  tC(gr,'完成',FONT.pl,COL.onAccent,closeX,by,closeW,bh);
+  var cFill=COL.accentFill||COL.green,cHover=COL.accentFillHover||COL.greenHover,cFg=COL.onAccentFill||COL.onAccent;
+  ssFillContinuousRect(gr,closeX,by,closeW,bh,rMd,rMd,closeHot?cHover:cFill);
+  tC(gr,'完成',FONT.pl,cFg,closeX,by,closeW,bh);
   HB_TRACK_INFO.push({x0:closeX,y0:by,x1:closeX+closeW,y1:by+bh,act:'close'});
 
   var editX=closeX-gap-editW;
   var editHot=!info.coverBusy&&hv(editX,by,editX+editW,by+bh);
   ssFillContinuousRect(gr,editX,by,editW,bh,rMd,rMd,editHot?(COL.buttonHover||COL.hover):(COL.button||COL.elev));
   if(typeof strokeRound==='function')strokeRound(gr,editX,by,editW,bh,rMd,1,COL.line);
-  tC(gr,'编辑信息',FONT.pl,info.coverBusy?COL.text3:COL.text,editX,by,editW,bh);
+  tC(gr,'编辑信息',FONT.pl,info.coverBusy?disInk:COL.text,editX,by,editW,bh);
   HB_TRACK_INFO.push({x0:editX,y0:by,x1:editX+editW,y1:by+bh,act:'edit'});
 
   var leftX=hx;
   if(info.nativeProp){
     var natHot=hv(leftX,by,leftX+nativeW,by+bh);
-    ssFillContinuousRect(gr,leftX,by,nativeW,bh,rMd,rMd,natHot?COL.hover:COL.elev);
+    ssFillContinuousRect(gr,leftX,by,nativeW,bh,rMd,rMd,natHot?(COL.buttonHover||COL.hover):(COL.button||COL.elev));
     if(typeof strokeRound==='function')strokeRound(gr,leftX,by,nativeW,bh,rMd,1,COL.line);
     tC(gr,'原生标签编辑…',FONT.pl,COL.text,leftX,by,nativeW,bh);
     HB_TRACK_INFO.push({x0:leftX,y0:by,x1:leftX+nativeW,y1:by+bh,act:'native'});
@@ -660,9 +673,9 @@ function drawTrackInfo(gr){
   }
 
   var covHot=!info.coverBusy&&hv(leftX,by,leftX+coverW,by+bh);
-  ssFillContinuousRect(gr,leftX,by,coverW,bh,rMd,rMd,covHot?COL.hover:COL.elev);
+  ssFillContinuousRect(gr,leftX,by,coverW,bh,rMd,rMd,covHot?(COL.buttonHover||COL.hover):(COL.button||COL.elev));
   if(typeof strokeRound==='function')strokeRound(gr,leftX,by,coverW,bh,rMd,1,COL.line);
-  tC(gr,info.coverBusy?'更换中…':'更换封面…',FONT.pl,info.coverBusy?COL.text3:COL.text,leftX,by,coverW,bh);
+  tC(gr,info.coverBusy?'更换中…':'更换封面…',FONT.pl,info.coverBusy?disInk:COL.text,leftX,by,coverW,bh);
   HB_TRACK_INFO.push({x0:leftX,y0:by,x1:leftX+coverW,y1:by+bh,act:'cover'});
 }
 function ssTrackInfoClick(x,y){
@@ -701,7 +714,7 @@ function ssTrackInfoClick(x,y){
         }
         ssTrackInfo.selAnchor=null;
         ssTrackInfo.caretOn=true;
-        ssTrackInfoRepaint();
+        ssTrackInfoRepaint(true);
       }
       return true;
     }
@@ -727,13 +740,13 @@ function ssTrackInfoKey(key){
   var ctrl=ssTrackInfoKeyPressed(17),shift=ssTrackInfoKeyPressed(16);
   if(key===27){ssTrackInfoCancelEdit();return true;}
   if(key===13||(ctrl&&key===83)){ssTrackInfoSave();return true;}
-  if(key===9){ssTrackInfoFocusField(ssTrackInfo.focusIndex+(shift?-1:1),false);ssTrackInfoRepaint();return true;}
-  if(key===38){ssTrackInfoFocusField(ssTrackInfo.focusIndex-1,false);ssTrackInfoRepaint();return true;}
-  if(key===40){ssTrackInfoFocusField(ssTrackInfo.focusIndex+1,false);ssTrackInfoRepaint();return true;}
+  if(key===9){ssTrackInfoFocusField(ssTrackInfo.focusIndex+(shift?-1:1),false);ssTrackInfoRepaint(true);return true;}
+  if(key===38){ssTrackInfoFocusField(ssTrackInfo.focusIndex-1,false);ssTrackInfoRepaint(true);return true;}
+  if(key===40){ssTrackInfoFocusField(ssTrackInfo.focusIndex+1,false);ssTrackInfoRepaint(true);return true;}
   var f=ssTrackInfoActiveField(),val=String(ssTrackInfo.draft[f.key]||'');
   var sel=ssTrackInfoSelectionRange(val.length);
   if(ctrl&&key===65){
-    ssTrackInfo.selAnchor=0;ssTrackInfo.caret=val.length;ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.selAnchor=0;ssTrackInfo.caret=val.length;ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(ctrl&&key===67){
     if(sel&&typeof utils!=='undefined'&&utils&&typeof utils.SetClipboardText==='function'){
@@ -747,7 +760,7 @@ function ssTrackInfoKey(key){
         try{utils.SetClipboardText(val.slice(sel.start,sel.end));}catch(e){}
       }
       ssTrackInfoReplaceSelection('');
-      ssTrackInfoRepaint();
+      ssTrackInfoRepaint(true);
     }
     return true;
   }
@@ -755,7 +768,7 @@ function ssTrackInfoKey(key){
     if(typeof utils!=='undefined'&&utils&&typeof utils.GetClipboardText==='function'){
       try{
         var clip=String(utils.GetClipboardText()||'').replace(/[\r\n]+/g,' ');
-        if(clip){ssTrackInfoReplaceSelection(clip);ssTrackInfoRepaint();}
+        if(clip){ssTrackInfoReplaceSelection(clip);ssTrackInfoRepaint(true);}
       }catch(e){}
     }
     return true;
@@ -769,7 +782,7 @@ function ssTrackInfoKey(key){
     }else{
       ssTrackInfo.caret=ssTrackInfoStepLeft(val,ssTrackInfo.caret);ssTrackInfo.selAnchor=null;
     }
-    ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(key===39){
     if(shift){
@@ -780,17 +793,17 @@ function ssTrackInfoKey(key){
     }else{
       ssTrackInfo.caret=ssTrackInfoStepRight(val,ssTrackInfo.caret);ssTrackInfo.selAnchor=null;
     }
-    ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(key===36){
     if(shift){if(ssTrackInfo.selAnchor===null||ssTrackInfo.selAnchor===undefined)ssTrackInfo.selAnchor=ssTrackInfo.caret;}
     else ssTrackInfo.selAnchor=null;
-    ssTrackInfo.caret=0;ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caret=0;ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(key===35){
     if(shift){if(ssTrackInfo.selAnchor===null||ssTrackInfo.selAnchor===undefined)ssTrackInfo.selAnchor=ssTrackInfo.caret;}
     else ssTrackInfo.selAnchor=null;
-    ssTrackInfo.caret=val.length;ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caret=val.length;ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(key===8){
     if(sel){
@@ -801,7 +814,7 @@ function ssTrackInfoKey(key){
       ssTrackInfo.caret=prev;
       ssTrackInfo.error='';ssTrackInfo.feedback='';
     }
-    ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   if(key===46){
     if(sel){
@@ -811,7 +824,7 @@ function ssTrackInfoKey(key){
       ssTrackInfo.draft[f.key]=val.slice(0,ssTrackInfo.caret)+val.slice(next);
       ssTrackInfo.error='';ssTrackInfo.feedback='';
     }
-    ssTrackInfo.caretOn=true;ssTrackInfoRepaint();return true;
+    ssTrackInfo.caretOn=true;ssTrackInfoRepaint(true);return true;
   }
   return true;
 }
@@ -820,7 +833,7 @@ function ssTrackInfoChar(code){
   if(ssTrackInfo.saving||ssTrackInfoKeyPressed(17))return true;
   if(code<32||code===127)return true;
   ssTrackInfoReplaceSelection(String.fromCharCode(code));
-  ssTrackInfoRepaint();
+  ssTrackInfoRepaint(true);
   return true;
 }
 function ssTrackInfoWheel(step){
@@ -828,7 +841,7 @@ function ssTrackInfoWheel(step){
   if(ssTrackInfo.editing&&ssTrackInfo.editScrollMax>0){
     var s=ssTrackInfoScale();
     ssTrackInfo.editScroll=Math.max(0,Math.min(ssTrackInfo.editScrollMax,(ssTrackInfo.editScroll||0)-step*Math.round(32*s)));
-    ssTrackInfoRepaint();
+    ssTrackInfoRepaint(true);
   }
   return true;
 }

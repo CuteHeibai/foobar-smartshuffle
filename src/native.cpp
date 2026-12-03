@@ -303,10 +303,10 @@ public:
         updater=std::make_unique<native_ss::Updater>(root,SS_VERSION,edition,fs::path(componentFile).parent_path()/L"update-helper");
         native_ss::set_dialog_handlers([this](json req){auto result=dispatch(req);changed=true;publish();return result;},[this]{return dialog_state();});
         scanner=std::make_unique<native_ss::Scanner>(root);scanner->pause(scanPaused);
-        if(index_of_source()==~size_t(0))source.clear();
-        if(source.empty())select_source(playlist_manager::get()->get_active_playlist());else refresh();
         if(!fs::exists(root/L"request.json"))lastRequest.clear();else try{auto pending=readjson(root/L"request.json");if(!created_during_this_process(root/L"request.json"))lastRequest=pending.value("id",std::string{});}catch(...){}
         restore_session();
+        if(index_of_source()==~size_t(0))source.clear();
+        if(source.empty())select_fallback_source();else refresh();
         metadb_handle_ptr h;if(playback_control::get()->get_now_playing(h)){on_playback_new_track(h);accountingPaused=playback_control::get()->is_paused();}
 
         native_ss::set_layout_reset_handler([this]{++uiLayoutReset;save();changed=true;publish();});
@@ -352,7 +352,7 @@ public:
         try{
             auto data=readjson(root/L"playback-session.json");
             lastTrack=data.value("track",json(nullptr));
-            resumeReady=lastTrack.is_object()&&lastTrack.contains("id");
+            resumeReady=lastTrack.is_object()&&lastTrack.contains("id")&&lastTrack["id"].is_string()&&!lastTrack["id"].get_ref<const std::string&>().empty();
             auto pm=playlist_manager::get();
             if(!pm->queue_get_count()){
                 for(const auto& id:data.value("queue",std::vector<std::string>{}))
@@ -369,22 +369,62 @@ public:
             writejson(root/L"playback-session.json",{{"track",lastTrack},{"queue",ids}});
         }catch(const std::exception& e){error=e.what();}
     }
-    bool resume_session(){
-        if(!resumeReady)return false;
+    bool find_track_in_playlist(size_t pi,const metadb_handle_ptr& target,const std::string& id,size_t hint,size_t& outAt) const {
+        auto pm=playlist_manager::get();
+        if(pi>=pm->get_playlist_count())return false;
+        const size_t count=pm->playlist_get_item_count(pi);
+        if(!count)return false;
+        if(hint<count){
+            metadb_handle_ptr row;pm->playlist_get_item_handle(row,pi,hint);
+            if(row.is_valid()&&(row==target||idof(row)==id)){outAt=hint;return true;}
+        }
+        size_t found=~size_t(0);
+        if(target.is_valid()&&pm->playlist_find_item(pi,target,found)&&found<count){outAt=found;return true;}
+        metadb_handle_list items;pm->playlist_get_all_items(pi,items);
+        for(size_t i=0;i<items.get_count();++i){
+            if(items[i].is_valid()&&idof(items[i])==id){outAt=i;return true;}
+        }
+        return false;
+    }
+    bool resume_session(std::optional<double> seekOverride=std::nullopt){
+        if(!resumeReady||!lastTrack.is_object()||!lastTrack.contains("id")||!lastTrack["id"].is_string())return false;
         auto pm=playlist_manager_v5::get();
-        auto h=session_handle(lastTrack.at("id"));
-        size_t pi=pm->find_playlist_by_guid(parseguid(lastTrack.value("playlist",std::string{})));
-        size_t at=lastTrack.value("item",~size_t(0));
-        metadb_handle_ptr match;
-        if(pi<pm->get_playlist_count()&&at<pm->playlist_get_item_count(pi))pm->playlist_get_item_handle(match,pi,at);
-        if(match!=h&&(pi>=pm->get_playlist_count()||!pm->playlist_find_item(pi,h,at))){
-            pi=index_of_source();
-            if(pi>=pm->get_playlist_count()||!pm->playlist_find_item(pi,h,at)){
+        const auto id=lastTrack.at("id").get<std::string>();
+        if(id.empty())return false;
+        auto h=session_handle(id);
+        const std::string savedGuid=(lastTrack.contains("playlist")&&lastTrack["playlist"].is_string())?lastTrack["playlist"].get<std::string>():std::string{};
+        const size_t savedPi=savedGuid.empty()?~size_t(0):pm->find_playlist_by_guid(parseguid(savedGuid));
+        const size_t savedHint=(lastTrack.contains("item")&&lastTrack["item"].is_number_unsigned())?lastTrack["item"].get<size_t>():~size_t(0);
+        size_t pi=~size_t(0),at=~size_t(0);
+        // Prefer a non-internal saved playlist first, then the engine's persisted multi-track source.
+        if(savedPi<pm->get_playlist_count()&&!internal(savedPi)&&find_track_in_playlist(savedPi,h,id,savedHint,at)){
+            pi=savedPi;
+        }
+        if(pi==~size_t(0)){
+            const size_t srcPi=index_of_source();
+            if(srcPi<pm->get_playlist_count()&&!internal(srcPi)&&find_track_in_playlist(srcPi,h,id,savedPi==srcPi?savedHint:~size_t(0),at)){
+                pi=srcPi;
+            }
+        }
+        if(pi==~size_t(0)&&(index_of_source()==~size_t(0)||!enabled)){
+            for(size_t cand=0;cand<pm->get_playlist_count();++cand){
+                if(is_real_user_playlist(cand)&&find_track_in_playlist(cand,h,id,~size_t(0),at)){
+                    pi=cand;break;
+                }
+            }
+        }
+        if(pi==~size_t(0)){
+            if(savedPi<pm->get_playlist_count()&&internal(savedPi)&&find_track_in_playlist(savedPi,h,id,savedHint,at)){
+                pi=savedPi;
+            }else{
                 pi=pm->find_or_create_playlist(Managed);at=pm->playlist_get_item_count(pi);
                 metadb_handle_list one;one.add_item(h);pm->playlist_insert_items(pi,at,one,pfc::bit_array_false());
             }
         }
-        pendingSeek=SeekTarget{idof(h),lastTrack.value("seconds",0.0),Clock::now()+std::chrono::seconds(15)};
+        double seekSeconds=seekOverride?*seekOverride:((lastTrack.contains("seconds")&&lastTrack["seconds"].is_number())?lastTrack["seconds"].get<double>():0.0);
+        if(!std::isfinite(seekSeconds)||seekSeconds<0)seekSeconds=0.0;
+        if(seekOverride)lastTrack["seconds"]=seekSeconds;
+        pendingSeek=SeekTarget{idof(h),seekSeconds,Clock::now()+std::chrono::seconds(15)};
         managedRequested=enabled&&internal(pi);
         pm->playlist_execute_default_action(pi,at);
         return true;
@@ -524,6 +564,31 @@ public:
         return true;
     }
     void select_source(size_t pi){auto pm=playlist_manager_v5::get();if(pi>=pm->get_playlist_count()||internal(pi))return;source=guidstr(pm->playlist_get_guid(pi));pfc::string8 name;pm->playlist_get_name(pi,name);if(temporary_source_name(name))temporarySources.insert(source);else{returnSource.clear();returnSourceName.clear();radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();smartCollectionId.clear();smartCollectionTitle.clear();}refresh();lastScan=Clock::now()-std::chrono::seconds(30);changed=true;}
+    void select_fallback_source(){
+        if(!source.empty()&&index_of_source()!=~size_t(0))return;
+        source.clear();
+        auto pm=playlist_manager_v5::get();
+        const size_t count=pm->get_playlist_count();
+        auto try_guid=[&](const std::string& g,bool requireReal){
+            if(g.empty())return false;
+            const size_t cand=pm->find_playlist_by_guid(parseguid(g));
+            if(cand>=count||internal(cand))return false;
+            if(requireReal&&!is_real_user_playlist(cand))return false;
+            select_source(cand);
+            return !source.empty();
+        };
+        if(try_guid(returnSource,true))return;
+        if(lastTrack.is_object()&&lastTrack.contains("playlist")&&lastTrack["playlist"].is_string()&&try_guid(lastTrack["playlist"].get<std::string>(),true))return;
+        const size_t active=pm->get_active_playlist();
+        if(active<count&&!internal(active)){select_source(active);if(!source.empty())return;}
+        size_t firstReal=~size_t(0);
+        for(size_t i=0;i<count;++i){
+            if(!is_real_user_playlist(i))continue;
+            if(firstReal==~size_t(0))firstReal=i;
+            if(pm->playlist_get_item_count(i)>0){select_source(i);return;}
+        }
+        if(firstReal!=~size_t(0))select_source(firstReal);
+    }
     std::vector<ss::Track> remaining_tracks(){std::set<std::string> ids(round().remaining.begin(),round().remaining.end());std::vector<ss::Track> ret;for(auto& t:tracks)if(ids.count(t.id))ret.push_back(t);return ret;}
     json track_json(const std::string& id){auto it=std::find_if(tracks.begin(),tracks.end(),[&](const ss::Track& t){return t.id==id;});if(it!=tracks.end())return {{"id",id},{"title",it->title},{"artist",it->artist},{"duration",it->duration},{"analyzed",!it->features.empty()}};return {{"id",id},{"title",id},{"artist",""}};}
     json list_json(const std::vector<std::string>& ids,size_t limit=SIZE_MAX){json a=json::array();for(size_t i=0;i<ids.size()&&i<limit;++i)a.push_back(track_json(ids[i]));return a;}
@@ -746,9 +811,16 @@ public:
     void on_playback_new_track(metadb_handle_ptr h)override{trackStarting=false;accrue();close_personal(startCommand==play_control::track_command_default?"completed":idof(h)==nowId?"replayed":"switched");personalAwaitingStart=false;if(personalHistory&&personalReady){personal.begin(personal_track(h),epoch());personalDirty=true;}nowId=idof(h);resumeReady=false;lastTrack=personal_track(h);
         size_t pi,at;auto pm=playlist_manager_v5::get();
         if(pm->get_playing_item_location(&pi,&at)&&pi<pm->get_playlist_count()){
-            lastTrack["playlist"]=guidstr(pm->playlist_get_guid(pi));lastTrack["item"]=at;
+            size_t savedPi=pi,savedAt=at;
+            if(internal(pi)){
+                const size_t srcPi=index_of_source();size_t srcAt=~size_t(0);
+                if(srcPi<pm->get_playlist_count()&&!internal(srcPi)&&find_track_in_playlist(srcPi,h,nowId,~size_t(0),srcAt)){
+                    savedPi=srcPi;savedAt=srcAt;
+                }
+            }
+            lastTrack["playlist"]=guidstr(pm->playlist_get_guid(savedPi));lastTrack["item"]=savedAt;
         }
-        lastTrack["seconds"]=playback_control::get()->playback_get_position();
+        lastTrack["seconds"]=(pendingSeek&&pendingSeek->id==nowId)?pendingSeek->seconds:playback_control::get()->playback_get_position();
         if(pendingSeek&&pendingSeek->id!=nowId)pendingSeek.reset();listened=0;statsCounted=false;auto t=describe(h);duration=t.duration;countAtStart=t.play_count;clock=Clock::now();queue_event(h);startCommand=play_control::track_command_default;accountingPlaying=true;accountingPaused=playback_control::get()->is_paused();}
     void on_playback_stop(play_control::t_stop_reason r)override{if(r!=play_control::stop_reason_starting_another){trackStarting=false;queuedStarts.clear();}accrue();if(r==play_control::stop_reason_starting_another)personalAwaitingStart=personal.active();else{close_personal(r==play_control::stop_reason_eof?(personalAwaitingStart||personal.active_seconds()<.1?"failed":"completed"):r==play_control::stop_reason_shutting_down?"interrupted":"stopped");personalAwaitingStart=false;}if(r!=play_control::stop_reason_starting_another)pendingSeek.reset();accountingPlaying=false;if(r==play_control::stop_reason_eof){ended=true;eofManaged=managedContext&&!historyTarget;eofRevision=revision;eofSource=source;eofRound=source.empty()?0:round().number;eofRemaining=source.empty()?std::vector<std::string>{}:round().remaining;}}
     void on_playback_seek(double seconds)override{accrue();if(lastTrack.is_object())lastTrack["seconds"]=seconds;}
@@ -769,8 +841,15 @@ public:
                 e.index=item;
                 e.playlist=internal(pi)?Managed:guidstr(pm->playlist_get_guid(pi));
                 if(lastTrack.is_object()&&lastTrack.value("id",std::string{})==nowId&&!lastTrack.contains("playlist")){
-                    lastTrack["playlist"]=guidstr(pm->playlist_get_guid(pi));
-                    lastTrack["item"]=item;
+                    size_t savedPi=pi,savedAt=item;
+                    if(internal(pi)){
+                        const size_t srcPi=index_of_source();size_t srcAt=~size_t(0);
+                        if(srcPi<pm->get_playlist_count()&&!internal(srcPi)&&find_track_in_playlist(srcPi,e.handle,nowId,~size_t(0),srcAt)){
+                            savedPi=srcPi;savedAt=srcAt;
+                        }
+                    }
+                    lastTrack["playlist"]=guidstr(pm->playlist_get_guid(savedPi));
+                    lastTrack["item"]=savedAt;
                 }
             }
         }
@@ -929,7 +1008,7 @@ public:
             }
         }
         inside=false;
-        if(source.empty())select_source(pm->get_active_playlist());
+        if(source.empty())select_fallback_source();
     }
 
     void remove_source_queue_duplicates(bool includeCurrent=false){
@@ -1897,21 +1976,61 @@ public:
             if(seek&&pc->is_playing()&&pc->get_now_playing(current)&&idof(current)==id){
                 pendingSeek=SeekTarget{id,*seek,Clock::now()+std::chrono::seconds(15)};return;
             }
-            if(req.contains("source_guid")){
+            const bool explicitResume=req.contains("resume")&&req["resume"].is_boolean()&&req["resume"].get<bool>();
+            const bool isColdResumeTarget=resumeReady&&lastTrack.is_object()&&lastTrack.contains("id")&&lastTrack["id"].is_string()&&lastTrack["id"].get_ref<const std::string&>()==id;
+            const bool resumeIntent=explicitResume||(isColdResumeTarget&&sequence.size()==1);
+            const bool hasSourceGuid=req.contains("source_guid")&&req["source_guid"].is_string()&&!req["source_guid"].get_ref<const std::string&>().empty();
+            if(hasSourceGuid||resumeIntent){
                 auto pm=playlist_manager_v5::get();
-                auto pi=pm->find_playlist_by_guid(parseguid(req.at("source_guid").get<std::string>()));
-                // Managed playback records its staging playlist as the playing location.
-                // The engine's persisted source owns the rest of that round.
-                if(pi<pm->get_playlist_count()&&internal(pi))pi=index_of_source();
-                if(pi<pm->get_playlist_count()&&!internal(pi)){
-                    const auto target=session_handle(id);
-                    size_t at=req.value("source_item",~size_t(0));
-                    metadb_handle_ptr row;
-                    if(at<pm->playlist_get_item_count(pi))pm->playlist_get_item_handle(row,pi,at);
-                    if(row==target||pm->playlist_find_item(pi,target,at)){
-                        json play={{"version",1},{"op","play"},{"playlist",pi},{"item",at}};
-                        if(seek)play["seek_seconds"]=*seek;
-                        dispatch(play,replyFile,response);return;
+                const auto target=session_handle(id);
+                const size_t hintItem=(req.contains("source_item")&&req["source_item"].is_number_unsigned())?req["source_item"].get<size_t>():~size_t(0);
+                auto locate=[&](size_t cand,size_t hint,size_t& outAt)->bool{
+                    if(cand>=pm->get_playlist_count()||internal(cand))return false;
+                    const size_t count=pm->playlist_get_item_count(cand);
+                    if(!count)return false;
+                    if(hint<count){
+                        metadb_handle_ptr row;pm->playlist_get_item_handle(row,cand,hint);
+                        if(row.is_valid()&&(row==target||idof(row)==id)){outAt=hint;return true;}
+                    }
+                    size_t found=~size_t(0);
+                    if(pm->playlist_find_item(cand,target,found)&&found<count){outAt=found;return true;}
+                    metadb_handle_list items;pm->playlist_get_all_items(cand,items);
+                    for(size_t i=0;i<items.get_count();++i){
+                        if(items[i].is_valid()&&idof(items[i])==id){outAt=i;return true;}
+                    }
+                    return false;
+                };
+                auto acceptable_playlist=[&](size_t cand){
+                    return cand<pm->get_playlist_count()&&!internal(cand)&&
+                        (is_real_user_playlist(cand)||pm->playlist_get_item_count(cand)>1||cand==index_of_source());
+                };
+                size_t resolvedPi=~size_t(0),resolvedAt=~size_t(0);
+                if(hasSourceGuid){
+                    const size_t origPi=pm->find_playlist_by_guid(parseguid(req.at("source_guid").get<std::string>()));
+                    // Managed playback records its staging playlist as the playing location,
+                    // and startup cleanup removes staging/temporary playlists before cold-start seek.
+                    // The engine's persisted source owns the rest of that round.
+                    size_t pi=origPi;
+                    if(pi>=pm->get_playlist_count()||internal(pi))pi=index_of_source();
+                    if(acceptable_playlist(pi)&&locate(pi,pi==origPi?hintItem:~size_t(0),resolvedAt))resolvedPi=pi;
+                }
+                if(resolvedPi==~size_t(0)){
+                    const size_t srcPi=index_of_source();
+                    if(acceptable_playlist(srcPi)&&locate(srcPi,~size_t(0),resolvedAt))resolvedPi=srcPi;
+                }
+                if(resolvedPi<pm->get_playlist_count()&&!internal(resolvedPi)){
+                    json play={{"version",1},{"op","play"},{"playlist",resolvedPi},{"item",resolvedAt}};
+                    if(seek)play["seek_seconds"]=*seek;
+                    dispatch(play,replyFile,response);return;
+                }
+                if(isColdResumeTarget&&resume_session(seek))return;
+                if(resumeIntent&&sequence.size()==1){
+                    for(size_t cand=0;cand<pm->get_playlist_count();++cand){
+                        if(is_real_user_playlist(cand)&&locate(cand,~size_t(0),resolvedAt)){
+                            json play={{"version",1},{"op","play"},{"playlist",cand},{"item",resolvedAt}};
+                            if(seek)play["seek_seconds"]=*seek;
+                            dispatch(play,replyFile,response);return;
+                        }
                     }
                 }
             }

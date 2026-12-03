@@ -147,10 +147,10 @@ function ssHideLyrics(){
   if(ssLyricTried)ssPlaceLyrics(null);else ssLyricVisible=false;
 }
 function ssButton(gr,x,y,w,h,label,act,enabled,primary){
-  var hot=enabled&&hv(x,y,x+w,y+h),color=primary?(enabled?(hot?COL.greenHover:COL.green):COL.seekbg):(hot?COL.hover:COL.elev),radius=Math.min(typeof ssRad==='function'?ssRad('md'):8,h/2);
+  var hot=enabled&&hv(x,y,x+w,y+h),color=primary?(enabled?(hot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green)):COL.seekbg):(hot?COL.hover:COL.elev),radius=Math.min(typeof ssRad==='function'?ssRad('md'):8,h/2);
   ssFillContinuousRect(gr,x,y,w,h,radius,radius,color);
   if(!primary)strokeRound(gr,x,y,w,h,radius,1,COL.line);
-  tC(gr,label,FONT.pl,primary&&enabled?COL.onAccent:(enabled?COL.text:COL.text3),x,y,w,h);
+  tC(gr,label,FONT.pl,primary&&enabled?(COL.onAccentFill||COL.onAccent):(enabled?COL.text:(COL.onDisabled||COL.text3)),x,y,w,h);
   SS_HB.push({x0:x,y0:y,x1:x+w,y1:y+h,act:act,enabled:enabled});
 }
 function ssPreferenceLabel(){
@@ -388,10 +388,11 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
     var retH=Math.round(26*s),retText='返回 '+ret.name;
     var retBox={x0:x,y0:qy,x1:x+width,y1:qy+retH,act:'return-source',label:'返回原歌单 '+ret.name};
     var retHot=hv(retBox.x0,retBox.y0,retBox.x1,retBox.y1);
-    ssFillContinuousRect(gr,retBox.x0,retBox.y0,width,retH,rMd,rMd,retHot?(COL.greenHover||COL.rowHover):(typeof ssAccent==='function'?ssAccent(24):COL.rowActive));
+    ssFillContinuousRect(gr,retBox.x0,retBox.y0,width,retH,rMd,rMd,retHot?(COL.accentFillHover||COL.greenHover||COL.rowHover):(COL.accentTint||(typeof ssAccent==='function'?ssAccent(24):COL.rowActive)));
     if(typeof strokeRound==='function')strokeRound(gr,retBox.x0,retBox.y0,width,retH,rMd,1,COL.green);
-    if(typeof drawIcon==='function')drawIcon(gr,'back',retHot?COL.onAccent:COL.green,retBox.x0+Math.round(8*s),retBox.y0,Math.round(14*s),retH,Math.round(13*s));
-    tL(gr,retText,FONT.plSub,retHot?COL.onAccent:COL.green,retBox.x0+Math.round(26*s),retBox.y0,Math.max(20,width-Math.round(34*s)),retH);
+    var retFg=retHot?(COL.onAccentFill||COL.onAccent):(COL.accentText||COL.green);
+    if(typeof drawIcon==='function')drawIcon(gr,'back',retFg,retBox.x0+Math.round(8*s),retBox.y0,Math.round(14*s),retH,Math.round(13*s));
+    tL(gr,retText,FONT.plSub,retFg,retBox.x0+Math.round(26*s),retBox.y0,Math.max(20,width-Math.round(34*s)),retH);
     HB_QUEUE_HDR.push(retBox);
     qy+=retH+Math.round(8*s);
   }

@@ -18,7 +18,10 @@ function ssPalette(mode){
   if(mode==='light')return {
     black:RGB(244,245,247),base:RGB(255,255,255),elev:RGB(246,247,249),hover:RGB(235,236,240),
     text:RGB(29,29,31),text2:RGB(90,90,95),text3:RGB(118,118,123),
+    textSecondary:RGB(82,82,88),textMuted:RGB(108,108,114),
     green:RGB(10,110,240),greenC:RGB(10,110,240),greenHover:RGB(0,92,214),
+    accentFill:RGB(10,110,240),accentFillHover:RGB(0,92,214),accentFillPress:RGB(0,76,184),onAccentFill:RGB(255,255,255),
+    accentText:RGB(10,110,240),accentTint:RGBA(10,110,240,20),onDisabled:RGB(122,124,132),
     rowHover:RGBA(16,17,19,10),rowActive:RGBA(10,110,240,18),line:RGB(228,230,234),seekbg:RGB(219,222,227),
     splitter:RGB(210,212,218),gridLine:RGBA(16,17,19,40),gridAxis:RGBA(16,17,19,80),
     popup:RGB(255,255,255),popupAlt:RGB(249,250,252),submenuLine:RGB(212,216,224),button:RGB(238,239,243),buttonHover:RGB(228,230,235),
@@ -31,13 +34,16 @@ function ssPalette(mode){
   return {
     black:RGB(15,16,18),base:RGB(22,23,26),elev:RGB(30,31,35),hover:RGB(40,42,47),
     text:RGB(245,245,247),text2:RGB(174,174,178),text3:RGB(142,142,147),
+    textSecondary:RGB(216,218,224),textMuted:RGB(182,186,194),
     green:RGB(64,156,255),greenC:RGB(64,156,255),greenHover:RGB(100,180,255),
+    accentFill:RGB(10,104,228),accentFillHover:RGB(14,112,236),accentFillPress:RGB(6,84,196),onAccentFill:RGB(255,255,255),
+    accentText:RGB(152,210,255),accentTint:RGBA(64,156,255,34),onDisabled:RGB(182,186,196),
     rowHover:RGBA(255,255,255,14),rowActive:RGBA(64,156,255,26),
     line:RGB(48,50,55),splitter:RGB(48,50,55),gridLine:RGBA(255,255,255,26),gridAxis:RGBA(255,255,255,64),seekbg:RGB(62,65,72),
     popup:RGB(30,31,35),popupAlt:RGB(36,38,43),submenuLine:RGB(76,79,87),button:RGB(44,46,52),buttonHover:RGB(54,57,64),
     input:RGB(38,40,45),banner:RGB(32,34,39),cardHover:RGB(38,40,45),skeleton:RGB(36,38,43),
-    pill:RGB(36,38,43),accentMuted:RGB(40,60,90),onAccent:RGB(8,10,14),onDanger:RGB(8,10,14),
-    danger:RGB(255,69,58),dangerHover:RGB(255,95,84),error:RGB(255,120,110),
+    pill:RGB(36,38,43),accentMuted:RGB(34,48,72),onAccent:RGB(8,10,14),onDanger:RGB(255,255,255),
+    danger:RGB(198,30,44),dangerHover:RGB(214,42,56),error:RGB(255,120,110),
     shadow:RGBA(0,0,0,110),scrim:RGBA(0,0,0,150),modalScrim:RGBA(0,0,0,185),
     play:RGB(64,156,255),onPlay:RGB(8,10,14)
   };
@@ -268,7 +274,7 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
     if(ssPaneLabelWidths.size>=768)ssPaneLabelWidths.delete(ssPaneLabelWidths.keys().next().value);
     ssPaneLabelWidths.set(textKey,measured);
   }
-  if(measured<=w)return false;
+  if(measured<=w+2)return false;
   x=Math.round(x);y=Math.round(y);w=Math.max(1,Math.floor(w));h=Math.max(1,Math.round(h));
   var textW=Math.min(Math.ceil(measured)+3,Math.max(4096,w+3));
   var imageKey=textKey+'|'+col+'|'+textW,image=ssPaneLabelImages.get(imageKey);
@@ -284,7 +290,7 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
     ssPaneLabelImages.set(imageKey,image);
   }
   // Copy at 1:1; only the last few source columns lose opacity.
-  var fade=Math.max(1,Math.min(Math.floor(w/2),Math.round(26*Math.max(1,UISCALE)))),body=w-fade;
+  var fade=Math.max(1,Math.min(Math.floor(w*0.28),Math.round(22*Math.max(1,UISCALE)))),body=w-fade;
   if(body>0)gr.DrawImage(image,x,y,body,h,0,0,body,h);
   for(var step=0;step<fade;step+=2){
     var span=Math.min(2,fade-step),opacity=(fade-step-span)/fade;
@@ -296,11 +302,15 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
 function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
   if(w<=0||h<=0)return;
   s=String(s);
-  if(ssPaneTextFade&&ellipsis){
+  if(ssPaneTextFade&&ellipsis&&align===0){
     if(ssDrawOverflowLabel(gr,s,f,c,x,y,w,h,fixed))return;
     ellipsis=false;
   }
-  gr.SetTextRenderingHint(ssTextTransparent?4:ssTextRenderingHint);
+  // In dark mode, opaque scenes use ClearTypeGridFit (5) so white-on-dark and white-on-accent
+  // strokes receive Windows gamma-boosted subpixel weight instead of thin washed-out hairlines;
+  // transparent fade bitmaps keep grayscale AntiAliasGridFit (3) to avoid RGB alpha fringes.
+  var textHint=(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark')?(ssTextTransparent?3:5):(ssTextTransparent?4:ssTextRenderingHint);
+  gr.SetTextRenderingHint(textHint);
   var runs=ssTextRuns(s,f);
   if(runs.length===1){
     var font=fixed?runs[0].font:ssFitFont(gr,runs[0].font,h);
@@ -341,6 +351,7 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
 }
 function tL(gr,s,f,c,x,y,w,h,fixed){ssText(gr,s,f,c,x,y,w,h,0,true,fixed);}
 function tR(gr,s,f,c,x,y,w,h){ssText(gr,s,f,c,x,y,w,h,2,false);}
+function tRE(gr,s,f,c,x,y,w,h){ssText(gr,s,f,c,x,y,w,h,2,true);}
 function tC(gr,s,f,c,x,y,w,h){ssText(gr,s,f,c,x,y,w,h,1,false);}
 function tCE(gr,s,f,c,x,y,w,h){ssText(gr,s,f,c,x,y,w,h,1,true);}
 function ssDrawFixedLabel(gr,s,f,c,x,y,w,h){tL(gr,s,f,c,x,y,w,h,true);}

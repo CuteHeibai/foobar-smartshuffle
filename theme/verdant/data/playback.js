@@ -63,8 +63,9 @@ function ssPlayCollection(op,albums){
 }
 function drawPlaylistPlay(gr,x,y,size,pl){
   var box={x0:x,y0:y,x1:x+size,y1:y+size,pl:pl,label:'播放歌单'};
-  gr.FillEllipse(x,y,size,size,hv(box.x0,box.y0,box.x1,box.y1)?COL.greenHover:COL.green);
-  drawIcon(gr,'play',COL.onAccent,x+1,y,size,size,Math.round(size*.43));
+  var fill=hv(box.x0,box.y0,box.x1,box.y1)?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green);
+  gr.FillEllipse(x,y,size,size,fill);
+  drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,x+1,y,size,size,Math.round(size*.43));
   return box;
 }
 function playPlaylistItem(pl,item){

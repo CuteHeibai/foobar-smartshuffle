@@ -58,4 +58,26 @@ for (const matching of [true, false]) {
     slow.reply(scan, { ok: true, groups: [] }, { pending_request_id: '' });
     slow.expectText(/未发现重复文件/);
 }
+{
+    // Verify scan callback and locate/recycle clicks immediately trigger visual repaint without scrolling
+    const live = createHost();
+    live.clickHit('HB_TOP_ACTIONS', /^settings$/);
+    live.clickText(/重复文件体检/);
+    const req = live.request('library_duplicates');
+    let mainRepaints = 0, rectRepaints = 0;
+    const origMain = live.context.repaintMain;
+    live.context.repaintMain = (...args) => { mainRepaints++; return origMain(...args); };
+    const origRect = live.window.RepaintRect;
+    live.window.RepaintRect = (...args) => { rectRepaints++; return origRect(...args); };
+    live.reply(req, { ok: true, groups: [{
+        title: '即时刷新测试', artist: 'Artist', duration: 200, items: [
+            { track_id: live.track.id, path: live.track.Path, format: 'FLAC', shared_file: false, play_count: 3 }
+        ]
+    }] });
+    assert.ok(mainRepaints > 0, 'library_duplicates reply immediately triggers settings repaint without scroll');
+    live.expectText(/即时刷新测试/);
+    const beforeClickRects = rectRepaints, beforeClickMain = mainRepaints;
+    live.clickHit('HB_SETTINGS', /^locate-1$/);
+    assert.ok(rectRepaints > beforeClickRects || mainRepaints > beforeClickMain, 'locate button click immediately refreshes visual state');
+}
 console.log('M5 duplicate inspection, locate and confirmed recycle tests passed');

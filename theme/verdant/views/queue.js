@@ -91,10 +91,12 @@ function ssDrawLyricsNotice(gr,r,title,description,detail,canPlay){
   tL(gr,description,FONT.meta,COL.text2,x+14,y+47,w-28,26);
   if(detail&&h>=107)tL(gr,detail,FONT.plSub,COL.text2,x+14,y+74,w-28,28);
   if(canPlay&&h>=130){
-    var bx=x+14,by=y+94,bw=Math.min(118,w-28),bh=36,hot=hv(bx,by,bx+bw,by+bh);
-    ssFillContinuousRect(gr,bx,by,bw,bh,rMd,rMd,hot?COL.greenHover:COL.green);
-    drawIcon(gr,'play',COL.onAccent,bx+6,by,28,bh,16);
-    tL(gr,'播放音乐',FONT.pl,COL.onAccent,bx+38,by,bw-42,bh);
+    var playLbl='播放音乐',playTextW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,playLbl,FONT.pl,36))+8:76;
+    var bx=x+14,by=y+94,bw=Math.min(w-28,Math.max(118,38+playTextW+8)),bh=36,hot=hv(bx,by,bx+bw,by+bh);
+    ssFillContinuousRect(gr,bx,by,bw,bh,rMd,rMd,hot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green));
+    var qFg=COL.onAccentFill||COL.onAccent;
+    drawIcon(gr,'play',qFg,bx+6,by,28,bh,16);
+    tL(gr,playLbl,FONT.pl,qFg,bx+38,by,Math.max(1,bw-42),bh);
     SS_LYRIC_PLAY={x0:bx,y0:by,x1:bx+bw,y1:by+bh};
   }
 }
@@ -128,12 +130,14 @@ function ssDrawQueueContent(gr){
   var r=R.queue; panelBg(gr,r,COL.base);
   var x=r.x+18;
   var qOn=rightTab==='queue';
-  tL(gr,'歌词',FONT.tab,qOn?COL.text2:COL.text,x,r.y+16,64,26);
-  tL(gr,'队列',FONT.tab,qOn?COL.text:COL.text2,x+70,r.y+16,64,26);
+  var tabW=Math.max(64,typeof ssMeasureText==='function'?Math.ceil(Math.max(ssMeasureText(gr,'歌词',FONT.tab,26),ssMeasureText(gr,'队列',FONT.tab,26)))+12:64);
+  var tabGap=Math.max(6,tabW-58),tab2X=x+tabW+tabGap;
+  tL(gr,'歌词',FONT.tab,qOn?COL.text2:COL.text,x,r.y+16,tabW,26);
+  tL(gr,'队列',FONT.tab,qOn?COL.text:COL.text2,tab2X,r.y+16,tabW,26);
   gr.FillSolidRect(x,r.y+48,r.w-36,1,COL.line);
-  gr.FillSolidRect(qOn?x+70:x,r.y+46,50,3,COL.green);
-  HB_TABS.push({x0:x-6,y0:r.y+8,x1:x+64,y1:r.y+48,tab:'lyrics'});
-  HB_TABS.push({x0:x+70,y0:r.y+8,x1:x+134,y1:r.y+48,tab:'queue'});
+  gr.FillSolidRect(qOn?tab2X:x,r.y+46,Math.min(tabW-6,Math.max(50,tabW-14)),3,COL.green);
+  HB_TABS.push({x0:x-6,y0:r.y+8,x1:x+tabW,y1:r.y+48,tab:'lyrics'});
+  HB_TABS.push({x0:tab2X,y0:r.y+8,x1:tab2X+tabW,y1:r.y+48,tab:'queue'});
 
   if(!qOn){
     SS_LYRIC_BTN={x0:r.x+r.w-86,y0:r.y+12,x1:r.x+r.w-12,y1:r.y+44};

@@ -141,19 +141,22 @@ function ssDrawLabeledAction(gr,x,y,w,h,label,icon,act,font,primary){
   var size=Math.min(w,h),gap=Math.round(10*ssDensity);
   var width=Math.min(w,size+gap+Math.ceil(ssMeasureText(gr,label,font,h))+4);
   var hot=hv(x,y,x+width,y+h),cy=y+(h-size)/2;
-  var fill=hot?COL.hover:COL.elev,glyph=hot?COL.green:COL.text;
-  if(primary){fill=hot?COL.greenHover:COL.play;glyph=COL.onAccent;}
+  var fill=hot?COL.hover:COL.elev,glyph=hot?(COL.accentText||COL.green):COL.text;
+  if(primary){fill=hot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.play);glyph=COL.onAccentFill||COL.onAccent;}
   gr.FillEllipse(x,cy,size,size,fill);
   drawIcon(gr,icon,glyph,x,cy,size,size,Math.round(size*.50));
   tL(gr,label,font,COL.text,x+size+gap,y,width-size-gap,h);
   return {x0:x,y0:y,x1:x+width,y1:y+h,act:act};
 }
 function ssDrawSettingsButton(gr,x,y,maxWidth,h){
-  var s=ssDensity,w=Math.min(maxWidth,Math.round(168*s)),pad=Math.round(12*s),icon=Math.round(18*s);
-  var tx=x+pad+icon+Math.round(8*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  ssFillContinuousRect(gr,x,y,w,h,rMd,rMd,hv(x,y,x+w,y+h)?COL.greenHover:COL.green);
-  drawIcon(gr,'settings',COL.onAccent,x+pad,y,icon,h,icon);
-  tL(gr,'打开插件设置',FONT.pl,COL.onAccent,tx,y,x+w-pad-tx,h);
+  var s=ssDensity,pad=Math.round(12*s),icon=Math.round(18*s),gap=Math.round(8*s);
+  var lbl='打开插件设置',lblW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,lbl,FONT.pl,h))+4:Math.round(112*s);
+  var w=Math.min(maxWidth,Math.max(Math.round(168*s),pad*2+icon+gap+lblW));
+  var tx=x+pad+icon+gap,rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+  var fg=COL.onAccentFill||COL.onAccent;
+  ssFillContinuousRect(gr,x,y,w,h,rMd,rMd,hv(x,y,x+w,y+h)?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green));
+  drawIcon(gr,'settings',fg,x+pad,y,icon,h,icon);
+  tL(gr,lbl,FONT.pl,fg,tx,y,Math.max(1,x+w-pad-tx),h);
   return {x0:x,y0:y,x1:x+w,y1:y+h,settings:true};
 }
 function ssDrawAlbumPlayAction(gr,x,y,w,h,label,font,primary){

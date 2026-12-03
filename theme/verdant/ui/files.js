@@ -43,5 +43,5 @@ function ssDrawRecycleConfirm(gr){
   if(info&&info.playing)note+=' 正在播放的文件会先停止播放。';
   tPara(gr,note,FONT.plSub,COL.text2,x+24,y+h-130,w-48,20);
   var by=y+h-64,ready=!!(info&&!dialog.error&&!dialog.commit);
-  SS_RECYCLE_HB={cancel:dlgBtn(gr,x+w-300,by,110,40,'取消',COL.elev,COL.hover,COL.text),confirm:dlgBtn(gr,x+w-178,by,154,40,dialog.commit?'正在删除…':'移到回收站',ready?COL.danger:COL.hover,ready?COL.dangerHover:COL.hover,ready?COL.onDanger:COL.text3)};
+  SS_RECYCLE_HB={cancel:dlgBtn(gr,x+w-300,by,110,40,'取消',COL.elev,COL.hover,COL.text),confirm:dlgBtn(gr,x+w-178,by,154,40,dialog.commit?'正在删除…':'移到回收站',ready?COL.danger:COL.hover,ready?COL.dangerHover:COL.hover,ready?COL.onDanger:(COL.onDisabled||COL.text3))};
 }

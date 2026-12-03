@@ -87,8 +87,8 @@ function drawPlaylist(gr,r){
     strokeRound(gr,ix,iy,iw,ih,ir,2,COL.green);
     var lh=34, ly=iy+ih-lh-18, lw=Math.min(iw-32,pillW(gr,'拖入以添加到此歌单'));
     if(lw>=lh && ih>lh+36){                                  // radius is lh/2, so lw must clear it
-      ssFillContinuousRect(gr,cxOf(ix,iw,lw),ly,lw,lh,lh/2,lh/2,COL.green);
-      tC(gr,'拖入以添加到此歌单',FONT.pl,COL.black,cxOf(ix,iw,lw),ly,lw,lh);
+      ssFillContinuousRect(gr,cxOf(ix,iw,lw),ly,lw,lh,lh/2,lh/2,COL.accentFill||COL.green);
+      tC(gr,'拖入以添加到此歌单',FONT.pl,COL.onAccentFill||COL.onAccent,cxOf(ix,iw,lw),ly,lw,lh);
     }
   }
   drawSortMenu(gr);

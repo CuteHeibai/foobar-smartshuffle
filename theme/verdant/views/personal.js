@@ -236,8 +236,8 @@ function drawSmartCollections(gr,r){
     HB_SMART_ACTIONS.push({x0:cx,y0:cy,x1:cx+cardW,y1:cy+cardH,act:'card',id:cd.id,label:cd.title+'（'+showBdg+'）'});
     if(cd.count>0){
       var pHot=hv(playBtnX,playBtnY,playBtnX+playBtnSz,playBtnY+playBtnSz);
-      gr.FillEllipse(playBtnX,playBtnY,playBtnSz,playBtnSz,pHot?COL.greenHover:COL.green);
-      drawIcon(gr,'play',COL.onAccent,playBtnX+1,playBtnY,playBtnSz,playBtnSz,Math.round(playBtnSz*.44));
+      gr.FillEllipse(playBtnX,playBtnY,playBtnSz,playBtnSz,pHot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green));
+      drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,playBtnX+1,playBtnY,playBtnSz,playBtnSz,Math.round(playBtnSz*.44));
       HB_SMART_ACTIONS.push({x0:playBtnX,y0:playBtnY,x1:playBtnX+playBtnSz,y1:playBtnY+playBtnSz,act:'card-play',id:cd.playId,label:'播放 '+cd.title});
     }
   }
@@ -295,14 +295,14 @@ function drawSmartCollections(gr,r){
   var pBtnX=stackedBar?lx:(rx-qBtnW-actGap-pBtnW);
   var qBtnX=stackedBar?(lx+pBtnW+actGap):(rx-qBtnW);
   var pAllHot=hasTracks&&hv(pBtnX,btnY,pBtnX+pBtnW,btnY+btnH);
-  ssFillContinuousRect(gr,pBtnX,btnY,pBtnW,btnH,rMd,rMd,hasTracks?(pAllHot?COL.greenHover:COL.green):COL.seekbg);
-  tC(gr,'一键播放',FONT.plSub,hasTracks?COL.onAccent:COL.text3,pBtnX,btnY,pBtnW,btnH);
+  ssFillContinuousRect(gr,pBtnX,btnY,pBtnW,btnH,rMd,rMd,hasTracks?(pAllHot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green)):COL.seekbg);
+  tC(gr,'一键播放',FONT.plSub,hasTracks?(COL.onAccentFill||COL.onAccent):(COL.onDisabled||COL.text3),pBtnX,btnY,pBtnW,btnH);
   if(hasTracks)HB_SMART_ACTIONS.push({x0:pBtnX,y0:btnY,x1:pBtnX+pBtnW,y1:btnY+btnH,act:'play-all',id:activeId,label:'一键播放 '+heading});
 
   var qAllHot=hasTracks&&hv(qBtnX,btnY,qBtnX+qBtnW,btnY+btnH);
   ssFillContinuousRect(gr,qBtnX,btnY,qBtnW,btnH,rMd,rMd,hasTracks?(qAllHot?COL.rowHover:COL.elev):COL.base);
   if(typeof strokeRound==='function')strokeRound(gr,qBtnX,btnY,qBtnW,btnH,rMd,1,COL.line);
-  tC(gr,'全部加入队列',FONT.plSub,hasTracks?COL.text:COL.text3,qBtnX,btnY,qBtnW,btnH);
+  tC(gr,'全部加入队列',FONT.plSub,hasTracks?COL.text:(COL.onDisabled||COL.text3),qBtnX,btnY,qBtnW,btnH);
   if(hasTracks)HB_SMART_ACTIONS.push({x0:qBtnX,y0:btnY,x1:qBtnX+qBtnW,y1:btnY+btnH,act:'queue-all',id:activeId,label:'全部加入待播队列'});
 
   var barBottom=stackedBar?(btnY+btnH):(barY+barH);

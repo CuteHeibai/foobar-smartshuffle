@@ -398,3 +398,85 @@ test('legacy snapshot shows an unqualified shortcut with unknown scope', () => {
     section(host, /^快捷键$/);
     host.expectLine(/范围未知\s*Alt\+F/);
 });
+
+test('dark mode primary/danger fills and tinted badges maintain WCAG AA contrast', () => {
+    const host = createHost({ appearance: 'dark' });
+    const col = host.context.COL;
+    const lum = c => [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
+        const ch = ((c >> ((2 - i) * 8)) & 255) / 255;
+        return sum + w * (ch <= 0.04045 ? ch / 12.92 : ((ch + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const cr = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    assert.equal(col.onAccentFill & 0xffffff, 0xffffff);
+    assert.equal(col.onDanger & 0xffffff, 0xffffff);
+    assert.ok(cr(col.onAccentFill, col.accentFill) >= 4.5, 'white on dark accentFill >= 4.5');
+    assert.ok(cr(col.onAccentFill, col.accentFillHover) >= 4.5, 'white on dark accentFillHover >= 4.5');
+    assert.ok(cr(col.onDanger, col.danger) >= 4.5, 'white on dark danger >= 4.5');
+    assert.ok(cr(col.onDanger, col.dangerHover) >= 4.5, 'white on dark dangerHover >= 4.5');
+    assert.ok(cr(col.accentText, col.elev) >= 7.0, 'accentText readable on dark elev');
+    assert.ok(cr(col.accentText, col.accentMuted) >= 6.0, 'accentText readable on dark accentMuted');
+    assert.ok(cr(col.textSecondary, col.elev) >= 7.0, 'textSecondary crisp on dark elev');
+    assert.ok(cr(col.textMuted, col.elev) >= 5.0, 'textMuted readable on dark elev');
+});
+
+test('bottom playback bar exposes non-overlapping mini_player entry and cold seek tags resume', () => {
+    const saved = fixtureTrack({ subsong: 1 });
+    const host = createHost({ track: saved, state: {
+        resume: { id: saved.id, duration: 180, seconds: 30, playlist: 'p', item: 0 },
+        personal: { enabled: true, resume_favorite: false, resume_later: false },
+        playlists: [{ guid: 'p', index: 0, name: 'Fixture List' }]
+    } });
+    host.paint();
+    const miniBtn = host.context.HB_CTRL.find(b => b.act === 'mini_player');
+    const queueBtn = host.context.HB_CTRL.find(b => b.act === 'queue');
+    const fsBtn = host.context.HB_CTRL.find(b => b.act === 'fullscreen');
+    assert.ok(miniBtn && queueBtn && fsBtn, 'bottom bar exposes queue, mini_player, and fullscreen buttons');
+    assert.ok(queueBtn.x1 <= miniBtn.x0 && miniBtn.x1 <= fsBtn.x0, 'mini_player sits cleanly between queue and fullscreen without overlap');
+
+    const b = host.context.HB_SEEK;
+    host.click(b.x + b.w / 2, (b.y0 + b.y1) / 2);
+    const seek = host.request('play_match');
+    assert.equal(seek.resume, true, 'cold-start seek marks resume: true');
+    host.reply(seek);
+    if (host.context.ssFlight) host.reply(host.context.ssFlight);
+
+    const from = host.writes.length;
+    host.clickHit('HB_CTRL', /^mini_player$/);
+    const enter = host.request('mini_player', from);
+    assert.equal(enter.enabled, true, 'clicking bottom-bar mini_player emits mini_player enabled');
+});
+
+test('crossfade and 7 EQ presets animate optimistically on click with multi-widget dirty damage and overlap hint', () => {
+    const host = createHost({ height: 1400 });
+    section(host, /^播放与音频$/);
+    const dsp = {
+        crossfade: { available: true, enabled: false, duration_ms: 0 },
+        equalizer: { available: true, enabled: true, preset: 'flat' }
+    };
+    host.reply(host.request('dsp_state'), { ok: true, dsp });
+    host.expectText(/末尾提前叠合下首片头/);
+
+    const c = host.context;
+    host.paint();
+    c.dirtyAll = false;
+    const cfHit = c.HB_SETTINGS.find(b => b.act === 'crossfade' && b.val === 3000);
+    assert.ok(cfHit, '3s crossfade segment exists');
+    host.click((cfHit.x0 + cfHit.x1) / 2, (cfHit.y0 + cfHit.y1) / 2);
+    assert.equal(c.ssSettingsLiveSegVal('seg-crossfade'), 3000, 'crossfade updates optimistically before ack');
+    assert.ok(c.ssSettingsAnim['seg-crossfade'], 'crossfade starts glide animation immediately on click');
+    const cfReq = host.request('dsp_update');
+    dsp.crossfade = { available: true, enabled: true, duration_ms: 3000 };
+    host.reply(cfReq, { ok: true, dsp });
+
+    const eqFrom = host.writes.length;
+    const popHit = c.HB_SETTINGS.find(b => b.act === 'eq-pop');
+    assert.ok(popHit, 'pop EQ preset button exists');
+    host.click((popHit.x0 + popHit.x1) / 2, (popHit.y0 + popHit.y1) / 2);
+    assert.equal(c.ssSettingsLiveEqPreset(), 'pop', 'EQ preset updates optimistically before ack');
+    assert.equal(c.ssSettingsLiveBtnPrimary('eq-pop', false), true, 'new EQ preset reports live primary state immediately');
+    assert.equal(c.ssSettingsLiveBtnPrimary('eq-flat', true), false, 'previous EQ preset clears live primary state immediately');
+    assert.ok(c.ssSettingsAnim['a-eq-flat'] && c.ssSettingsAnim['a-eq-pop'], 'switching EQ presets cross-fades both old and new preset buttons');
+    const eqReq = host.request('dsp_update', eqFrom);
+    dsp.equalizer = { available: true, enabled: true, preset: 'pop' };
+    host.reply(eqReq, { ok: true, dsp });
+});

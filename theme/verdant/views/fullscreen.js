@@ -279,9 +279,9 @@ function drawFsDefault(gr,bot){
     return album;
   }
 
-  var fill=hv(bx,by,bx+bw,by+36)?COL.greenHover:COL.green,rIdleMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+  var fill=hv(bx,by,bx+bw,by+36)?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green),rIdleMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   ssFillContinuousRect(gr,bx,by,bw,36,rIdleMd,rIdleMd,fill);
-  tC(gr,'浏览音乐库',FONT.pl,COL.onPlay,bx,by,bw,36);
+  tC(gr,'浏览音乐库',FONT.pl,COL.onAccentFill||COL.onPlay,bx,by,bw,36);
   HB_FS.push({x0:bx,y0:by,x1:bx+bw,y1:by+36,act:'browse'});
 
 }

@@ -261,7 +261,7 @@ function drawOverlays(gr){
     RENAME_HB={
       panel:{x0:rx0,y0:ry0,x1:rx0+rw,y1:ry0+rhh},
       cancel:dlgBtn(gr,ccx,by,bw,bh,'取消',COL.button,COL.buttonHover,COL.text),
-      save:dlgBtn(gr,dx,by,bw,bh,'保存',canSave?COL.green:COL.accentMuted,canSave?COL.greenHover:COL.accentMuted,canSave?COL.onAccent:COL.text3),
+      save:dlgBtn(gr,dx,by,bw,bh,'保存',canSave?(COL.accentFill||COL.green):COL.accentMuted,canSave?(COL.accentFillHover||COL.greenHover):COL.accentMuted,canSave?(COL.onAccentFill||COL.onAccent):(COL.onDisabled||COL.text3)),
       canSave:canSave
     };
   }
