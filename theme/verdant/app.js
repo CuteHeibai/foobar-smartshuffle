@@ -130,7 +130,7 @@ var fsMode=false, fsView='default', HB_FS=[], vizTimer=null, vizBars=[];
 /* Search and rename need every key, because the user is typing into them. Everywhere else the
    panel still asks for character keys, which is what lets Space reach on_char and act as
    play/pause -- without it the dialog manager swallows Space before the panel ever sees it. */
-function applyKeyMode(){ try{ window.DlgCode=((typeof ssTrackInfoEditing==='function'&&ssTrackInfoEditing())||ssModal||ssPopup||fsMode||confirmDel||view==='search'||renameEdit||(view==='stats'&&ssStats.edit))?DLGC_WANTALLKEYS:(DLGC_WANTCHARS|2| (ssKeyboardFocus?1:0)); }catch(e){} }
+function applyKeyMode(){ try{ window.DlgCode=((typeof ssTrackInfoEditing==='function'&&ssTrackInfoEditing())||(typeof ssShortcutCapture==='string'&&!!ssShortcutCapture)||ssModal||ssPopup||fsMode||confirmDel||view==='search'||renameEdit||(view==='stats'&&ssStats.edit))?DLGC_WANTALLKEYS:(DLGC_WANTCHARS|2| (ssKeyboardFocus?1:0)); }catch(e){} }
 
 var searchQuery='', searchScroll=0, searchScrollT=0, searchIdx=null, searchQ2=null, searchArts=[], searchTrks=[], HB_SEARCH=null;
 var HOME_MAXROW=0, SS_COLLECTION_SCROLL_MAX=0, SEARCH_MAXPX=0;
@@ -1065,6 +1065,7 @@ function ssFocusKey(key){
 }
 function on_key_down(key){
   if(ssMiniWaiting&&key!==27)return;
+  if(typeof ssSettingsShortcutKey==='function'&&ssSettingsShortcutKey(key))return;
   if(ssRecycleKey(key)||ssPopupKey(key)||ssKeyDown(key))return;
   if(typeof ssTrackInfoKey==='function'&&ssTrackInfoKey(key))return;
   var compact=typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive();
@@ -1087,6 +1088,7 @@ function on_key_down(key){
 function on_focus(focused){ssMeterFocused=focused;ssSyncMeterTimer();if(!focused&&ssKeyboardFocus){ssKeyboardFocus='';applyKeyMode();repaintAll();}if(!focused&&typeof ssHomeFocus!=='undefined'&&ssHomeFocus){ssHomeFocus='';if(view==='home')repaintMain();}}
 function on_char(code){
   if(ssMiniWaiting)return;
+  if(typeof ssShortcutCapture==='string'&&ssShortcutCapture)return;
   if(ssPopup)return;
   if(ssModal) return;
   if(confirmDel)return;

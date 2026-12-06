@@ -19,6 +19,73 @@ var SS_SETTINGS_TABS=[
 
 var ssDuplicateRows=[],ssDuplicateStatus='',ssDuplicateLoading=false;
 var ssRestoreChoice=false,ssBackupDetail='';
+var ssShortcutCapture='';
+var SS_GLOBAL_HOTKEY_DEFAULTS=[
+  {id:'favorite',label:'收藏或取消收藏当前曲',key:'Ctrl+Alt+L',registered:false,error:''},
+  {id:'later',label:'加入或移出稍后听',key:'',registered:false,error:''},
+  {id:'play_pause',label:'播放 / 暂停',key:'',registered:false,error:''},
+  {id:'next',label:'下一首',key:'',registered:false,error:''},
+  {id:'previous',label:'上一首',key:'',registered:false,error:''},
+  {id:'shuffle_strategy',label:'切换整轮 / 自由偏好',key:'',registered:false,error:''}
+];
+function ssFormatCapturedHotkey(vkey){
+  var name='';
+  if(vkey>=65&&vkey<=90)name=String.fromCharCode(vkey);
+  else if(vkey>=48&&vkey<=57)name=String.fromCharCode(vkey);
+  else if(vkey>=112&&vkey<=135)name='F'+(vkey-111);
+  else if(vkey>=96&&vkey<=105)name='Num'+(vkey-96);
+  else{
+    var map={
+      38:'Up',40:'Down',37:'Left',39:'Right',32:'Space',13:'Enter',9:'Tab',
+      36:'Home',35:'End',33:'PageUp',34:'PageDown',45:'Insert',46:'Delete',
+      189:'-',187:'=',219:'[',221:']',186:';',222:"'",188:',',190:'.',191:'/',220:'\\',192:'`',
+      107:'NumAdd',109:'NumSub',106:'NumMul',111:'NumDiv',
+      179:'MediaPlayPause',176:'MediaNextTrack',177:'MediaPrevTrack',178:'MediaStop',
+      175:'VolumeUp',174:'VolumeDown',173:'VolumeMute'
+    };
+    name=map[vkey]||'';
+  }
+  if(!name)return '';
+  var ctrl=utils.IsKeyPressed(17),alt=utils.IsKeyPressed(18),shift=utils.IsKeyPressed(16);
+  var isFn=(vkey>=112&&vkey<=135),isMedia=(vkey>=173&&vkey<=179);
+  if(!ctrl&&!alt&&!isFn&&!isMedia)return null;
+  var parts=[];
+  if(ctrl)parts.push('Ctrl');
+  if(alt)parts.push('Alt');
+  if(shift)parts.push('Shift');
+  parts.push(name);
+  return parts.join('+');
+}
+function ssSettingsShortcutKey(vkey){
+  if(view!=='settings'||ssSettingsTab!=='shortcuts'||!ssShortcutCapture)return false;
+  if(vkey===27){
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
+    ssSettingsRepaint();
+    return true;
+  }
+  if(vkey===16||vkey===17||vkey===18||vkey===91||vkey===92)return true;
+  if((vkey===8||vkey===46)&&!utils.IsKeyPressed(17)&&!utils.IsKeyPressed(18)&&!utils.IsKeyPressed(16)){
+    var clearTarget=ssShortcutCapture;
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
+    ssSend('global_hotkeys',{action:clearTarget,key:''});
+    ssSettingsRepaint();
+    return true;
+  }
+  var combo=ssFormatCapturedHotkey(vkey);
+  if(combo===null){
+    if(typeof ssShowToast==='function')ssShowToast('请搭配 Ctrl 或 Alt（或使用 F1–F24 / 媒体键）','error');
+    return true;
+  }
+  if(!combo)return true;
+  var target=ssShortcutCapture;
+  ssShortcutCapture='';
+  if(typeof applyKeyMode==='function')applyKeyMode();
+  ssSend('global_hotkeys',{action:target,key:combo});
+  ssSettingsRepaint();
+  return true;
+}
 var SS_EQ_CHOICES=[
   ['平坦','flat'],['低音增强','bass_boost'],['人声清晰','vocal'],['流行','pop'],
   ['ACG 摇滚','acg_rock'],['爵士','jazz'],['古典','classical']
@@ -214,6 +281,10 @@ function ssSettingsLiveToggleVal(animKey){
   if(animKey==='sw-sig-score'){
     var ps2=st.preference_signals||{};
     return ssSettingsResolve('sw-sig-score',ps2.listening!==false);
+  }
+  if(animKey==='sw-global-hotkeys'){
+    var gh=st.global_hotkeys||{};
+    return ssSettingsResolve('sw-global-hotkeys',gh.enabled!==false);
   }
   return false;
 }
@@ -580,7 +651,7 @@ function drawSettings(gr,r){
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
   var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
   if(ssSettingsTab==='duplicates')estH=(ssDuplicateRows.length+2)*rowH;
-  if(ssSettingsTab==='shortcuts')estH=7*rowH+2*secH;
+  if(ssSettingsTab==='shortcuts')estH=14*rowH+3*secH+Math.round(90*s);
   if(ssSettingsTab==='personal')estH=6*rowH+3*secH;
   if(ssSettingsTab==='playback')estH+=Math.round(236*s);
   SS_SETTINGS_MAX=Math.max(0,estH-viewH);
@@ -797,6 +868,43 @@ function drawSettings(gr,r){
       });
       drawSep(bindingsY+3*rowH);
       drawBtnRow(detailX+pad,bindingsY+3*rowH+(rowH-btnH)/2,148*s,btnH,'打开快捷键设置',false,false,'open-shortcuts');
+
+      tL(g,'后台全局快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH+Math.round(12*s);
+      var ghState=st.global_hotkeys||{};
+      var ghEnabled=ssSettingsLiveToggleVal('sw-global-hotkeys');
+      var ghActions=Array.isArray(ghState.actions)&&ghState.actions.length?ghState.actions:SS_GLOBAL_HOTKEY_DEFAULTS;
+      var ghY=drawGroupBox(rowH*(1+ghActions.length));
+      drawRow(ghY,'启用后台全局快捷键','切到其他应用或最小化时也能响应；点击右侧按键可改为 Ctrl+L 等任意组合',swW);
+      drawToggleRow(detailX+detailW-pad-swW,ghY+Math.round((rowH-swH)/2),ghEnabled,false,'sw-global-hotkeys','toggle-global-hotkeys');
+      for(var gi=0;gi<ghActions.length;gi++){
+        var ga=ghActions[gi],gry=ghY+(gi+1)*rowH;
+        var capturing=ssShortcutCapture===ga.id;
+        var hasKey=!!(ga.key&&String(ga.key).length);
+        var clearW=hasKey&&!capturing?Math.round(54*s):0,gapBtn=clearW?Math.round(8*s):0;
+        var pillLabel=capturing?'请按下快捷键…':(hasKey?String(ga.key):'未设置');
+        var pillW=Math.min(Math.round(detailW*.36),Math.max(Math.round(112*s),Math.ceil(ssMeasureText(g,pillLabel,FONT.pl,btnH))+Math.round(28*s)));
+        var rightNeed=pillW+gapBtn+clearW;
+        var subText=capturing?'按下组合键保存，Backspace 清除，Esc 取消'
+          :(ga.error?String(ga.error)
+          :(hasKey?(ghEnabled?(ga.registered?'全局生效中':'等待注册'):'已暂停（总开关关闭）'):'点击右侧设置后台快捷键'));
+        drawSep(gry);
+        if(ga.error&&!capturing){
+          var twErr=Math.max(40,detailW-pad*2-rightNeed-Math.round(14*s));
+          var paintErr=function(tg){
+            tL(tg,ga.label||ga.id,FONT.pl,COL.text,detailX+pad,gry+Math.round(10*s),twErr,Math.round(22*s));
+            tL(tg,subText,FONT.plSub,COL.danger||COL.red||keyInk,detailX+pad,gry+Math.round(33*s),twErr,Math.round(20*s));
+          };
+          if(typeof ssDrawPaneLabels==='function')ssDrawPaneLabels(g,paintErr,COL.elev);
+          else paintErr(g);
+        }else{
+          drawRow(gry,ga.label||ga.id,subText,rightNeed);
+        }
+        var pillX=detailX+detailW-pad-rightNeed,btnY=gry+Math.round((rowH-btnH)/2);
+        drawBtnRow(pillX,btnY,pillW,btnH,pillLabel,capturing,false,'capture-hotkey:'+ga.id);
+        if(clearW){
+          drawBtnRow(pillX+pillW+gapBtn,btnY,clearW,btnH,'清除',false,false,'clear-hotkey:'+ga.id);
+        }
+      }
     }else if(ssSettingsTab==='duplicates'){
       tL(g,'重复文件体检',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
@@ -893,17 +1001,43 @@ function ssSettingsClick(x,y){
   var id=b.id||b.act,dirtyKeys=wasDown&&wasDown!==id?[wasDown,id]:[id];
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
   if(b.act==='back'){
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
     ssSettingsAnimStop();
     view=typeof ssSettingsBackView==='string'&&ssSettingsBackView?ssSettingsBackView:'home';
     repaintAll();return true;
   }
   if(b.act==='tab'){
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
     var prevIdx=ssSettingsAnimVal('tab',ssSettingsTabIndex(ssSettingsTab)),nextIdx=ssSettingsTabIndex(b.val);
     ssSettingsTab=b.val;ssSettingsScroll=ssSettingsScrollT=0;
     ssSettingsAnimStart('tab',prevIdx,nextIdx,165);
     ssRestoreChoice=false;
     if(b.val==='playback'){ssRefreshSettingsOutput();if(st.version===1)ssSend('dsp_state');}
     if(b.val==='duplicates')ssScanDuplicates();
+    ssSettingsRepaint();return true;
+  }
+  if(b.act==='toggle-global-hotkeys'){
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
+    var gOn=ssSettingsLiveToggleVal('sw-global-hotkeys');
+    var gLive=ssSettingsAnimVal('sw-global-hotkeys',gOn?1:0),gNext=!gOn;
+    ssSettingsSetPending('sw-global-hotkeys',gNext);
+    ssSettingsAnimStart('sw-global-hotkeys',gLive,gNext?1:0,175);
+    ssSend('global_hotkeys',{enabled:gNext});
+    if(!ssSettingsQueueWidgets(['sw-global-hotkeys']))ssSettingsRepaint();return true;
+  }
+  if(b.act.indexOf('capture-hotkey:')===0){
+    var targetAct=b.act.slice(15);
+    ssShortcutCapture=ssShortcutCapture===targetAct?'':targetAct;
+    if(typeof applyKeyMode==='function')applyKeyMode();
+    ssSettingsRepaint();return true;
+  }
+  if(b.act.indexOf('clear-hotkey:')===0){
+    ssShortcutCapture='';
+    if(typeof applyKeyMode==='function')applyKeyMode();
+    ssSend('global_hotkeys',{action:b.act.slice(13),key:''});
     ssSettingsRepaint();return true;
   }
   if(b.act==='open-shortcuts'){

@@ -2,7 +2,7 @@
    One unacknowledged request owns request.json. Coalesce ONLY unsent previews. */
 var SS_ROOT=fb.ProfilePath+'smartshuffle\\', ssState=null, ssFlight=null, ssOut=[], ssSerial=0;
 var ssSession=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2), ssPollTimer=null;
-var ssModal=false, ssDraft={x:0,y:0}, ssDraftTimer=null, ssDragging=false, ssSeenOpen=0;
+var ssModal=false, ssDraft={x:0,y:0}, ssDraftTimer=null, ssDragging=false, ssSeenOpen=0, ssSeenHotkeySeq=0;
 var ssOwnOpen={}, ssApplyId='', ssMessage='', ssError='', ssLastJSON='', ssOpenDraftPending=false;
 var ssStarted=false,ssStarting=false,ssPrevSigs=null;
 var ssDraftDue=0;
@@ -18,7 +18,7 @@ function ssStateSignatures(s){
     update:JSON.stringify(s.update||null),
     metadata:JSON.stringify(s.metadata||null),
     theme:JSON.stringify([s.theme&&s.theme.appearance,s.ui_layout_reset,s.mini_player]),
-    settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.preference_signals]),
+    settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.global_hotkeys,s.preference_signals]),
     error:JSON.stringify([s.error||'',ssError||'',ssMessage||'']),
     tagEdit:JSON.stringify(s.tag_edit||null)
   };
@@ -88,8 +88,11 @@ function ssPump(){
 }
 function ssAcceptState(s){
   if(!s||s.version!==1) return;
-  if(ssState&&s.pid&&ssState.pid!==s.pid)ssSeenOpen=0;
-  if(ssStarting)ssSeenOpen=s.ui_open||0;
+  if(ssState&&s.pid&&ssState.pid!==s.pid){ssSeenOpen=0;ssSeenHotkeySeq=0;}
+  if(ssStarting){
+    ssSeenOpen=s.ui_open||0;
+    if(s.hotkey_notice&&typeof s.hotkey_notice.seq==='number')ssSeenHotkeySeq=s.hotkey_notice.seq;
+  }
   var done=ssFlight&&s.request_id===ssFlight.id?ssFlight:null;
   if(done){
     if(!s.response||typeof s.response.ok!=='boolean')s.response={ok:false,error:'组件返回了无效的响应'};
@@ -102,7 +105,7 @@ function ssAcceptState(s){
     ssFlight=null;
   }
   var previous=ssState&&ssState.pid===s.pid?ssState:{};
-  ['dsp','mini_player','backup','shortcuts'].forEach(function(k){
+  ['dsp','mini_player','backup','shortcuts','global_hotkeys'].forEach(function(k){
     if(done&&s.response.ok===true&&s.response[k]!==undefined)s[k]=s.response[k];
     if(s[k]===undefined&&previous[k]!==undefined)s[k]=previous[k];
   });
@@ -137,6 +140,12 @@ function ssAcceptState(s){
   if(s.ui_open>ssSeenOpen){
     ssSeenOpen=s.ui_open;
     if(!ssModal&&!ssOwnOpen[s.request_id]) ssShow(false);
+  }
+  if(!ssStarting&&s.hotkey_notice&&typeof s.hotkey_notice.seq==='number'&&s.hotkey_notice.seq>ssSeenHotkeySeq){
+    ssSeenHotkeySeq=s.hotkey_notice.seq;
+    if(s.hotkey_notice.message&&typeof ssShowToast==='function'){
+      ssShowToast(String(s.hotkey_notice.message),s.hotkey_notice.level==='error'?'error':'info');
+    }
   }
   if(done&&done.op==='open'&&ssOpenDraftPending&&ssModal){
     ssOpenDraftPending=false;
@@ -187,7 +196,7 @@ function ssAcceptState(s){
 
   if(curView==='settings'&&typeof ssSettingsRepaint==='function'&&
      (scanChanged||updateChanged||settingsChanged||
-      (done&&['dsp_update','dsp_state','library_duplicates','backup_export','backup_import','open_shortcuts','update_check','update_config','update_install','scan_pause','scan_retry','personal_config','listening_stats_config','shuffle_strategy','preference_signals'].indexOf(done.op)>=0))){
+      (done&&['dsp_update','dsp_state','library_duplicates','backup_export','backup_import','open_shortcuts','global_hotkeys','update_check','update_config','update_install','scan_pause','scan_retry','personal_config','listening_stats_config','shuffle_strategy','preference_signals'].indexOf(done.op)>=0))){
     ssSettingsRepaint();
   }
   var needMain=false,needMainScrollOnly=false;

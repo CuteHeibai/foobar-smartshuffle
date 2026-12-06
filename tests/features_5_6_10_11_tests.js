@@ -522,3 +522,94 @@ test('mini-player seek progress repaint covers full rail and hover knob at 100%-
             `hover repaint must cover expanded seek rail top ${hotTop} at ${dpi} DPI`);
     }
 });
+
+test('global hotkeys settings UI supports toggle, rebinding to Ctrl+L, clearing, conflict display, and hotkey_notice toast', () => {
+    const initialHotkeys = {
+        enabled: true,
+        bindings: {
+            favorite: 'Ctrl+Alt+L',
+            later: '',
+            play_pause: '',
+            next: '',
+            previous: '',
+            shuffle_strategy: ''
+        },
+        actions: [
+            { id: 'favorite', label: '收藏或取消收藏当前曲', key: 'Ctrl+Alt+L', registered: true, error: '' },
+            { id: 'later', label: '加入或移出稍后听', key: '', registered: false, error: '' },
+            { id: 'play_pause', label: '播放 / 暂停', key: '', registered: false, error: '' },
+            { id: 'next', label: '下一首', key: '', registered: false, error: '' },
+            { id: 'previous', label: '上一首', key: '', registered: false, error: '' },
+            { id: 'shuffle_strategy', label: '切换整轮 / 自由偏好', key: '', registered: false, error: '' }
+        ]
+    };
+    const host = createHost({
+        height: 1500, track, playing: true,
+        state: { global_hotkeys: initialHotkeys }
+    });
+    const c = host.context;
+    section(host, /^快捷键$/);
+    host.expectText(/^后台全局快捷键$/);
+    host.expectText(/^Ctrl\+Alt\+L$/);
+
+    // Click key pill for favorite -> enters capture mode with DLGC_WANTALLKEYS
+    const pill = c.HB_SETTINGS.find(b => b.act === 'capture-hotkey:favorite');
+    assert.ok(pill, 'favorite global hotkey pill hitbox exists');
+    host.click((pill.x0 + pill.x1) / 2, (pill.y0 + pill.y1) / 2);
+    assert.equal(c.ssShortcutCapture, 'favorite', 'capture mode targets favorite');
+    assert.equal(host.window.DlgCode, 4, 'capture mode requests DLGC_WANTALLKEYS');
+    host.expectText(/请按下快捷键/);
+
+    // Press Ctrl+L while capturing -> sends global_hotkeys (NOT foreground personal_set)
+    const fromCapture = host.writes.length;
+    host.key(76, 17);
+    assert.ok(!host.writes.slice(fromCapture).some(r => r.op === 'personal_set'), 'capture intercepts Ctrl+L before foreground favorite');
+    const rebind = host.request('global_hotkeys', fromCapture);
+    assert.equal(rebind.action, 'favorite');
+    assert.equal(rebind.key, 'Ctrl+L');
+    assert.equal(c.ssShortcutCapture, '', 'capture mode exits after combo is recorded');
+
+    const conflictHotkeys = JSON.parse(JSON.stringify(initialHotkeys));
+    conflictHotkeys.bindings.favorite = 'Ctrl+L';
+    conflictHotkeys.actions[0] = { id: 'favorite', label: '收藏或取消收藏当前曲', key: 'Ctrl+L', registered: false, error: '快捷键已被其他程序占用' };
+    host.reply(rebind, { ok: true, global_hotkeys: conflictHotkeys });
+    host.expectText(/^Ctrl\+L$/);
+    host.expectText(/快捷键已被其他程序占用/);
+
+    // Enter capture and press Esc -> cancels capture without leaving settings view
+    const pill2 = c.HB_SETTINGS.find(b => b.act === 'capture-hotkey:later');
+    assert.ok(pill2, 'later global hotkey pill hitbox exists');
+    host.click((pill2.x0 + pill2.x1) / 2, (pill2.y0 + pill2.y1) / 2);
+    assert.equal(c.ssShortcutCapture, 'later');
+    host.key(27);
+    assert.equal(c.ssShortcutCapture, '');
+    assert.equal(c.view, 'settings', 'Esc cancels hotkey capture without exiting settings');
+
+    // Clear binding button sends key: ''
+    const clearBtn = c.HB_SETTINGS.find(b => b.act === 'clear-hotkey:favorite');
+    assert.ok(clearBtn, 'clear hotkey button exists for bound action');
+    const fromClear = host.writes.length;
+    host.click((clearBtn.x0 + clearBtn.x1) / 2, (clearBtn.y0 + clearBtn.y1) / 2);
+    const clearReq = host.request('global_hotkeys', fromClear);
+    assert.equal(clearReq.action, 'favorite');
+    assert.equal(clearReq.key, '');
+    host.reply(clearReq, { ok: true, global_hotkeys: initialHotkeys });
+
+    // Master switch toggles global hotkeys off
+    const toggleHit = c.HB_SETTINGS.find(b => b.act === 'toggle-global-hotkeys');
+    assert.ok(toggleHit, 'global hotkeys master switch hitbox exists');
+    const fromToggle = host.writes.length;
+    host.click((toggleHit.x0 + toggleHit.x1) / 2, (toggleHit.y0 + toggleHit.y1) / 2);
+    const toggleReq = host.request('global_hotkeys', fromToggle);
+    assert.equal(toggleReq.enabled, false);
+    host.reply(toggleReq, { ok: true, global_hotkeys: { ...initialHotkeys, enabled: false } });
+
+    // Receiving hotkey_notice triggers a toast once per seq
+    host.publish({ hotkey_notice: { seq: 1, action: 'favorite', message: '已收藏', level: 'info' } });
+    host.expectText(/^已收藏$/);
+    host.advance(2400);
+    assert.ok(!host.labelBox(/^已收藏$/));
+    // Re-publishing same seq must not re-show the toast
+    host.publish({ hotkey_notice: { seq: 1, action: 'favorite', message: '已收藏', level: 'info' } });
+    assert.ok(!host.labelBox(/^已收藏$/));
+});

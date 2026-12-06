@@ -20,6 +20,7 @@
 #include "backup_manager.hpp"
 #include "mini_player.hpp"
 #include "async_writer.hpp"
+#include "hotkeys.hpp"
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -208,6 +209,10 @@ public:
     native_ss::io::AsyncWriter asyncWriter;
     ss::PersonalStore personal;
     native_ss::mini_player::Controller miniPlayer;
+    native_ss::hotkeys::Config hotkeyConfig=native_ss::hotkeys::default_config();
+    native_ss::hotkeys::GlobalHotkeys globalHotkeys;
+    uint64_t hotkeyNoticeSeq=0;
+    json hotkeyNotice=nullptr;
     std::shared_ptr<std::atomic_bool> alive=std::make_shared<std::atomic_bool>(true);
     json tagEdit=nullptr;
     std::string lastBackupAt,lastBackupPath,lastRestoreAt;
@@ -238,6 +243,7 @@ public:
         sigListening=signal_enabled("listening");
         themeAppearance=j.value("appearance",std::string("light"))=="dark"?"dark":"light";
         uiLayoutReset=j.value("layout_reset",uint64_t(0));
+        hotkeyConfig=native_ss::hotkeys::load_config(j);
         if(!loadBackupStatus)return; // A restore keeps the local export timestamp and destination.
         const auto backup=j.find("backup");
         auto status=[&](const char* key)->std::string{
@@ -389,10 +395,13 @@ public:
             }
             changed=true;publish();
         });
+        globalHotkeys.set_callback([this](const std::string& action){trigger_global_hotkey(action);});
+        globalHotkeys.apply(hotkeyConfig);
         publish(true);
     }
     ~Engine(){
         alive->store(false);
+        globalHotkeys.shutdown();
         coverAbort.abort();
         if(miniPlayer.enabled())try{miniPlayer.apply(core_api::get_main_window(),false,{});}
         catch(const std::exception& e){console::print(e.what());}
@@ -724,7 +733,8 @@ public:
             {"preference_signals",{{"favorites",sigFavorites},{"listening",sigListening}}},{"source",source},
             {"return_source",returnSource},{"return_source_name",returnSourceName},{"rounds",rounds},
             {"temporary_sources",temporarySources},{"layout_reset",uiLayoutReset},{"recent",recent},
-            {"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance}};
+            {"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance},
+            {"global_hotkeys",native_ss::hotkeys::save_config(hotkeyConfig)}};
     }
     void save(bool strict=false){
         if(profileBlocked||!storeReady)return;
@@ -844,6 +854,8 @@ public:
         j["personal"]["resume_later"]=personal.contains("later",target);
         j["mini_player"]=miniPlayer.snapshot();
         j["shortcuts"]=shortcut_list();
+        j["global_hotkeys"]=globalHotkeys.snapshot();
+        if(!hotkeyNotice.is_null())j["hotkey_notice"]=hotkeyNotice;
         j["tag_edit"]=tagEdit;
         j["backup"]=backup_status();
         try{j["dsp"]=native_ss::dsp_panel::query_state();}catch(...){j["dsp"]=native_ss::dsp_panel::describe({},{});}
@@ -1646,6 +1658,46 @@ public:
         refresh();remove_owned_queue();rebuild();
         lyrics->set_light(themeAppearance=="light");
         if(edition=="full"){native_ss::set_settings_dark_mode(themeAppearance=="dark");apply_native_appearance();}
+        globalHotkeys.apply(hotkeyConfig);
+    }
+    void emit_hotkey_notice(const std::string& action,const std::string& message,const char* level="info"){
+        hotkeyNotice={{"seq",++hotkeyNoticeSeq},{"action",action},{"message",message},{"level",level}};
+        changed=true;
+    }
+    void trigger_global_hotkey(const std::string& action){
+        if(quitting||dispatchBusy)return;
+        try{
+            if(action=="favorite"||action=="later"){
+                if(profileBlocked){emit_hotkey_notice(action,"请先恢复个人配置","error");publish();return;}
+                if(edition!="full"||!native_ss::personal_library_enabled()){
+                    emit_hotkey_notice(action,"请先在「设置 → 个人与统计」中启用收藏和稍后听","error");
+                    publish();return;
+                }
+                const auto id=current_personal_id();
+                if(id.empty()){emit_hotkey_notice(action,"当前没有可操作的曲目","error");publish();return;}
+                const char* kind=action=="favorite"?"favorites":"later";
+                const bool targetValue=!personal.contains(kind,id);
+                dispatch({{"version",1},{"op","personal_set"},{"kind",kind},{"tracks",{id}},{"value",targetValue}});
+                save_personal(true);save();
+                emit_hotkey_notice(action,action=="favorite"?(targetValue?"已收藏":"已取消收藏"):(targetValue?"已加入稍后听":"已移出稍后听"));
+                publish();return;
+            }
+            if(action=="shuffle_strategy"){
+                if(profileBlocked)return;
+                const std::string nextStrat=shuffleStrategy=="round"?"free":"round";
+                dispatch({{"version",1},{"op","shuffle_strategy"},{"strategy",nextStrat}});
+                emit_hotkey_notice(action,nextStrat=="free"?"已切换为自由随机":"已切换为整轮随机");
+                publish();return;
+            }
+            if(action=="play_pause"||action=="next"||action=="previous"){
+                using native_ss::Transport;
+                auto t=action=="play_pause"?Transport::play_pause:action=="next"?Transport::next:Transport::previous;
+                transport(t);publish();return;
+            }
+        }catch(const std::exception& e){
+            emit_hotkey_notice(action,e.what(),"error");
+            publish();
+        }
     }
     void require_readable_profile() const {
         if(profileBlocked||!storeReady||!personalReady)throw std::runtime_error("配置文件无法读取，请选择覆盖恢复");
@@ -1840,6 +1892,31 @@ public:
         else if(op=="open_shortcuts"||op=="keyboard_shortcuts"){
             ui_control::get()->show_preferences(preferences_page::guid_keyboard_shortcuts);
         }
+        else if(op=="global_hotkeys"){
+            auto next=hotkeyConfig;
+            if(req.value("reset",false))next=native_ss::hotkeys::default_config();
+            if(req.contains("enabled")&&req["enabled"].is_boolean())next.enabled=req["enabled"].get<bool>();
+            auto apply_binding=[&](const std::string& action,const std::string& raw){
+                if(!native_ss::hotkeys::is_known_action(action))throw std::runtime_error("未知快捷键动作");
+                auto parsed=native_ss::hotkeys::parse_hotkey(raw);
+                if(!parsed)throw std::runtime_error("快捷键格式无效，请使用 Ctrl / Alt / Win 组合键或功能键");
+                next.bindings[action]=native_ss::hotkeys::format_hotkey(*parsed);
+            };
+            if(req.contains("action")&&req["action"].is_string()){
+                apply_binding(req["action"].get<std::string>(),req.value("key",std::string{}));
+            }
+            if(req.contains("bindings")&&req["bindings"].is_object()){
+                for(const auto& [k,v]:req["bindings"].items()){
+                    if(v.is_string())apply_binding(k,v.get<std::string>());
+                }
+            }
+            hotkeyConfig=std::move(next);
+            globalHotkeys.apply(hotkeyConfig);
+            hotkeyConfig=globalHotkeys.config();
+            save(true);
+            response["global_hotkeys"]=globalHotkeys.snapshot();
+            changed=true;
+        }
         else if(op=="mini_player"){
             const auto options=native_ss::mini_player::parse_request(req);
             miniPlayer.apply(core_api::get_main_window(),options.enabled,options.pin);
@@ -1910,7 +1987,7 @@ public:
                 profileBlocked=false;
                 lastRestoreAt=response.at("restored_at");
             }
-            save(true);publish(true);
+            save(true);publish();
         }
         else if(op=="listening_stats"){response["stats"]=stats_query(req);}
         else if(op=="listening_stats_config"){
