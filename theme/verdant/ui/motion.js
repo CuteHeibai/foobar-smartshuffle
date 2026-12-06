@@ -9,7 +9,7 @@ function ssDropTransition(){
   if(ssTransImg&&typeof ssTransImg.Dispose==='function')try{ssTransImg.Dispose();}catch(e){}
   ssTransImg=null;ssTransRect=null;ssFadeStart=0;ssTransDirty=false;
 }
-function ssDropSceneImage(){ssDropTransition();if(typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();ssDropPopupImage();if(ssSceneImage)try{ssSceneImage.Dispose();}catch(e){}ssSceneImage=null;ssPopupRestore=false;ssHoverPainted=null;ssHoverDirty=false;ssInteractionPainted=[];ssInteractionDamage=[];}
+function ssDropSceneImage(){ssDropTransition();if(typeof ssDropClosingPopup==='function')ssDropClosingPopup();if(typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();ssDropPopupImage();if(ssSceneImage)try{ssSceneImage.Dispose();}catch(e){}ssSceneImage=null;ssPopupRestore=false;ssHoverPainted=null;ssHoverDirty=false;ssInteractionPainted=[];ssInteractionDamage=[];}
 function ssBeginScene(){
   if(!ssSceneImage||ssSceneW!==W||ssSceneH!==H){ssDropSceneImage();ssSceneImage=gdi.CreateImage(Math.max(1,W),Math.max(1,H));ssSceneW=W;ssSceneH=H;}
   ssQuietRows=true;var g=ssSceneImage.GetGraphics();g.SetSmoothingMode(2);g.SetInterpolationMode(5);return g;
@@ -27,6 +27,8 @@ function ssDrawOverlayBackdrop(gr){
   if(fsMode)drawFullscreen(gr);else ssDrawBase(gr);
 }
 function ssPaintPopup(gr){
+  var localRect=typeof ssPopupDirtyRect!=='undefined'?ssPopupDirtyRect:null;
+  if(typeof ssPopupDirtyRect!=='undefined')ssPopupDirtyRect=null;
   if(fsMode){
     ssDrawOverlayBackdrop(gr);
     ssDrawPopup(gr);
@@ -41,9 +43,22 @@ function ssPaintPopup(gr){
     }
   }
   gr.DrawImage(ssPopupImage,0,0,W,H,0,0,W,H);
-  drawTitleBar(gr);ssDrawContextTargets(gr);
+  if(!localRect||localRect.y<TBH)drawTitleBar(gr);
+  ssDrawContextTargets(gr);
   ssDrawPopup(gr);
   if(rightTab==='lyrics')ssSyncLyricPanel();
+}
+function ssPaintClosingPopup(gr){
+  if(typeof ssPopupClosing==='undefined'||!ssPopupClosing||!ssPopupClosing.img||!ssPopupClosing.rect)return false;
+  if(fsMode||ssPopup||ssModal||!ssSceneImage||ssSceneW!==W||ssSceneH!==H||ssHasOtherPendingDamage())return false;
+  var c=ssPopupClosing,r=c.rect,t=Math.max(0,Math.min(1,c.t));
+  gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);
+  if(typeof ssPaintInteractions==='function')ssPaintInteractions(gr,true);
+  var sc=0.96+0.04*t,dw=Math.max(1,Math.round(r.w*sc)),dh=Math.max(1,Math.round(r.h*sc));
+  var dx=Math.round(r.x+(r.w-dw)/2),dy=Math.round(r.y+(r.h-dh)/2);
+  var alpha=Math.max(0,Math.min(255,Math.round(255*t)));
+  if(alpha>2&&gr&&typeof gr.DrawImage==='function')gr.DrawImage(c.img,dx,dy,dw,dh,0,0,r.w,r.h,0,alpha);
+  return true;
 }
 function ssDropModalImage(){if(ssModalImage){try{ssModalImage.Dispose();}catch(e){}}ssModalImage=null;if(ssPreferenceImage)try{ssPreferenceImage.Dispose();}catch(e){}ssPreferenceImage=null;ssPreferenceKey='';ssTrail=[];if(ssPreferenceFrame)window.ClearTimeout(ssPreferenceFrame);ssPreferenceFrame=0;ssPreferencePartial=false;if(ssModalFadeTimer){try{window.ClearTimeout(ssModalFadeTimer);}catch(e){}ssModalFadeTimer=0;}ssModalOpenAt=0;}
 function ssRepaintPreference(){

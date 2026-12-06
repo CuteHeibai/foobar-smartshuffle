@@ -167,4 +167,66 @@ test('page transition composites offscreen bitmaps with 240ms slide+fade without
   assert.strictEqual(rowInvalidations, 0, 'transition never invalidates row rasters');
 });
 
+test('popup open (120ms), hover (80ms local rect, 0 repaintAll), and close (80ms) animate via ssAnim', () => {
+  const h = makeHarness();
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/menus.js'), 'utf8'), h.c, { filename: 'menus.js' });
+  h.c.W = 1200; h.c.H = 800; h.c.TBH = 40; h.c.UISCALE = 1; h.c.mx = -1; h.c.my = -1;
+  h.c.R = { barY: 720, libraryScales: { nav: 1 } };
+  h.c.FONT = { pl: { Size: 13 }, plSub: { Size: 11 }, card: { Size: 14 } };
+  h.c.COL = {
+    popup: 0xFF202020, line: 0xFF333333, shadow: 0x40000000, text: 0xFFFFFFFF, text2: 0xFFCCCCCC,
+    text3: 0xFF777777, green: 0xFF0A84FF, rowHover: 0x28FFFFFF, rowActive: 0x380A84FF, dangerHover: 0xFFFF453A
+  };
+  h.c.ssAlpha = (c, a) => ((a & 255) << 24) | (c & 0xFFFFFF);
+  h.c.ssMeasureText = (g, s) => String(s).length * 8;
+  h.c.ssFillContinuousRect = () => {};
+  h.c.ssStrokeContinuousRect = () => {};
+  h.c.tL = () => {}; h.c.tC = () => {}; h.c.drawIcon = () => {};
+  h.c.applyKeyMode = () => {}; h.c.ssDropPopupImage = () => {};
+  h.c.inRect = (x, y, b) => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
+  h.c.hit = (arr, x, y) => arr.find(b => h.c.inRect(x, y, b)) || null;
+  const imgGraphics = () => ({
+    SetSmoothingMode() {}, FillSolidRect() {}, DrawLine() {}, DrawImage() {}
+  });
+  let disposed = 0;
+  h.c.gdi = {
+    CreateImage: (w, ht) => ({ Width: w, Height: ht, GetGraphics: imgGraphics, ReleaseGraphics() {}, Dispose() { disposed++; } })
+  };
+  h.c.ssSceneImage = { Width: 1200, Height: 800 };
+  const items = [{ label: '播放' }, { label: '收藏' }, { label: '属性' }];
+  h.c.ssShowPopup(items, 200, 160, '', false, 'context');
+  assert.strictEqual(h.c.ssPopupOpenT, 0, 'open starts at t=0');
+  const draws = [];
+  const gr = { SetSmoothingMode() {}, FillSolidRect() {}, DrawLine() {}, DrawImage(img, dx, dy, dw, dh, sx, sy, sw, sh, ang, alpha) { draws.push({ dx, dy, dw, dh, sw, sh, alpha }); } };
+  h.c.ssDrawPopup(gr);
+  h.step(60); // halfway through 120ms open
+  assert.ok(h.c.ssPopupOpenT > 0.2 && h.c.ssPopupOpenT < 0.99, 'open eases over 120ms');
+  draws.length = 0;
+  h.c.ssDrawPopup(gr);
+  assert.ok(draws.length === 1 && draws[0].dw < draws[0].sw && draws[0].alpha > 0 && draws[0].alpha < 255, 'open scales 0.96->1 and fades 0->255');
+  h.step(40); h.step(40); h.step(40); // finish 120ms open
+  assert.strictEqual(h.c.ssPopupOpenT, 1);
+  // Hover move within same level must NOT trigger repaintAll()
+  h.repaints.all = 0;
+  h.repaints.rects.length = 0;
+  const row1 = h.c.SS_MENU_HB[1];
+  h.c.ssPopupMove(row1.x0 + 10, row1.y0 + 10);
+  assert.strictEqual(h.repaints.all, 0, 'popup hover never calls repaintAll');
+  h.step(40);
+  assert.ok(h.repaints.rects.length > 0, 'popup hover uses localized RepaintRect');
+  assert.strictEqual(h.repaints.all, 0);
+  h.step(40); h.step(20);
+  // Close runs 80ms animation and disposes snapshot
+  h.repaints.all = 0;
+  const disposedBefore = disposed;
+  h.c.ssClosePopup();
+  assert.strictEqual(h.c.ssPopup, null, 'ssPopup clears immediately on close');
+  assert.ok(h.c.ssPopupClosing !== null, 'closing snapshot captured');
+  h.step(40);
+  assert.ok(h.c.ssPopupClosing && h.c.ssPopupClosing.t > 0 && h.c.ssPopupClosing.t < 1, 'close animates over 80ms');
+  h.step(40); h.step(20);
+  assert.strictEqual(h.c.ssPopupClosing, null, 'closing snapshot cleared after 80ms');
+  assert.ok(disposed > disposedBefore, 'closing snapshot bitmap disposed');
+});
+
 console.log(`${passed} animation layer checks passed`);

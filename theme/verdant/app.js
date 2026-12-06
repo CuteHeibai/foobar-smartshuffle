@@ -303,6 +303,7 @@ function ssPaintFrame(gr){
   if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   var hasTrackInfo=typeof ssTrackInfo!=='undefined'&&!!ssTrackInfo;
   if(!hasTrackInfo&&typeof ssPaintSettingsDamage==='function'&&ssPaintSettingsDamage(gr))return true;
+  if(!hasTrackInfo&&typeof ssPaintClosingPopup==='function'&&ssPaintClosingPopup(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintTransitionDamage==='function'&&ssPaintTransitionDamage(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
   if(!hasTrackInfo&&ssPaintMeterDamage(gr))return true;

@@ -1,6 +1,50 @@
 ﻿/* Dark in-panel menus retain the original SDK command tree, including plugin commands. */
 var ssPopup=null,SS_MENU_HB=[],ssPopupHover='',ssPopupSerial=0,ssMenuPollTimer=0,ssMenuLeaveTimer=0,ssPopupAnimTimer=0;
-function ssStopPopupAnim(){if(ssPopupAnimTimer){try{window.ClearTimeout(ssPopupAnimTimer);}catch(e){}ssPopupAnimTimer=0;}}
+var ssPopupOpenT=1,ssPopupClosing=null,ssPopupDirtyRect=null;
+function ssStopPopupAnim(){
+  if(ssPopupAnimTimer){try{window.ClearTimeout(ssPopupAnimTimer);}catch(e){}ssPopupAnimTimer=0;}
+  if(typeof ssAnimUnregister==='function'){
+    ssAnimUnregister('popup:open');
+    for(var d=0;d<6;d++)ssAnimUnregister('popup:hover:'+d);
+  }
+}
+function ssDropClosingPopup(){
+  if(typeof ssAnimUnregister==='function')ssAnimUnregister('popup:close');
+  if(ssPopupClosing&&ssPopupClosing.img&&typeof ssPopupClosing.img.Dispose==='function'){
+    try{ssPopupClosing.img.Dispose();}catch(e){}
+  }
+  ssPopupClosing=null;
+}
+function ssPaddedPopupRect(rect){
+  if(!rect||rect.w<=0||rect.h<=0)return null;
+  var pad=SS_SUBMENU_EDGE+4;
+  var x=Math.max(0,Math.floor(rect.x)-pad),y=Math.max(0,Math.floor(rect.y)-pad);
+  var r=Math.min(W,Math.ceil(rect.x+rect.w)+pad),b=Math.min(H,Math.ceil(rect.y+rect.h)+pad);
+  return (r>x&&b>y)?{x:x,y:y,w:r-x,h:b-y}:null;
+}
+function ssPopupUnionRect(){
+  if(!ssPopup||!ssPopup.levels)return null;
+  var u=null,first=ssPopupFirstVisible();
+  for(var d=first;d<ssPopup.levels.length;d++){
+    var pr=ssPaddedPopupRect(ssPopup.levels[d].rect);
+    if(!pr)continue;
+    if(!u)u={x:pr.x,y:pr.y,w:pr.w,h:pr.h};
+    else{
+      var right=Math.max(u.x+u.w,pr.x+pr.w),bottom=Math.max(u.y+u.h,pr.y+pr.h);
+      u.x=Math.min(u.x,pr.x);u.y=Math.min(u.y,pr.y);u.w=right-u.x;u.h=bottom-u.y;
+    }
+  }
+  return u;
+}
+function ssRepaintPopupRect(rect){
+  var pr=rect&&rect.w>0&&rect.h>0?ssPaddedPopupRect(rect):ssPopupUnionRect();
+  if(!pr||typeof window==='undefined'||typeof window.RepaintRect!=='function'){
+    if(typeof repaintAll==='function')repaintAll();
+    return;
+  }
+  ssPopupDirtyRect=pr;
+  window.RepaintRect(pr.x,pr.y,pr.w,pr.h,false);
+}
 function ssSchedulePopupAnim(){
   if(ssPopupAnimTimer||!ssPopup||(typeof ssReducedMotion!=='undefined'&&ssReducedMotion))return;
   ssPopupAnimTimer=window.SetTimeout(function(){ssPopupAnimTimer=0;if(ssPopup)repaintAll();},16);
@@ -10,15 +54,57 @@ function ssMenuLeave(){
   // Menus close by click or Escape, never by pointer travel.
 }
 function ssShowPopup(items,x,y,token,nativeMenu,kind,anchor,below){
-  ssMenuKeepOpen();ssStopPopupAnim();
+  ssMenuKeepOpen();ssStopPopupAnim();ssDropClosingPopup();ssPopupDirtyRect=null;
   if(typeof ssDropPopupImage==='function')ssDropPopupImage();
   var now=Date.now();
   ssPopupRestore=false;ssPopup={serial:++ssPopupSerial,x:x,y:y,token:token||'',nativeMenu:!!nativeMenu,kind:kind,openedAt:now,
-    anchor:anchor,below:!!below,context:kind==='context',clickSubmenus:kind==='playback',levels:[{items:items,scroll:0,selected:-1,openedAt:now}]};
+    anchor:anchor,below:!!below,context:kind==='context',clickSubmenus:kind==='playback',levels:[{items:items,scroll:0,selected:-1,hover:-1,prevHover:-1,hoverT:1,openedAt:now}]};
+  var animOn=typeof ssAnimEase==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled();
+  ssPopupOpenT=animOn?0:1;
   applyKeyMode();repaintAll();
+  if(animOn){
+    ssAnimEase('popup:open',1,120,{from:0,onUpdate:function(v){
+      ssPopupOpenT=v;if(ssPopup)ssRepaintPopupRect(ssPopupUnionRect());
+    },onDone:function(){
+      ssPopupOpenT=1;if(ssPopup)ssRepaintPopupRect(ssPopupUnionRect());
+    }});
+  }
 }
 function ssStopMenuPoll(){if(ssMenuPollTimer)window.ClearInterval(ssMenuPollTimer);ssMenuPollTimer=0;}
-function ssClosePopup(){ssMenuKeepOpen();ssStopMenuPoll();ssStopPopupAnim();ssPopup=null;SS_MENU_HB=[];ssPopupRestore=!fsMode&&!!ssSceneImage;if(typeof ssDropPopupImage==='function')ssDropPopupImage();applyKeyMode();repaintAll();}
+function ssClosePopup(){
+  ssMenuKeepOpen();ssStopMenuPoll();ssStopPopupAnim();ssPopupDirtyRect=null;
+  var animClose=ssPopup&&!fsMode&&typeof ssSceneImage!=='undefined'&&ssSceneImage&&
+    typeof ssAnimEase==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled()&&
+    typeof gdi!=='undefined'&&gdi&&typeof gdi.CreateImage==='function';
+  var closeRect=animClose?ssPopupUnionRect():null;
+  if(animClose&&closeRect&&closeRect.w>0&&closeRect.h>0){
+    try{
+      var img=gdi.CreateImage(closeRect.w,closeRect.h),cg=img.GetGraphics();
+      if(cg&&typeof cg.SetSmoothingMode==='function')cg.SetSmoothingMode(2);
+      ssPopupOpenT=1;
+      ssDrawPopup(cg,closeRect.x,closeRect.y);
+      img.ReleaseGraphics(cg);
+      ssDropClosingPopup();
+      ssPopupClosing={img:img,rect:closeRect,t:1};
+    }catch(e){ssDropClosingPopup();}
+  }else ssDropClosingPopup();
+  ssPopup=null;SS_MENU_HB=[];ssPopupOpenT=1;
+  ssPopupRestore=!fsMode&&!!ssSceneImage&&!ssPopupClosing;
+  if(typeof ssDropPopupImage==='function')ssDropPopupImage();
+  applyKeyMode();
+  if(ssPopupClosing){
+    var cr=ssPopupClosing.rect;
+    ssAnimEase('popup:close',0,80,{from:1,zone:'rect',rect:cr,onUpdate:function(v){
+      if(ssPopupClosing)ssPopupClosing.t=v;
+    },onDone:function(){
+      ssDropClosingPopup();
+      if(!ssPopup&&(typeof ssModal==='undefined'||!ssModal)&&!fsMode&&ssSceneImage&&typeof window.RepaintRect==='function'){
+        ssPopupRestore=true;window.RepaintRect(cr.x,cr.y,cr.w,cr.h,false);
+      }
+    }});
+    if(typeof window.RepaintRect==='function')window.RepaintRect(cr.x,cr.y,cr.w,cr.h,false);
+  }else repaintAll();
+}
 function ssSetContextTargets(rows){
   if(ssPopup)ssPopup.targets={w:W,h:H,rows:rows};
 }
@@ -199,8 +285,10 @@ function ssDrawContextScroll(gr,x,y,width,height,depth,step){
   }
   SS_MENU_HB.push({x0:x,y0:y,x1:x+width,y1:y+height,depth:depth,step:step});
 }
-function ssDrawPopup(gr){
-  SS_MENU_HB=[];if(!ssPopup)return;
+function ssDrawPopup(gr,ox,oy){
+  var offX=ox||0,offY=oy||0,recording=!ox&&!oy;
+  if(recording)SS_MENU_HB=[];
+  if(!ssPopup)return;
   var previous=null,context=ssPopup.context,playback=ssPopup.clickSubmenus,scale=Math.max(1,UISCALE);
   var winScale=(typeof R!=='undefined'&&R&&R.libraryScales&&R.libraryScales.nav)?R.libraryScales.nav:1;
   // Keep menu typography proportional to desktop UI: gentle scale on large monitors without giant 18px rows.
@@ -216,6 +304,7 @@ function ssDrawPopup(gr){
   var widths=ssPopup.levels.map(function(level,d){return ssPopupMenuWidth(gr,level,d?childRow:rootRow,uiScale,style,d>0);});
   var first=ssPopupFirstVisible();
   var contentBottom=context&&typeof R!=='undefined'&&R.barY>TBH+80?R.barY:H;
+  var openT=recording&&ssPopupOpenT<1?Math.max(0,Math.min(1,ssPopupOpenT)):1;
   for(var d=first;d<ssPopup.levels.length;d++){
     var secondary=d>0,rh=secondary?childRow:rootRow,pad=Math.round(7*menuScale),inset=Math.round(13*menuScale),separator=Math.round(11*menuScale);
     var edge=secondary?SS_SUBMENU_EDGE:8,topBound=TBH+(secondary?SS_SUBMENU_EDGE:4);
@@ -242,59 +331,102 @@ function ssDrawPopup(gr){
     else if(context&&!d){x+=4;y+=4;if(y+height>limit)y=ssPopup.y-height-4;}
     if(!d&&context&&x+width>W-edge)x=ssPopup.x-width-4;
     x=Math.round(Math.max(edge,Math.min(x,W-width-edge)));y=Math.round(Math.max(topBound,Math.min(y,limit-height)));
-    // Open instantaneously at exact pixel coordinates (no sub-pixel/vertical text glide jitter).
-    var drawX=x,drawY=y;
+    var drawX=x-offX,drawY=y-offY;
     level.max=Math.max(0,total+header-height+scrollBand*2);level.scroll=Math.max(0,Math.min(level.scroll,level.max));level.rect={x:x,y:y,w:width,h:height};
     level.rowHeight=rh;level.offsets=offsets;level.visibleHeight=height-2*(pad+scrollBand)-header;
     var rItem=typeof ssRad==='function'?ssRad('sm'):6;
-    ssDrawSubmenuSurface(gr,drawX,drawY,width,height);
+    // Animate open via offscreen bitmap (alpha 0->1, scale 0.96->1) so glyphs never twitch on subpixels.
+    var animImg=null,tgr=gr,aMargin=SS_SUBMENU_EDGE;
+    if(openT<1&&typeof gdi!=='undefined'&&gdi&&typeof gdi.CreateImage==='function'){
+      try{
+        animImg=gdi.CreateImage(width+aMargin*2,height+aMargin*2);
+        tgr=animImg.GetGraphics();
+        if(tgr&&typeof tgr.SetSmoothingMode==='function')tgr.SetSmoothingMode(2);
+        drawX=aMargin;drawY=aMargin;
+      }catch(e){animImg=null;tgr=gr;drawX=x-offX;drawY=y-offY;}
+    }
+    ssDrawSubmenuSurface(tgr,drawX,drawY,width,height);
     if(level.drill){
       var backY=drawY+pad;
-      if(mx>=x&&mx<x+width&&my>=y+pad&&my<y+pad+rh)ssFillContinuousRect(gr,drawX+5,backY,width-10,rh,rItem,rItem,COL.rowHover);
-      ssDrawContextChevron(gr,drawX+inset+4,Math.round(backY+rh/2),-1,COL.text,1.15*menuScale);
-      tL(gr,level.title,style.primary,COL.text,drawX+inset+16,backY,width-2*inset-16,rh);
-      gr.FillSolidRect(drawX+inset,backY+rh+2,width-inset*2,1,COL.line);
-      SS_MENU_HB.push({x0:x,y0:y+pad,x1:x+width,y1:y+pad+rh,depth:d,back:true});
+      if(mx>=x&&mx<x+width&&my>=y+pad&&my<y+pad+rh)ssFillContinuousRect(tgr,drawX+5,backY,width-10,rh,rItem,rItem,COL.rowHover);
+      ssDrawContextChevron(tgr,drawX+inset+4,Math.round(backY+rh/2),-1,COL.text,1.15*menuScale);
+      tL(tgr,level.title,style.primary,COL.text,drawX+inset+16,backY,width-2*inset-16,rh);
+      tgr.FillSolidRect(drawX+inset,backY+rh+2,width-inset*2,1,COL.line);
+      if(recording)SS_MENU_HB.push({x0:x,y0:y+pad,x1:x+width,y1:y+pad+rh,depth:d,back:true});
     }
     var top=drawY+pad+header+scrollBand,bottom=drawY+height-pad-scrollBand,rowY=top-level.scroll,anchor=y;
+    var hoverT=level.hoverT===undefined?1:level.hoverT;
+    var baseHoverA=(COL.rowHover>>>24)&255;
     for(i=0;i<items.length;i++){
       var it=items[i],ih=ssPopupItemHeight(it,rh,separator);
       if(rowY>=top&&rowY+ih<=bottom){
-        if(it.separator)gr.FillSolidRect(drawX+inset,rowY+Math.floor(ih/2),width-2*inset,1,COL.line);
-        else if(it.heading)tL(gr,ssMenuLabel(it.label),FONT.plSub,COL.text2,drawX+inset,rowY,width-inset*2,ih);
+        if(it.separator)tgr.FillSolidRect(drawX+inset,rowY+Math.floor(ih/2),width-2*inset,1,COL.line);
+        else if(it.heading)tL(tgr,ssMenuLabel(it.label),FONT.plSub,COL.text2,drawX+inset,rowY,width-inset*2,ih);
         else{
           var current=playback&&it.checked;
-          if(!it.disabled&&(current||level.selected===i||level.hover===i))
-            ssFillContinuousRect(gr,drawX+4,rowY,width-8,ih,rItem,rItem,current?COL.rowActive:COL.rowHover);
+          var isHot=!it.disabled&&(level.selected===i||level.hover===i);
+          var isPrev=!it.disabled&&!isHot&&level.prevHover===i&&hoverT<1;
+          if(current)ssFillContinuousRect(tgr,drawX+4,rowY,width-8,ih,rItem,rItem,COL.rowActive);
+          else if(isHot){
+            var hCol=(hoverT<1&&typeof ssAlpha==='function')?ssAlpha(COL.rowHover,Math.max(1,Math.round(baseHoverA*hoverT))):COL.rowHover;
+            ssFillContinuousRect(tgr,drawX+4,rowY,width-8,ih,rItem,rItem,hCol);
+          }else if(isPrev&&typeof ssAlpha==='function'){
+            var pA=Math.round(baseHoverA*(1-hoverT));
+            if(pA>1)ssFillContinuousRect(tgr,drawX+4,rowY,width-8,ih,rItem,rItem,ssAlpha(COL.rowHover,pA));
+          }
           var color=it.disabled?COL.text3:it.danger?COL.dangerHover:current?COL.green:COL.text;
-          if(it.icon)drawIcon(gr,it.icon,it.disabled?COL.text3:current?COL.green:COL.text2,drawX+inset,rowY,iconSize,ih,iconSize);
+          if(it.icon)drawIcon(tgr,it.icon,it.disabled?COL.text3:current?COL.green:COL.text2,drawX+inset,rowY,iconSize,ih,iconSize);
           var rightPad=it.children||it.checked?Math.round(30*menuScale):inset;
-          tL(gr,ssMenuLabel(it.label),it.primary||current?style.primary:style.label,color,drawX+inset+leading,rowY,Math.max(1,width-inset-leading-rightPad),ih);
+          tL(tgr,ssMenuLabel(it.label),it.primary||current?style.primary:style.label,color,drawX+inset+leading,rowY,Math.max(1,width-inset-leading-rightPad),ih);
           if(it.children){
             var next=ssPopup.levels[d+1];
             var left=level.selected===i&&next&&!next.drill&&ssSubmenuSide(level.rect,widths[d+1])<0;
-            ssDrawContextChevron(gr,drawX+width-Math.round(16*menuScale),Math.round(rowY+ih/2),left?-1:1,it.disabled?COL.text3:COL.text2,menuScale);
-          }else if(it.checked)drawIcon(gr,'check',it.disabled?COL.text3:COL.green,drawX+width-Math.round(28*menuScale),rowY,Math.round(16*menuScale),ih,Math.min(iconSize,Math.round(14*menuScale)));
-          SS_MENU_HB.push({x0:x,y0:rowY,x1:x+width,y1:rowY+ih,depth:d,index:i,item:it});
+            ssDrawContextChevron(tgr,drawX+width-Math.round(16*menuScale),Math.round(rowY+ih/2),left?-1:1,it.disabled?COL.text3:COL.text2,menuScale);
+          }else if(it.checked)drawIcon(tgr,'check',it.disabled?COL.text3:COL.green,drawX+width-Math.round(28*menuScale),rowY,Math.round(16*menuScale),ih,Math.min(iconSize,Math.round(14*menuScale)));
+          var hitY=y+pad+header+scrollBand-level.scroll+(rowY-(top-level.scroll));
+          if(recording)SS_MENU_HB.push({x0:x,y0:hitY,x1:x+width,y1:hitY+ih,depth:d,index:i,item:it});
         }
       }
-      if(level.selected===i)anchor=rowY;
+      if(level.selected===i)anchor=y+pad+header+scrollBand-level.scroll+(rowY-(top-level.scroll));
       rowY+=ih;
     }
     if(scrollBand){
-      if(level.scroll>0)ssDrawContextScroll(gr,drawX,drawY+pad+header,width,scrollBand,d,1);
-      if(level.scroll<level.max)ssDrawContextScroll(gr,drawX,bottom,width,scrollBand,d,-1);
+      if(level.scroll>0)ssDrawContextScroll(tgr,drawX,drawY+pad+header,width,scrollBand,d,1);
+      if(level.scroll<level.max)ssDrawContextScroll(tgr,drawX,bottom,width,scrollBand,d,-1);
     }else{
       if(level.scroll>0){
-        if(typeof drawIcon==='function'&&typeof STROKE_ICONS!=='undefined'&&STROKE_ICONS.chevronUp)drawIcon(gr,'chevronUp',COL.text2,drawX,drawY,width,14,12);
-        else tC(gr,'⌃',FONT.pl,COL.text2,drawX,drawY-1,width,14);
+        if(typeof drawIcon==='function'&&typeof STROKE_ICONS!=='undefined'&&STROKE_ICONS.chevronUp)drawIcon(tgr,'chevronUp',COL.text2,drawX,drawY,width,14,12);
+        else tC(tgr,'⌃',FONT.pl,COL.text2,drawX,drawY-1,width,14);
       }
       if(level.scroll<level.max){
-        if(typeof drawIcon==='function'&&typeof STROKE_ICONS!=='undefined'&&STROKE_ICONS.chevronDown)drawIcon(gr,'chevronDown',COL.text2,drawX,drawY+height-14,width,14,12);
-        else tC(gr,'⌄',FONT.pl,COL.text2,drawX,drawY+height-14,width,14);
+        if(typeof drawIcon==='function'&&typeof STROKE_ICONS!=='undefined'&&STROKE_ICONS.chevronDown)drawIcon(tgr,'chevronDown',COL.text2,drawX,drawY+height-14,width,14,12);
+        else tC(tgr,'⌄',FONT.pl,COL.text2,drawX,drawY+height-14,width,14);
       }
     }
+    if(animImg){
+      animImg.ReleaseGraphics(tgr);
+      var bw=width+aMargin*2,bh=height+aMargin*2,sc=0.96+0.04*openT;
+      var dw=Math.max(1,Math.round(bw*sc)),dh=Math.max(1,Math.round(bh*sc));
+      var dx=Math.round((x-aMargin)+(bw-dw)/2),dy=Math.round((y-aMargin)+(bh-dh)/2);
+      var alpha=Math.max(0,Math.min(255,Math.round(255*openT)));
+      if(alpha>2&&gr&&typeof gr.DrawImage==='function')gr.DrawImage(animImg,dx,dy,dw,dh,0,0,bw,bh,0,alpha);
+      if(typeof animImg.Dispose==='function')try{animImg.Dispose();}catch(e){}
+    }
     previous={x:x,y:y,w:width,anchor:anchor};
+  }
+}
+function ssAnimatePopupHover(depth,level,prevIdx){
+  level.prevHover=prevIdx;
+  if(typeof ssAnimEase==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled()){
+    level.hoverT=0;
+    ssAnimEase('popup:hover:'+depth,1,80,{from:0,onUpdate:function(v){
+      if(ssPopup&&ssPopup.levels[depth]===level){level.hoverT=v;ssRepaintPopupRect(level.rect);}
+    },onDone:function(){
+      if(ssPopup&&ssPopup.levels[depth]===level){level.hoverT=1;level.prevHover=-1;ssRepaintPopupRect(level.rect);}
+    }});
+  }else{
+    level.hoverT=1;level.prevHover=-1;
+    ssRepaintPopupRect(level.rect);
   }
 }
 function ssPopupMove(x,y){
@@ -305,11 +437,19 @@ function ssPopupMove(x,y){
   var inside=ssPopup.levels.slice(ssPopupFirstVisible()).some(function(level){return ssPopupContains(level.rect,x,y);});
   if(inside)ssMenuKeepOpen();else ssMenuLeave();
   var h=ssPopupHit(x,y);if(!h||!h.item)return true;
-  if(ssPopup.root||ssPopup.clickSubmenus){var hovered=ssPopup.levels[h.depth];if(hovered.hover!==h.index){hovered.hover=h.index;repaintAll();}return true;}
+  if(ssPopup.root||ssPopup.clickSubmenus){
+    var hovered=ssPopup.levels[h.depth];
+    if(hovered.hover!==h.index){var prevH=hovered.hover;hovered.hover=h.index;ssAnimatePopupHover(h.depth,hovered,prevH);}
+    return true;
+  }
   var level=ssPopup.levels[h.depth];if(level.selected===h.index||ssPopup.context&&h.item.disabled)return true;
+  var prevSel=level.selected,hadChild=ssPopup.levels.length>h.depth+1;
+  var willOpen=!!(h.item.children&&!h.item.disabled&&!h.item.drill&&!level.drill);
   level.selected=h.index;ssPopup.levels.length=h.depth+1;
-  if(h.item.children&&!h.item.disabled&&!h.item.drill&&!level.drill)ssPopup.levels.push({items:h.item.children,scroll:0,selected:-1,openedAt:Date.now()});
-  repaintAll();return true;
+  if(willOpen)ssPopup.levels.push({items:h.item.children,scroll:0,selected:-1,hover:-1,prevHover:-1,hoverT:1,openedAt:Date.now()});
+  if(!hadChild&&!willOpen)ssAnimatePopupHover(h.depth,level,prevSel);
+  else repaintAll();
+  return true;
 }
 function ssPopupChild(level,item){
   var child={items:item.children,scroll:0,selected:-1,openedAt:Date.now()};
