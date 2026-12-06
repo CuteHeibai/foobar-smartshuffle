@@ -13,13 +13,17 @@ function ssPersonalIDs(ids){var seen=Object.create(null),out=[];for(var i=0;i<(i
 function ssPersonalClear(){ssPersonal.items=[];ssPersonal.error='';if(typeof ssInvalidateSelections==='function')ssInvalidateSelections();}
 function ssOpenPersonal(kind){
   if(!ssIsPersonal(kind))return;
+  var switching=ssPersonal.kind!==kind||ssPersonal.offset!==0;
   view=kind;ssPersonal.kind=kind;ssPersonal.offset=0;ssPersonal.total=0;ssPersonal.request='';ssPersonalScroll=ssPersonalScrollT=0;
+  if(switching)ssPersonalClear();
   if(ssState&&ssState.personal)ssPersonalRevision=Number(ssState.personal.revision);
-  if(ssPersonalEnabled())ssPersonalReload();else repaintAll();
+  if(ssPersonalEnabled())ssPersonalReload(switching);else repaintAll();
 }
-function ssPersonalReload(){
+function ssPersonalReload(clearFirst){
   if(!ssPersonalEnabled()||!ssIsPersonal(view)||ssPersonal.kind!==view)return;
-  ssPersonalClear();ssPersonal.loading=true;
+  if(clearFirst)ssPersonalClear();
+  else ssPersonal.error='';
+  ssPersonal.loading=true;
   if(!ssPersonal.request){
     var id=ssSend('personal_list',{kind:ssPersonal.kind,offset:ssPersonal.offset,limit:ssPersonal.limit});
     ssPersonal.request=id;ssPersonalRequests[id]={kind:ssPersonal.kind,offset:ssPersonal.offset,revision:ssPersonalRevision};
@@ -30,7 +34,7 @@ function ssPersonalPage(delta){
   if(ssPersonal.loading)return;
   var offset=Math.max(0,Math.min(Math.max(0,Math.ceil(ssPersonal.total/ssPersonal.limit)-1)*ssPersonal.limit,ssPersonal.offset+delta*ssPersonal.limit));
   if(offset===ssPersonal.offset)return;
-  ssPersonal.offset=offset;ssPersonalScroll=ssPersonalScrollT=0;ssPersonalReload();
+  ssPersonal.offset=offset;ssPersonalScroll=ssPersonalScrollT=0;ssPersonalReload(true);
 }
 function ssPersonalSet(kind,tracks,value){
   if(!ssPersonalEnabled()||(kind!=='favorites'&&kind!=='later'))return;

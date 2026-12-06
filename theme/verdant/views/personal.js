@@ -98,7 +98,7 @@ function drawPersonal(gr,r){
   pageButton('下一页',px0+bw+pGap+midW+pGap,1,!p.loading&&p.offset+p.limit<p.total);
 
   if(viewH<=0)return;
-  if(p.loading||p.error||!p.items.length){
+  if((p.loading&&!p.items.length)||p.error||(!p.loading&&!p.items.length)){
     tC(gr,p.loading?'正在加载…':p.error||(history?'还没有播放记录':view==='favorites'?'还没有收藏的歌曲':'暂时没有稍后听的歌曲'),FONT.pl,COL.text2,lx,rowsTop+Math.round(20*s),w,Math.round(28*s));
     if(p.error)HB_PERSONAL_ACTIONS.push({x0:lx,y0:rowsTop,x1:rx,y1:cropY,retry:true});return;
   }

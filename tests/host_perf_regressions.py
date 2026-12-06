@@ -148,6 +148,27 @@ def main():
         check(applied_ids[:len(preview_ids)] == preview_ids and st_applied["remaining_count"] == st_p["remaining_count"],
               "2.6: async apply commits full order whose prefix matches previewed 8 tracks")
 
+        # --- 2.7: roundAudio requires >=2s (min(2.0, duration/4)) and queue_add(play=true) keeps queue atomic ---
+        b.request("restart")
+        prev_r_now = b.request("state")["now_id"]
+        b.request("next")
+        st_r0 = b.wait(lambda s: s.get("now_id") != prev_r_now, timeout=15)
+        check(st_r0.get("round_audio") is False, "2.7: fresh round track starts with round_audio=false")
+        time.sleep(0.5)
+        st_r_early = b.request("state")
+        check(st_r_early.get("round_audio") is False, "2.7: 0.5s playback of 12s track does NOT set round_audio")
+        time.sleep(2.0)
+        st_r_late = b.request("state")
+        check(st_r_late.get("round_audio") is True, "2.7: >=2s playback of 12s track sets round_audio=true")
+
+        play_now_id = st_r_late["remaining"][-1]["id"]
+        keep_queued_id = st_r_late["remaining"][-2]["id"]
+        b.request("queue_add", tracks=[keep_queued_id], play=False)
+        b.request("queue_add", tracks=[play_now_id], play=True)
+        st_qa = b.wait(lambda s: s.get("now_id") == play_now_id, timeout=15)
+        check(st_qa["now_id"] == play_now_id and any(q["id"] == keep_queued_id for q in st_qa["queue"]),
+              "2.7: queue_add(play=true) starts target immediately while preserving prior manual queue")
+
         # Cleanup
         subprocess.run([str(ROOT / "test-player/foobar2000.exe"), "/stop"], check=True)
         end = time.monotonic() + 5

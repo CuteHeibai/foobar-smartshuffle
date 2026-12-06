@@ -159,6 +159,30 @@ test('summary revision invalidates pages and coalesces refresh while the old pag
   assert.equal(h.c.ssPersonal.items.length,0);assert.equal(h.sent.length,2);
   h.accept(h.sent[1],{kind:'history',offset:0,total:1,revision:2,items:[item('fresh')]});assert.equal(h.c.ssPersonal.items[0].id,'fresh');
 });
+test('revision refresh on the same history page keeps previous items visible until new page arrives (SWR)',()=>{
+  const h=harness(),c=h.c;
+  const labels=[];
+  h.load('views/personal.js');
+  Object.assign(c,{COL:{},FONT:{},ssRowHover:()=>false,tL:(g,t)=>labels.push(t),tC:(g,t)=>labels.push(t),tR:(g,t)=>labels.push(t),fmtTime:String,drawIcon(){},drawCover(){},
+    ssFillContinuousRect(){},strokeRound(){},ssFillCapsule(){},ssStrokeCapsule(){},ssDrawPersonalHeart(){},
+    ssBeginViewport:(key,g)=>({gr:g,finish(){}}),ssDrawCachedRow:(g,key,x,y,w,z,fn)=>fn(g),drawScrollbar(){},hv:()=>false,ssPersonalHandle:()=>null});
+  const gr=new Proxy({},{get:()=>()=>{}});
+  c.ssOpenPersonal('history');
+  h.accept(h.sent[0],{kind:'history',offset:0,total:1,revision:1,items:[item('kept')]});
+  assert.equal(c.ssPersonal.items.length,1);
+  // Trigger same-page revision bump (e.g. personal.begin / personal.finish)
+  c.ssState.personal.revision=2;
+  c.ssAcceptPersonal(null,{personal:{revision:2}});
+  assert.equal(c.ssPersonal.loading,true,'reload is in flight');
+  assert.equal(c.ssPersonal.items.length,1,'stale items remain visible while revalidating');
+  assert.equal(c.ssPersonal.items[0].id,'kept');
+  labels.length=0;c.drawPersonal(gr,c.R.main);
+  assert.ok(!labels.includes('正在加载…'),'must not flash loading text when stale items exist');
+  assert.ok(labels.includes('kept'),'stale row stays rendered during refresh');
+  h.accept(h.sent.at(-1),{kind:'history',offset:0,total:2,revision:2,items:[item('newest'),item('kept')]});
+  assert.equal(c.ssPersonal.loading,false);
+  assert.equal(c.ssPersonal.items[0].id,'newest');
+});
 test('visible flags are batched, cached by revision and stale responses are rejected',()=>{
   const h=harness();h.c.ssPersonalVisible(['a','a','b']);h.c.ssPersonalVisible(['b','a']);h.tick();
   assert.equal(h.sent.length,1);assert.equal(h.sent[0].op,'personal_flags');assert.deepEqual(Array.from(h.sent[0].tracks).sort(),['a','b']);

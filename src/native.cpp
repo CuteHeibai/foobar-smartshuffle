@@ -797,9 +797,11 @@ public:
             j["remaining_count"]=rem.size();
             j["remaining"]=list_json(rem,stateQueueLimit);
             j["remaining_truncated"]=rem.size()>stateQueueLimit;
+            j["round_audio"]=roundAudio[source];
         }else{
             j["point"]={{"x",0},{"y",0}};j["round"]=1;j["remaining_count"]=0;
             j["remaining"]=json::array();j["remaining_truncated"]=false;
+            j["round_audio"]=false;
         }
         j["ui_layout_reset"]=uiLayoutReset;j["preview_pending"]=previewDirty||previewWork.valid();j["seek_pending"]=pendingSeek.has_value();j["resume"]=resumeReady?lastTrack:json(nullptr);j["now_id"]=nowId;j["queue"]=json::array();
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
@@ -1194,7 +1196,7 @@ public:
         }
         if(accountingPlaying&&!accountingPaused&&!statsCounted&&!nowId.empty()&&duration>0){
             listened+=std::max(0.0,delta);
-            if(!source.empty()&&handles.count(nowId)&&listened>=std::min(.1,duration/4))roundAudio[source]=true;
+            if(!source.empty()&&handles.count(nowId)&&listened>=std::min(2.0,duration/4))roundAudio[source]=true;
             if(listened>=std::min(60.0,duration/2)){
                 recent[nowId].push_back(epoch());lifetime[nowId]=std::max(lifetime[nowId],countAtStart+1);
                 if(auto it=trackIndex.find(nowId);it!=trackIndex.end()&&it->second<tracks.size())tracks[it->second].play_count=std::max(tracks[it->second].play_count,lifetime[nowId]);
@@ -2027,10 +2029,18 @@ public:
             if(!pm->playlist_remove_items(pi,mask))throw std::runtime_error("歌单拒绝移除歌曲");response["count"]=list.get_count();
         }
         else if(op=="queue_add"){
-            auto list=selected_handles(req);auto pm=playlist_manager::get();bool play=req.value("play",false);pendingSeek.reset();remove_owned_queue();
-            pfc::list_t<t_playback_queue_item> old;if(play){pm->queue_get_contents(old);pm->queue_flush();}
-            for(auto& h:list)pm->queue_add_item(h);
-            if(play){for(auto& q:old)pm->queue_add_item(q.m_handle);playback_control::get()->next();}
+            auto list=selected_handles(req);auto pm=playlist_manager::get();bool play=req.value("play",false);pendingSeek.reset();
+            pfc::vartoggle_t<bool> guard(inside,true);
+            remove_owned_queue();
+            {
+                pfc::vartoggle_t<bool> qguard(appendingPlaylists,true);
+                pfc::list_t<t_playback_queue_item> old;
+                if(play){pm->queue_get_contents(old);pm->queue_flush();}
+                for(auto& h:list)pm->queue_add_item(h);
+                if(play){for(auto& q:old)pm->queue_add_item(q.m_handle);}
+            }
+            queue_changed(playback_queue_callback::changed_user_added);
+            if(play)playback_control::get()->next();
         }
         else if(op=="queue_add_playlists"){
             auto pm=playlist_manager::get();
