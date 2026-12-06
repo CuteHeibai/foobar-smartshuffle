@@ -3,7 +3,12 @@ var ssFrame=0,ssModalImage=null,ssModalImageW=0,ssModalImageH=0,ssTrail=[],ssSce
 var ssTransImg=null,ssTransRect=null,ssTransDirty=false,ssModalOpenAt=0,ssModalFadeTimer=0;
 var ssPopupImage=null,ssPopupImageOwned=false,ssSceneImage=null,ssSceneW=0,ssSceneH=0,ssPopupRestore=false;
 var ssPreferenceFrame=0,ssPreferenceFrameAt=0,ssPreferenceImage=null,ssPreferenceKey='',ssPreferencePartial=false;
-function ssDropTransition(){if(ssFrame){try{window.ClearTimeout(ssFrame);}catch(e){}ssFrame=0;}if(ssTransImg&&typeof ssTransImg.Dispose==='function')try{ssTransImg.Dispose();}catch(e){}ssTransImg=null;ssTransRect=null;ssFadeStart=0;ssTransDirty=false;}
+function ssDropTransition(){
+  if(typeof ssAnimUnregister==='function')ssAnimUnregister('view:transition');
+  if(ssFrame){try{window.ClearTimeout(ssFrame);}catch(e){}ssFrame=0;}
+  if(ssTransImg&&typeof ssTransImg.Dispose==='function')try{ssTransImg.Dispose();}catch(e){}
+  ssTransImg=null;ssTransRect=null;ssFadeStart=0;ssTransDirty=false;
+}
 function ssDropSceneImage(){ssDropTransition();if(typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();ssDropPopupImage();if(ssSceneImage)try{ssSceneImage.Dispose();}catch(e){}ssSceneImage=null;ssPopupRestore=false;ssHoverPainted=null;ssHoverDirty=false;ssInteractionPainted=[];ssInteractionDamage=[];}
 function ssBeginScene(){
   if(!ssSceneImage||ssSceneW!==W||ssSceneH!==H){ssDropSceneImage();ssSceneImage=gdi.CreateImage(Math.max(1,W),Math.max(1,H));ssSceneW=W;ssSceneH=H;}
@@ -152,14 +157,26 @@ function ssCaptureTransition(){
 }
 function ssScheduleTransitionFrame(){
   if(ssFrame||!ssFadeStart||!ssTransRect)return;
+  if(typeof ssAnimRegister==='function'){
+    ssFrame=1;
+    ssAnimRegister('view:transition',function(){
+      if(!ssFadeStart||!ssTransRect){ssDropTransition();return;}
+      if(ssTransImg){
+        ssTransDirty=true;
+        window.RepaintRect(ssTransRect.x,ssTransRect.y,ssTransRect.w,ssTransRect.h,false);
+      }else if(ssFadeZone==='queue')repaintQueue(true);
+      else repaintMain(true);
+    });
+    return;
+  }
   ssFrame=window.SetTimeout(function(){
     ssFrame=0;if(!ssFadeStart||!ssTransRect)return;
     if(ssTransImg){
       ssTransDirty=true;
       window.RepaintRect(ssTransRect.x,ssTransRect.y,ssTransRect.w,ssTransRect.h,false);
-    }else if(ssFadeZone==='queue')repaintQueue();
-    else repaintMain();
-  },8);
+    }else if(ssFadeZone==='queue')repaintQueue(true);
+    else repaintMain(true);
+  },16);
 }
 function ssHasOtherPendingDamage(){
   return !!(dirtyAll||(typeof anyDirty==='function'&&anyDirty())||

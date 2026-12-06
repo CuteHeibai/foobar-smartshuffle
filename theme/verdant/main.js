@@ -63,6 +63,7 @@ include('data/playlist_edit.js');
 include('ui/skeleton.js');
 include('ui/chrome.js');
 include('ui/motion.js');
+include('ui/anim.js');
 include('ui/hover.js');
 include('ui/viewport.js');
 include('ui/localization.js');

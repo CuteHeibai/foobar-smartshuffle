@@ -63,23 +63,47 @@ var firstRow=0, hoverKey='', scrollKey='', hoverZoneKey='', mx=-1, my=-1, drag=n
 var firstRowT=0, navScrollT=0, homeScrollT=0, PL_MAXPX=0, scrollTimer=null,scrollLast=Date.now();
 function scrollTick(){
   var now=Date.now(),dt=Math.max(1,Math.min(80,now-scrollLast));scrollLast=now;
+  var useSpring=typeof ssAnimStepSpring==='function';
   var alpha=typeof ssReducedMotion!=='undefined'&&ssReducedMotion?1:1-Math.exp(-dt/42),mm=false,nm=false,qm=false;
-  function step(current,target,zone){var d=target-current;if(Math.abs(d)<.5)return target;if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;return current+d*alpha;}
-  firstRow=step(firstRow,firstRowT);homeScroll=step(homeScroll,homeScrollT);songsScroll=step(songsScroll,songsScrollT);
-  searchScroll=step(searchScroll,searchScrollT);artScroll=step(artScroll,artScrollT);plScroll=step(plScroll,plScrollT);navScroll=step(navScroll,navScrollT,'nav');
-  ssQueueScroll=step(ssQueueScroll,ssQueueScrollT,'queue');
-  if(typeof ssPersonalScroll!=='undefined')ssPersonalScroll=step(ssPersonalScroll,ssPersonalScrollT);
-  if(typeof ssSmartScroll!=='undefined'&&view==='smart_collections')ssSmartScroll=step(ssSmartScroll,ssSmartScrollT);
-  if(typeof ssSettingsScroll!=='undefined'&&view==='settings')ssSettingsScroll=step(ssSettingsScroll,ssSettingsScrollT);
-  if((fsMode?fsView:view)==='stats')ssStatsScroll=step(ssStatsScroll,ssStatsScrollT);
+  function step(key,current,target,zone){
+    if(useSpring){
+      var res=ssAnimStepSpring('scroll:'+key,current,target,dt,20,0.35);
+      if(!res.done){if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;}
+      else if(Math.abs(current-target)>=0.01){if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;}
+      return res.value;
+    }
+    var d=target-current;if(Math.abs(d)<.5)return target;if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;return current+d*alpha;
+  }
+  firstRow=step('pl',firstRow,firstRowT);homeScroll=step('home',homeScroll,homeScrollT);songsScroll=step('songs',songsScroll,songsScrollT);
+  searchScroll=step('search',searchScroll,searchScrollT);artScroll=step('art',artScroll,artScrollT);plScroll=step('shelf',plScroll,plScrollT);navScroll=step('nav',navScroll,navScrollT,'nav');
+  ssQueueScroll=step('queue',ssQueueScroll,ssQueueScrollT,'queue');
+  if(typeof ssPersonalScroll!=='undefined')ssPersonalScroll=step('personal',ssPersonalScroll,ssPersonalScrollT);
+  if(typeof ssSmartScroll!=='undefined'&&view==='smart_collections')ssSmartScroll=step('smart',ssSmartScroll,ssSmartScrollT);
+  if(typeof ssSettingsScroll!=='undefined'&&view==='settings')ssSettingsScroll=step('settings',ssSettingsScroll,ssSettingsScrollT);
+  if((fsMode?fsView:view)==='stats')ssStatsScroll=step('stats',ssStatsScroll,ssStatsScrollT);
   if(mm){if(fsMode)repaintAll();else repaintMain(true);}
   if(nm) repaintNav();
   if(qm) repaintQueue(true);
   // one more frame after the scroll settles, so shimSettle can restart the sweep it suppressed
   if(!mm && !nm && !qm){ stopScrollAnim(); if(shimCount>0) repaintMain(); }
 }
-function startScrollAnim(){ if(!scrollTimer){if(typeof ssStopMeterTimer==='function')ssStopMeterTimer();scrollLast=Date.now();scrollTimer=window.SetInterval(scrollTick,8);} }
-function stopScrollAnim(){ if(scrollTimer){ window.ClearInterval(scrollTimer); scrollTimer=null; } }
+function startScrollAnim(){
+  if(scrollTimer)return;
+  if(typeof ssStopMeterTimer==='function')ssStopMeterTimer();
+  scrollLast=Date.now();
+  if(typeof ssAnimRegister==='function'){
+    scrollTimer=1;
+    ssAnimRegister('scroll',function(){scrollTick();});
+  }else{
+    scrollTimer=window.SetInterval(scrollTick,8);
+  }
+}
+function stopScrollAnim(){
+  if(!scrollTimer)return;
+  if(typeof ssAnimUnregister==='function')ssAnimUnregister('scroll');
+  else window.ClearInterval(scrollTimer);
+  scrollTimer=null;
+}
 
 function hv(x0,y0,x1,y1){ return mx>=x0 && mx<x1 && my>=y0 && my<y1; }
 var HB_PL=[], HB_TR=[], HB_CTRL=[], HB_TABS=[], HB_SEEK=null, HB_VOL=null, HB_Q=[];
@@ -1171,6 +1195,7 @@ function on_script_unload(){
   ssHideLyrics();
   ssStop();if(typeof ssStopPersonal==='function')ssStopPersonal();if(typeof ssSettingsAnimStop==='function')ssSettingsAnimStop();if(ssSearchTimer)window.ClearTimeout(ssSearchTimer);
   stopLyAnim(); stopCaret(); stopViz(); stopScrollAnim(); stopShimAnim(); stopMemWatch();
+  if(typeof ssAnimStopAll==='function')ssAnimStopAll();
   if(dupWatch && dupWatch.timer) window.ClearTimeout(dupWatch.timer);
 }
 function invalidateLibrary(){

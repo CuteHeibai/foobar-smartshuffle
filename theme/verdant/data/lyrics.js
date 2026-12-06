@@ -86,12 +86,35 @@ function lyStWheel(step){
   lyStScroll=v; return true;
 }
 function noLyrics(){ return !lyrics || lyrics==='none' || !lyrics.lines || !lyrics.lines.length; }
-function lyTick(){
-  var d=lyTarget-lyScroll; if(Math.abs(d)<0.5){ lyScroll=lyTarget; stopLyAnim(); } else lyScroll+=d*0.25;
-  if(fsMode){ repaintAll(); } else { repaintQueue(true); }
+var lyLast=0;
+function lyTick(dtArg){
+  var now=Date.now(),dt=typeof dtArg==='number'?dtArg:Math.max(1,Math.min(50,now-(lyLast||now-16)));
+  lyLast=now;
+  if(typeof ssAnimStepSpring==='function'){
+    var res=ssAnimStepSpring('lyrics:scroll',lyScroll,lyTarget,dt,14,0.3);
+    lyScroll=res.value;
+    if(res.done)stopLyAnim();
+  }else{
+    var alpha=1-Math.exp(-dt/55);
+    var d=lyTarget-lyScroll; if(Math.abs(d)<0.5){ lyScroll=lyTarget; stopLyAnim(); } else lyScroll+=d*alpha;
+  }
+  if(fsMode){
+    if(typeof ssRepaintFsLyrics==='function'&&ssRepaintFsLyrics())return;
+    repaintAll();
+  } else { repaintQueue(true); }
 }
-function startLyAnim(){ if(!lyTimer) lyTimer=window.SetInterval(lyTick,16); }   // 60fps roll
-function stopLyAnim(){ if(lyTimer){ window.ClearInterval(lyTimer); lyTimer=null; } }
+function startLyAnim(){
+  if(lyTimer)return;
+  lyLast=Date.now();
+  if(typeof ssAnimRegister==='function'){lyTimer=1;ssAnimRegister('lyrics',lyTick);}
+  else lyTimer=window.SetInterval(lyTick,16);
+}
+function stopLyAnim(){
+  if(!lyTimer)return;
+  if(typeof ssAnimUnregister==='function')ssAnimUnregister('lyrics');
+  else window.ClearInterval(lyTimer);
+  lyTimer=null;
+}
 // blinking caret in the Search box / rename dialog
 var caretOn=true, caretTimer=null;
 function caretTick(){
