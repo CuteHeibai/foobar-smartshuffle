@@ -445,4 +445,52 @@ test('footer title marquee repaints only title rect via ssAnim and renders 16-24
   assert.strictEqual(h.activeIntervals, 0);
 });
 
+test('drag reorder lifts overlay to 1.03x with soft shadow and spring-shifts displaced rows instead of insertion line', () => {
+  const h = makeHarness();
+  h.c.W = 1200; h.c.H = 800; h.c.TBH = 40; h.c.ssDensity = 1; h.c.mx = 200; h.c.my = 100;
+  h.c.view = 'playlist'; h.c.R = { main: { x: 100, y: 50, w: 600, h: 500 }, navLib: { x: 0, y: 50, w: 90, h: 500 }, queue: { x: 720, y: 50, w: 300, h: 500 } };
+  h.c.plman = { ActivePlaylist: 0 };
+  h.c.COL = { base: 0xFF141414, elev: 0xFF202020, shadow: 0x80000000, line: 0xFF333333, green: 0xFF0A84FF, text: 0xFFFFFFFF };
+  h.c.ssAlpha = (c, a) => ((a & 255) << 24) | (c & 0xFFFFFF);
+  h.c.ssAccent = a => ((a & 255) << 24) | 0x0A84FF;
+  h.c.ssFillContinuousRect = () => {};
+  h.c.ssStrokeContinuousRect = () => {};
+  h.c.ssPixelRect = r => r;
+  h.c.ssQueueInteractionDamage = () => {};
+  h.c.ssInteractionPainted = []; h.c.ssInteractionDamage = [];
+  h.c.ssState = { playlists: [{ index: 0, guid: 'pl0', writable: true }] };
+  h.c.getPlOrder = () => [0, 1, 2];
+  h.c.getItems = () => Object.assign([0, 1, 2].map(i => ({ RawPath: 'file://t' + i, SubSong: 0 })), { Count: 3 });
+  h.c.HB_TR = [0, 1, 2].map(i => ({ pl: 0, item: i, x0: 100, y0: 60 + i * 50, x1: 700, y1: 110 + i * 50 }));
+  h.c.HB_Q = []; h.c.HB_PL = [];
+  h.c.ssSceneImage = { Clone: (x, y, w, ht) => ({ Width: w, Height: ht, Dispose() {} }) };
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/selection.js'), 'utf8'), h.c, { filename: 'selection.js' });
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'data/selection_host.js'), 'utf8'), h.c, { filename: 'selection_host.js' });
+  h.c.ssMainSelectionContext();
+  h.c.ssSelectOwner = h.c.ssMainSelect;
+  h.c.ssMainSelect.start({ index: 0, x: 200, y: 80 });
+  // Advance past 160ms hold delay and drag row 0 below row 2 (insertIndex=3)
+  h.step(200);
+  h.c.ssMainSelect.move(200, 195);
+  const draws = [], lines = [];
+  const gr = {
+    FillSolidRect() {}, DrawRect() {}, FillEllipse() {},
+    DrawLine(...a) { lines.push(a); },
+    DrawImage(im, dx, dy, dw, dh, sx, sy, sw, sh) { draws.push({ im, dx, dy, dw, dh, sy }); }
+  };
+  h.c.ssDrawSelection(gr);
+  // Step spring animations to lift overlay to 1.03x and displace rows 1 and 2 up by -50px
+  for (let i = 0; i < 20; i++) h.step(16);
+  draws.length = 0; lines.length = 0;
+  h.c.ssDrawSelection(gr);
+  assert.strictEqual(lines.length, 0, 'displaced gap replaces harsh 2px green insertion line');
+  assert.ok(h.c.ssDragLiftScale > 1.025 && h.c.ssDragLiftScale <= 1.03, 'overlay lifts to 1.03x');
+  assert.ok(h.c.ssDragRowOffsets[1] < -40 && h.c.ssDragRowOffsets[2] < -40, 'displaced rows spring-shift upward into vacated slot');
+  const overlayDraw = draws.at(-1);
+  assert.ok(overlayDraw.dw > 600, 'lifted overlay draws wider than base 600px width');
+  h.c.ssDropDragOverlay();
+  assert.strictEqual(h.c.ssDragLiftScale, 1);
+  assert.strictEqual(h.activeIntervals, 0);
+});
+
 console.log(`${passed} animation layer checks passed`);

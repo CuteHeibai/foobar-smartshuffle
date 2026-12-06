@@ -3,7 +3,17 @@ var ssMainSelect=ssCreateSelectionController({marquee:false,dragUnselected:true,
 var ssSelectOwner=null,ssMainRows=[],ssMainIndex={},ssNavRows=[],ssQueueRows=[],ssSelectionDirty=false,ssSelectionZone=null,ssSelectionContextKey='',ssQueueSelectionKey='';
 var ssSelectContext=null,ssSelectScroll=0;
 var ssSelectHold=0,ssDragOverlay=null,ssSelectLeftDown=false;
-function ssDropDragOverlay(){if(ssDragOverlay&&ssDragOverlay.image)try{ssDragOverlay.image.Dispose();}catch(e){}ssDragOverlay=null;}
+var ssDragLiftScale=1,ssDragRowOffsets={},ssDragRowTargets={};
+function ssDropDragOverlay(){
+  if(typeof ssAnimCancel==='function'){
+    ssAnimCancel('drag:lift');
+    for(var k in ssDragRowTargets)ssAnimCancel('drag:row:'+k);
+    for(var k2 in ssDragRowOffsets)ssAnimCancel('drag:row:'+k2);
+  }
+  ssDragLiftScale=1;ssDragRowOffsets={};ssDragRowTargets={};
+  if(ssDragOverlay&&ssDragOverlay.image)try{ssDragOverlay.image.Dispose();}catch(e){}
+  ssDragOverlay=null;
+}
 function ssInvalidateSelections(){
   ssSelectLeftDown=false;
   ssDropDragOverlay();if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;
@@ -154,19 +164,119 @@ function ssSelectionRects(){
   for(var h of HB_Q)if(ssQueueRowSelected(h))rects.push({x:h.x0,y:h.y0,w:h.x1-h.x0,h:h.y1-h.y0});
   var p=ssSelectOwner&&ssSelectOwner.preview();if(p&&p.rect){var r=p.rect;rects.push({x:r.x0-2,y:r.y0-2,w:r.x1-r.x0+4,h:r.y1-r.y0+4});}
   if(p&&p.indicator){var q=p.indicator;rects.push({x:q.x0-2,y:q.y-2,w:q.x1-q.x0+4,h:5});}
-  if(p&&p.mode==='reorder'&&p.origin){rects.push({x:p.origin.x0,y:p.origin.y0,w:p.origin.x1-p.origin.x0,h:p.origin.y1-p.origin.y0});var ghost=ssDragRect(p),gx=Math.max(0,ghost.x-5),gy=Math.max(0,ghost.y-5);rects.push({x:gx,y:gy,w:Math.min(W-gx,ghost.w+10),h:Math.min(H-gy,ghost.h+12)});}
+  if(p&&p.mode==='reorder'&&p.origin){
+    rects.push({x:p.origin.x0,y:p.origin.y0,w:p.origin.x1-p.origin.x0,h:p.origin.y1-p.origin.y0});
+    var ghost=ssDragRect(p),padX=Math.ceil(ghost.w*0.02)+10,padY=Math.ceil(ghost.h*0.03)+16;
+    var gx=Math.max(0,ghost.x-padX),gy=Math.max(0,ghost.y-padY);
+    rects.push({x:gx,y:gy,w:Math.min(W-gx,ghost.w+padX*2),h:Math.min(H-gy,ghost.h+padY*2)});
+    if(ssSelectContext&&ssSelectContext.rows){
+      for(i=0;i<ssSelectContext.rows.length;i++){
+        var sr=ssSelectContext.rows[i],dy=ssDragRowOffsets[sr.index]||0;
+        if(Math.abs(dy)>0.2||ssDragRowTargets[sr.index]){
+          var sy0=Math.min(sr.y0,sr.y0+dy),sy1=Math.max(sr.y1,sr.y1+dy);
+          rects.push({x:sr.x0,y:sy0-1,w:sr.x1-sr.x0,h:sy1-sy0+2});
+        }
+      }
+    }
+  }
   return rects;
+}
+function ssDragAnimEnabled(){
+  return typeof ssAnimSpring==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled();
+}
+function ssUpdateDragDisplacements(p){
+  if(!ssDragAnimEnabled()||!p||p.mode!=='reorder'||!p.origin||!ssSelectContext||!ssSelectContext.rows)return false;
+  var rows=ssSelectContext.rows,chosen=p.indices||[];
+  var single=chosen.length===1?chosen[0]:-1;
+  var rowH=Math.round(p.origin.y1-p.origin.y0);
+  var active=single>=0&&!!p.indicator&&p.insertIndex!==null&&p.insertIndex!==undefined;
+  var anyTarget=false;
+  for(var i=0;i<rows.length;i++){
+    var idx=rows[i].index,target=0;
+    if(active&&idx!==single){
+      if(p.insertIndex<=idx&&idx<single)target=rowH;
+      else if(single<idx&&idx<p.insertIndex)target=-rowH;
+    }
+    if(target!==0)anyTarget=true;
+    if(ssDragRowTargets[idx]!==target){
+      ssDragRowTargets[idx]=target;
+      var cur=ssDragRowOffsets[idx]||0;
+      (function(rowIdx,tgt,fromVal){
+        ssAnimSpring('drag:row:'+rowIdx,tgt,{from:fromVal,omega:22,epsilon:0.3,onUpdate:function(v){
+          ssDragRowOffsets[rowIdx]=v;
+          if(ssSelectOwner)ssSelectionRepaint();
+        },onDone:function(){
+          ssDragRowOffsets[rowIdx]=tgt;
+          if(ssSelectOwner)ssSelectionRepaint();
+        }});
+      })(idx,target,cur);
+    }
+  }
+  return active&&anyTarget;
+}
+function ssDrawDragDisplacedRows(gr,p){
+  if(!ssSceneImage||!ssSelectContext||!ssSelectContext.rows)return false;
+  var rows=ssSelectContext.rows,chosen=p.indices||[],single=chosen.length===1?chosen[0]:-1;
+  if(single<0)return false;
+  var hasActive=false,i,row,dy;
+  for(i=0;i<rows.length;i++){
+    row=rows[i];dy=ssDragRowOffsets[row.index]||0;
+    if(Math.abs(dy)>0.3||ssDragRowTargets[row.index]){hasActive=true;break;}
+  }
+  if(!hasActive)return false;
+  var bounds=ssSelectContext.bounds;
+  var minY=bounds?bounds.y0:0,maxY=bounds?bounds.y1:H;
+  // Clear vacated region before blitting displaced rows cleanly from ssSceneImage.
+  for(i=0;i<rows.length;i++){
+    row=rows[i];dy=ssDragRowOffsets[row.index]||0;
+    if(row.index===single||Math.abs(dy)>0.3||ssDragRowTargets[row.index]){
+      gr.FillSolidRect(row.x0,row.y0,row.x1-row.x0,row.y1-row.y0,COL.base);
+    }
+  }
+  for(i=0;i<rows.length;i++){
+    row=rows[i];if(row.index===single)continue;
+    dy=ssDragRowOffsets[row.index]||0;
+    if(Math.abs(dy)<=0.3&&!ssDragRowTargets[row.index])continue;
+    var rw=Math.round(row.x1-row.x0),rh=Math.round(row.y1-row.y0);
+    var destY=Math.round(row.y0+dy);
+    var clipTop=Math.max(destY,minY),clipBot=Math.min(destY+rh,maxY);
+    if(clipBot>clipTop){
+      var srcY=Math.round(row.y0)+(clipTop-destY),ch=clipBot-clipTop;
+      gr.DrawImage(ssSceneImage,Math.round(row.x0),clipTop,rw,ch,Math.round(row.x0),srcY,rw,ch);
+    }
+  }
+  return true;
 }
 function ssDragRect(p){return {x:Math.round(Math.max(4,Math.min(W-(p.origin.x1-p.origin.x0)-4,p.origin.x0+p.pointer.x-p.grab.x))),y:Math.round(Math.max(TBH,Math.min(H-(p.origin.y1-p.origin.y0)-4,p.origin.y0+p.pointer.y-p.grab.y))),w:Math.round(p.origin.x1-p.origin.x0),h:Math.round(p.origin.y1-p.origin.y0)};}
 function ssDrawDragOverlay(gr,p){
   if(!p.origin||!ssSceneImage)return;
   var source=p.origin,r=ssDragRect(p);
-  if(!ssDragOverlay){var sx=Math.max(0,Math.floor(source.x0)),sy=Math.max(0,Math.floor(source.y0));ssDragOverlay={image:ssSceneImage.Clone(sx,sy,Math.min(r.w,W-sx),Math.min(r.h,H-sy))};}
+  if(!ssDragOverlay){
+    var sx=Math.max(0,Math.floor(source.x0)),sy=Math.max(0,Math.floor(source.y0));
+    ssDragOverlay={image:ssSceneImage.Clone(sx,sy,Math.min(r.w,W-sx),Math.min(r.h,H-sy))};
+    if(ssDragAnimEnabled()){
+      ssDragLiftScale=1;
+      ssAnimSpring('drag:lift',1.03,{from:1,omega:24,epsilon:0.001,onUpdate:function(v){
+        ssDragLiftScale=v;if(ssSelectOwner)ssSelectionRepaint();
+      },onDone:function(){
+        ssDragLiftScale=1.03;if(ssSelectOwner)ssSelectionRepaint();
+      }});
+    }else ssDragLiftScale=1;
+  }
+  var sc=ssDragAnimEnabled()?ssDragLiftScale:1;
+  var dw=sc===1?r.w:Math.round(r.w*sc),dh=sc===1?r.h:Math.round(r.h*sc);
+  var dx=sc===1?r.x:Math.round(r.x-(dw-r.w)/2),dy=sc===1?r.y:Math.round(r.y-(dh-r.h)/2);
   var rMd=typeof ssRad==='function'?ssRad('md'):8;
-  ssFillContinuousRect(gr,r.x+2,r.y+4,r.w,r.h,rMd,rMd,COL.shadow);
-  gr.DrawImage(ssDragOverlay.image,r.x,r.y,r.w,r.h,0,0,r.w,r.h,0,248);
-  ssStrokeContinuousRect(gr,r.x+.5,r.y+.5,r.w-1,r.h-1,rMd,rMd,1,COL.line);
-  if(p.indices.length>1){gr.FillEllipse(r.x+r.w-30,r.y+7,24,24,COL.text);tC(gr,String(p.indices.length),FONT.pl,COL.base,r.x+r.w-30,r.y+7,24,24);}
+  if(sc>1&&typeof ssAlpha==='function'){
+    ssFillContinuousRect(gr,dx-2,dy+10,dw+4,dh+2,rMd+3,rMd+3,ssAlpha(COL.shadow,26));
+    ssFillContinuousRect(gr,dx,dy+6,dw,dh+1,rMd+1,rMd+1,ssAlpha(COL.shadow,44));
+    ssFillContinuousRect(gr,dx+1,dy+3,dw-2,dh,rMd,rMd,ssAlpha(COL.shadow,60));
+  }else{
+    ssFillContinuousRect(gr,dx+2,dy+4,dw,dh,rMd,rMd,COL.shadow);
+  }
+  gr.DrawImage(ssDragOverlay.image,dx,dy,dw,dh,0,0,r.w,r.h,0,248);
+  ssStrokeContinuousRect(gr,dx+.5,dy+.5,dw-1,dh-1,rMd,rMd,1,COL.line);
+  if(p.indices.length>1){gr.FillEllipse(dx+dw-30,dy+7,24,24,COL.text);tC(gr,String(p.indices.length),FONT.pl,COL.base,dx+dw-30,dy+7,24,24);}
 }
 function ssPaintSelectedTrack(gr,row,lifted){
   var width=row.x1-row.x0,height=row.y1-row.y0,rSm=typeof ssRad==='function'?ssRad('sm'):4;
@@ -192,7 +302,9 @@ function ssDrawSelection(gr){
   for(var h of HB_Q)if(ssQueueRowSelected(h))ssPaintSelectedTrack(gr,h,lifting&&ssSelectOwner===ssQueueSelect);
   if(!p)return;
   if(p.rect){var r=p.rect,w=r.x1-r.x0,h2=r.y1-r.y0;if(w>0&&h2>0){gr.FillSolidRect(r.x0,r.y0,w,h2,ssAccent(28));gr.DrawRect(r.x0,r.y0,w,h2,1,COL.green);}}
-  if(p.indicator){var q=p.indicator;gr.DrawLine(q.x0,q.y,q.x1,q.y,2,COL.green);}
+  var shiftedGap=lifting&&ssUpdateDragDisplacements(p);
+  if(lifting)shiftedGap=ssDrawDragDisplacedRows(gr,p)||shiftedGap;
+  if(p.indicator&&!shiftedGap){var q=p.indicator;gr.DrawLine(q.x0,q.y,q.x1,q.y,2,COL.green);}
   if(lifting)ssDrawDragOverlay(gr,p);
 }
 function ssSelectionPayload(row){

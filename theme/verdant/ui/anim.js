@@ -124,11 +124,7 @@ function ssAnimRegister(key,fn){
 }
 
 function ssAnimUnregister(key){
-  if(ssAnimCallbacks[key]){
-    delete ssAnimCallbacks[key];
-    ssAnimCallbackCount--;
-    if(ssAnimActiveCount()<=0)ssAnimStopTimer();
-  }
+  ssAnimCancel(key);
 }
 
 /* Animate key toward target using critically-damped spring. */
