@@ -411,4 +411,38 @@ test('skeleton shimmer repaints only skeleton bounding rect via ssAnim without r
   assert.strictEqual(h.activeIntervals, 0, 'shimmer stops cleanly once skeleton clears');
 });
 
+test('footer title marquee repaints only title rect via ssAnim and renders 16-24px edge fade masks', () => {
+  const h = makeHarness();
+  h.c.UISCALE = 1; h.c.ssDensity = 1; h.c.fsMode = false; h.c.NP = { RawPath: 'file://long.flac', SubSong: 0 };
+  h.c.fb = { IsPlaying: true, IsPaused: false };
+  h.c.COL = { black: 0xFF141414, text: 0xFFFFFFFF };
+  h.c.ssAlpha = (c, a) => ((a & 255) << 24) | (c & 0xFFFFFF);
+  h.c.ssMeasureText = (g, s) => String(s).length * 10;
+  h.c.ssText = () => {}; h.c.tL = () => {};
+  h.c.ssSceneImage = { Width: 1400, Height: 900 };
+  h.c.dirtyAll = false; h.c.anyDirty = () => false;
+  h.c.gdi = { CreateImage: (w, ht) => ({ Width: w, Height: ht, GetGraphics: () => ({ FillSolidRect() {} }), ReleaseGraphics() {}, Dispose() {} }) };
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'views/bar.js'), 'utf8'), h.c, { filename: 'bar.js' });
+  const fades = [];
+  const gr = {
+    DrawImage() {},
+    FillGradRect(x, y, w, ht, ang, c1, c2) { fades.push({ x, y, w, h: ht, a1: (c1 >>> 24) & 255, a2: (c2 >>> 24) & 255 }); }
+  };
+  h.c.ssDrawFooterTitle(gr, 'A very long song title that needs smooth horizontal marquee scrolling', { Size: 14 }, h.c.COL.text, 94, 706, 180, 20);
+  // At offset=0, only right edge fade (16-24px) is drawn
+  assert.strictEqual(fades.length, 1, 'only right fade at start');
+  assert.ok(fades[0].w >= 16 && fades[0].w <= 24, 'fade width is 16-24px (got ' + fades[0].w + ')');
+  assert.strictEqual(h.activeIntervals, 1, 'marquee runs on unified ssAnim timer');
+  // Advance past 900ms reading pause
+  for (let i = 0; i < 30; i++) h.step(40);
+  assert.strictEqual(h.repaints.bar, 0, 'marquee never calls repaintBar when ssSceneImage+RepaintRect exist');
+  assert.ok(h.repaints.rects.length > 0);
+  assert.deepStrictEqual(h.repaints.rects.at(-1), { x: 94, y: 706, w: 180, h: 20 });
+  fades.length = 0;
+  assert.strictEqual(h.c.ssPaintMarqueeDamage(gr), true, 'fast-path repaints only title rect');
+  assert.strictEqual(fades.length, 2, 'mid-scroll draws both left and right edge fades');
+  h.c.ssStopFooterMarquee();
+  assert.strictEqual(h.activeIntervals, 0);
+});
+
 console.log(`${passed} animation layer checks passed`);

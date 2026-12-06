@@ -307,6 +307,7 @@ function ssPaintFrame(gr){
   if(!hasTrackInfo&&typeof ssPaintTransitionDamage==='function'&&ssPaintTransitionDamage(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
   if(!hasTrackInfo&&typeof ssPaintShimDamage==='function'&&ssPaintShimDamage(gr))return true;
+  if(!hasTrackInfo&&typeof ssPaintMarqueeDamage==='function'&&ssPaintMarqueeDamage(gr))return true;
   if(!hasTrackInfo&&ssPaintMeterDamage(gr))return true;
   if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&!ssTransDirty&&!(typeof ssFadeStart!=='undefined'&&ssFadeStart)&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
