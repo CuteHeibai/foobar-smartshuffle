@@ -44,15 +44,31 @@ function ssToggleCurrentFavorite(){
   if(!id)return;
   function pending(r){return r&&r.op==='personal_set'&&r.kind==='favorites'&&r.tracks.indexOf(id)>=0;}
   if(pending(ssFlight)||ssOut.some(pending))return;
-  var value=!ssCurrentFavorite(playing,id);
+  var prev=ssCurrentFavorite(playing,id),value=!prev;
+  var p=ssState&&ssState.personal;
+  if(p){if(playing)p.now_favorite=value;else p.resume_favorite=value;}
+  if(typeof ssPersonalFlags!=='undefined'&&ssPersonalFlags){
+    var cur=ssPersonalFlags[id]||{favorite:false,later:false};
+    ssPersonalFlags[id]={favorite:value,later:!!cur.later};
+  }
+  if(typeof repaintBar==='function')repaintBar();
   ssSend('personal_set',{kind:'favorites',tracks:[id],value:value},function(reply){
-    if(reply.ok===true)ssShowToast(value?'已收藏':'已取消收藏');
+    if(reply&&reply.ok===true){if(typeof ssShowToast==='function')ssShowToast(value?'已收藏':'已取消收藏');}
+    else if(reply&&reply.ok===false){
+      if(p){if(playing)p.now_favorite=prev;else p.resume_favorite=prev;}
+      if(typeof ssPersonalFlags!=='undefined'&&ssPersonalFlags){
+        var cur2=ssPersonalFlags[id]||{favorite:false,later:false};
+        ssPersonalFlags[id]={favorite:prev,later:!!cur2.later};
+      }
+      if(typeof repaintBar==='function')repaintBar();
+    }
   });
 }
 function ssSend(op,args,onReply){
   var r={version:1,id:ssSession+'-'+(++ssSerial),op:op}, k;
   for(k in (args||{})) if(k!=='version'&&k!=='id'&&k!=='op') r[k]=args[k];
   if(op==='preview') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
+  if(op==='play_pause') ssOut=ssOut.filter(function(q){return q.op!=='play_pause';});
   if(op==='lyrics_panel') ssOut=ssOut.filter(function(q){return q.op!=='lyrics_panel';});
   if(op==='menu_open') ssOut=ssOut.filter(function(q){return q.op!=='menu_open';});
   if(op==='cancel') ssOut=ssOut.filter(function(q){return q.op!=='preview';});

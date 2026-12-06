@@ -36,10 +36,54 @@ function ssPersonalPage(delta){
   if(offset===ssPersonal.offset)return;
   ssPersonal.offset=offset;ssPersonalScroll=ssPersonalScrollT=0;ssPersonalReload(true);
 }
+var ssPersonalOptimistic=Object.create(null);
+function ssPersonalRollback(reqId){
+  var snap=ssPersonalOptimistic[reqId];
+  if(!snap)return;
+  delete ssPersonalOptimistic[reqId];
+  for(var i=0;i<snap.entries.length;i++){
+    var e=snap.entries[i];
+    if(e.had)ssPersonalFlags[e.id]=e.prev;
+    else delete ssPersonalFlags[e.id];
+  }
+  if(ssState&&ssState.personal){
+    if(snap.hadNow)ssState.personal[snap.nowKey]=snap.prevNow;
+    if(snap.hadResume)ssState.personal[snap.resumeKey]=snap.prevResume;
+  }
+  if(typeof repaintBar==='function')repaintBar();
+  if(typeof repaintMain==='function')repaintMain(false);
+}
 function ssPersonalSet(kind,tracks,value){
   if(!ssPersonalEnabled()||(kind!=='favorites'&&kind!=='later'))return;
   tracks=ssPersonalIDs(tracks);if(!tracks.length||(typeof value!=='boolean'&&tracks.length!==1))return;
-  var args={kind:kind,tracks:tracks};if(typeof value==='boolean')args.value=value;ssSend('personal_set',args);
+  var args={kind:kind,tracks:tracks};if(typeof value==='boolean')args.value=value;
+  var field=kind==='favorites'?'favorite':'later';
+  var nowKey=kind==='favorites'?'now_favorite':'now_later';
+  var resumeKey=kind==='favorites'?'resume_favorite':'resume_later';
+  var p=ssState&&ssState.personal;
+  var nowId=(typeof NP!=='undefined'&&NP&&typeof ssTrackID==='function')?ssTrackID(NP):(ssState&&ssState.now_id||'');
+  var resId=ssState&&ssState.resume&&ssState.resume.id||'';
+  var targetVal=typeof value==='boolean'?value:!(tracks.length===1&&((nowId&&tracks[0]===nowId&&p&&typeof p[nowKey]==='boolean')?p[nowKey]:(ssPersonalFlags[tracks[0]]?ssPersonalFlags[tracks[0]][field]:false)));
+  var snap={entries:[],nowKey:nowKey,resumeKey:resumeKey,hadNow:false,prevNow:false,hadResume:false,prevResume:false};
+  var barTouched=false;
+  for(var i=0;i<tracks.length;i++){
+    var tid=tracks[i],had=!!ssPersonalFlags[tid],prev=had?{favorite:!!ssPersonalFlags[tid].favorite,later:!!ssPersonalFlags[tid].later}:null;
+    snap.entries.push({id:tid,had:had,prev:prev});
+    var next={favorite:prev?prev.favorite:false,later:prev?prev.later:false};
+    next[field]=targetVal;
+    ssPersonalFlags[tid]=next;
+    if(p&&nowId&&tid===nowId){snap.hadNow=true;snap.prevNow=!!p[nowKey];p[nowKey]=targetVal;barTouched=true;}
+    if(p&&resId&&tid===resId){snap.hadResume=true;snap.prevResume=!!p[resumeKey];p[resumeKey]=targetVal;barTouched=true;}
+  }
+  if(barTouched&&typeof repaintBar==='function')repaintBar();
+  if(typeof repaintMain==='function')repaintMain(false);
+  var reqId=ssSend('personal_set',args,function(reply){
+    if(reply&&reply.ok===false){
+      ssPersonalRollback(reqId);
+      if(typeof ssShowToast==='function')ssShowToast('操作失败：'+(reply.message||reply.error||'请重试'),'error');
+    }else delete ssPersonalOptimistic[reqId];
+  });
+  ssPersonalOptimistic[reqId]=snap;
 }
 function ssPersonalFlag(id){return ssPersonalFlags[id]||{favorite:false,later:false};}
 function ssPersonalVisible(ids,prefetch){
@@ -128,7 +172,10 @@ function ssAcceptPersonal(done,s){
       }
     }
   }
-  if(done&&done.op==='personal_set'&&response.ok!==false){ssPersonalFlags=Object.create(null);ssPersonalPrefetchCache=null;reload=true;}
+  if(done&&done.op==='personal_set'){
+    if(response.ok===false)ssPersonalRollback(done.id);
+    else{delete ssPersonalOptimistic[done.id];ssPersonalFlags=Object.create(null);ssPersonalPrefetchCache=null;reload=true;}
+  }
   if((reload||(changed&&ssPersonal.revision!==ssPersonalRevision))&&ssIsPersonal(view))ssPersonalReload();
   if(view==='history'&&ssPersonal.kind==='history'&&ssPersonalCurrent){
     // Live progress is separate from membership/page revisions. Match the play

@@ -32,7 +32,15 @@ function ssStartSimilarRadio(trackId,limit){
 }
 function playlistOfName(nm){ for(var i=0;i<plman.PlaylistCount;i++) if(plman.GetPlaylistName(i)===nm) return i; return -1; }
 function sameHandle(a,b){ return !!(a&&b&&a.Path===b.Path&&a.SubSong===b.SubSong); }
-function ssPlayOrPause(){ssSend('play_pause');}
+function ssPlayOrPause(){
+  if(typeof fb!=='undefined'&&fb&&(fb.IsPlaying||fb.IsPaused)&&typeof fb.PlayOrPause==='function'){
+    fb.PlayOrPause();
+    if(typeof repaintBar==='function')repaintBar();
+    else if(typeof repaintAll==='function')repaintAll();
+    return;
+  }
+  ssSend('play_pause');
+}
 // A playlist action resumes its native saved round; row actions remain explicit track choices.
 function playPlaylist(pl){
   if(pl<0||pl>=plman.PlaylistCount) return false;

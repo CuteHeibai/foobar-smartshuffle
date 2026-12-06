@@ -5,7 +5,7 @@ function test(name,fn){try{fn();console.log('PASS '+name);passed++;}catch(e){con
 function harness(enabled=true){
   const sent=[],timers=new Map();let timer=0;
   const c={console,Date,Math,JSON,Number,isFinite,view:'home',HB_TR:[],HB_Q:[],HB_PL:[],NP:null,drag:null,
-    ssSend(op,args){const r=Object.assign({op,id:'r'+(sent.length+1)},args);sent.push(r);return r.id;},
+    ssSend(op,args,onReply){const r=Object.assign({op,id:'r'+(sent.length+1)},args);if(onReply)r.onReply=onReply;sent.push(r);return r.id;},
     window:{SetTimeout(fn){timers.set(++timer,fn);return timer;},ClearTimeout(id){timers.delete(id);}},
     repaintAll(){},repaintMain(){},ssInvalidateSelections(){},ssState:{personal:{revision:1,enabled}},ssDensity:1,
     clampPx:(x,max)=>Math.max(0,Math.min(x,max)),R:{main:{x:0,y:0,w:500,h:400}},M:{cpad:16,rowH:56},
@@ -182,6 +182,23 @@ test('revision refresh on the same history page keeps previous items visible unt
   h.accept(h.sent.at(-1),{kind:'history',offset:0,total:2,revision:2,items:[item('newest'),item('kept')]});
   assert.equal(c.ssPersonal.loading,false);
   assert.equal(c.ssPersonal.items[0].id,'newest');
+});
+test('favorite and later toggles update optimistically and roll back on failure',()=>{
+  const h=harness(),c=h.c;
+  let barRepaints=0;c.repaintBar=()=>{barRepaints++;};
+  c.ssState.now_id='a|0';
+  c.ssState.personal.now_favorite=false;
+  c.ssState.personal.now_later=false;
+  c.ssPersonalFlags['a|0']={favorite:false,later:false};
+  c.ssPersonalSet('favorites',['a|0'],true);
+  assert.equal(c.ssPersonalFlag('a|0').favorite,true,'row heart flips immediately');
+  assert.equal(c.ssState.personal.now_favorite,true,'bar heart flips immediately');
+  assert.ok(barRepaints>=1,'bar repaints immediately');
+  const req=h.sent.at(-1);
+  // Simulate failure -> rollback
+  if(typeof req.onReply==='function')req.onReply({ok:false,error:'disk full'});
+  assert.equal(c.ssPersonalFlag('a|0').favorite,false,'row heart rolls back on failure');
+  assert.equal(c.ssState.personal.now_favorite,false,'bar heart rolls back on failure');
 });
 test('visible flags are batched, cached by revision and stale responses are rejected',()=>{
   const h=harness();h.c.ssPersonalVisible(['a','a','b']);h.c.ssPersonalVisible(['b','a']);h.tick();

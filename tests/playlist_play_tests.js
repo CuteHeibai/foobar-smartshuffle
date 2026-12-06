@@ -118,4 +118,24 @@ test('transport button and Space share the native smart-start path instead of st
  c.ssFlight=null;c.view='search';c.searchQuery='a';c.searchScroll=c.searchScrollT=0;c.on_char(32);
  assert.equal(c.searchQuery,'a ');assert.equal(h.writes.length,2,'typing a space in search cannot start playback');
 });
+test('play_pause calls fb.PlayOrPause directly when playing or paused across bar, fullscreen, and Space',()=>{
+ const h=harness(),c=h.c;const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+ Object.assign(c.window,{Width:1180,Height:780,GetProperty:(k,d)=>d,Repaint(){},RepaintRect(){}});
+ vm.runInContext(app.slice(0,app.lastIndexOf('\nlayout();')),c);
+ Object.assign(c,{ssModal:false,ssPopup:null,ctxMenu:null,confirmDel:null,dupPrompt:null,rgPrompt:null,sgMenuOpen:false,plSortMenuOpen:false,vizMenuOpen:false,renameEdit:null,view:'playlist',fsMode:false});
+ let directCalls=0,barRepaints=0;
+ c.repaintBar=()=>{barRepaints++;};
+ c.fb.PlayOrPause=()=>{directCalls++;c.fb.IsPaused=!c.fb.IsPaused;};
+ c.fb.IsPlaying=true;c.fb.IsPaused=false;
+ c.doCtrl('play');
+ assert.equal(directCalls,1,'bottom bar calls fb.PlayOrPause directly while playing');
+ assert.equal(h.writes.length,0,'no bridge round-trip while playing');
+ assert.equal(barRepaints,1,'optimistic bar repaint');
+ c.on_char(32);
+ assert.equal(directCalls,2,'Space calls fb.PlayOrPause directly while paused');
+ assert.equal(h.writes.length,0);
+ c.fsMode=true;c.on_char(32);
+ assert.equal(directCalls,3,'fullscreen Space calls fb.PlayOrPause directly');
+ assert.equal(h.writes.length,0);
+});
 console.log(passed+' playlist playback checks passed');
