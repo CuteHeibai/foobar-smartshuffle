@@ -246,7 +246,7 @@ function drawScaledQueue(gr){
   ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawQueue,COL.base);},R.libraryScales&&R.libraryScales.nav,false);
 }
 function drawMainCounted(gr){
-  ssMeterCell=null;shimCount=0; gateWaiting=0;
+  ssMeterCell=null;shimCount=0;if(typeof shimRects!=='undefined')shimRects=[]; gateWaiting=0;
   var scales=R.libraryScales;
   var scale=scales&&['home','songs','playlist','artist','album','albums','stats','settings','smart_collections','favorites','history','later'].indexOf(view)>=0?scales.main:1;
   if(view==='search'&&typeof ssSearchScale==='function')scale=ssSearchScale(R.main);
@@ -306,6 +306,7 @@ function ssPaintFrame(gr){
   if(!hasTrackInfo&&typeof ssPaintClosingPopup==='function'&&ssPaintClosingPopup(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintTransitionDamage==='function'&&ssPaintTransitionDamage(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
+  if(!hasTrackInfo&&typeof ssPaintShimDamage==='function'&&ssPaintShimDamage(gr))return true;
   if(!hasTrackInfo&&ssPaintMeterDamage(gr))return true;
   if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&!ssTransDirty&&!(typeof ssFadeStart!=='undefined'&&ssFadeStart)&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
@@ -362,6 +363,7 @@ function ssPaintFrame(gr){
     clearDirty();
     if(!modal&&typeof ssCaptureTransition==='function')ssCaptureTransition();
     var baseGraphics=ssBeginScene();ssDrawBase(baseGraphics);ssEndScene(gr,baseGraphics);ssPaintInteractions(gr,true);
+    if(typeof ssPaintShimOverlay==='function')ssPaintShimOverlay(gr);
     drawOverlays(gr);
     ssDrawTransitions(gr);ssDrawPopup(gr);
     return;
@@ -397,6 +399,7 @@ function ssPaintFrame(gr){
   // When multiple regions or an active transition coalesced in one Win32 paint tick,
   // blit full ssSceneImage so JSplitter's unioned rcPaint clear can NEVER show black gaps.
   ssEndScene(targetGraphics,gr,regions.length>1?null:regions);gr=targetGraphics;ssPaintInteractions(gr,regions.length>1?true:regions);
+  if(typeof ssPaintShimOverlay==='function')ssPaintShimOverlay(gr);
   ssDrawTransitions(gr);
   ssDrawResizers(gr);
 }

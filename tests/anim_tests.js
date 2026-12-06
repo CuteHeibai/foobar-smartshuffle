@@ -385,4 +385,30 @@ test('cover arrival fades in over 200ms, bypasses row raster cache during fade, 
   assert.strictEqual(h.activeIntervals, 0, 'cover fade timer auto-stops');
 });
 
+test('skeleton shimmer repaints only skeleton bounding rect via ssAnim without repaintMain', () => {
+  const h = makeHarness();
+  h.c.ART_CAP = 50; h.c.scrollTimer = null; h.c.ssQuietRows = true; h.c.ssSceneImage = { Width: 1400, Height: 900 };
+  h.c.dirtyAll = false; h.c.anyDirty = () => false; h.c.ssModal = false; h.c.ssPopup = null;
+  h.c.ssInk = a => ((a & 255) << 24) | 0xFFFFFF;
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/skeleton.js'), 'utf8'), h.c, { filename: 'skeleton.js' });
+  const grads = [], restores = [];
+  const gr = {
+    FillGradRectV2(x, y, w, ht) { grads.push({ x, y, w, ht }); },
+    DrawImage(img, x, y, w, ht) { restores.push({ x, y, w, h: ht }); }
+  };
+  h.c.shimCount = 0; h.c.shimRects = [];
+  h.c.shimmer(gr, 260, 120, 480, 220);
+  assert.strictEqual(grads.length, 0, 'scene render skips baking shimmer band');
+  h.c.shimSettle();
+  assert.strictEqual(h.activeIntervals, 1, 'shimmer registers on unified ssAnim timer');
+  h.step(30); h.step(30); // >=50ms cadence
+  assert.strictEqual(h.repaints.main, 0, 'shimmer never calls repaintMain');
+  assert.strictEqual(h.repaints.rects.length, 1);
+  assert.deepStrictEqual(h.repaints.rects[0], { x: 260, y: 120, w: 480, h: 220 });
+  assert.strictEqual(h.c.ssPaintShimDamage(gr), true, 'fast-path services localized shimmer damage');
+  assert.deepStrictEqual(restores[0], { x: 260, y: 120, w: 480, h: 220 });
+  h.c.shimCount = 0; h.c.shimRects = []; h.c.shimSettle();
+  assert.strictEqual(h.activeIntervals, 0, 'shimmer stops cleanly once skeleton clears');
+});
+
 console.log(`${passed} animation layer checks passed`);

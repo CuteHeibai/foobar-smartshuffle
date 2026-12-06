@@ -3,34 +3,102 @@
    every module shares one global scope, so load order is set there. */
 
 /* ---- skeleton + shimmer ---- */
-var shimTimer=null, shimCount=0;
+var shimTimer=null, shimCount=0, shimRects=[], shimDirty=false, shimLastTick=0;
+function ssShimUnionRect(){
+  var u=null;
+  for(var i=0;i<shimRects.length;i++){
+    var r=shimRects[i];if(!r||r.w<=0||r.h<=0)continue;
+    if(!u)u={x:r.x,y:r.y,w:r.w,h:r.h};
+    else{
+      var right=Math.max(u.x+u.w,r.x+r.w),bottom=Math.max(u.y+u.h,r.y+r.h);
+      u.x=Math.min(u.x,r.x);u.y=Math.min(u.y,r.y);u.w=right-u.x;u.h=bottom-u.y;
+    }
+  }
+  return u;
+}
+function ssShimTick(){
+  if(!(shimCount>0&&shimRects.length)||scrollTimer||(typeof ssAnimEnabled==='function'&&!ssAnimEnabled())){
+    stopShimAnim();return;
+  }
+  var now=Date.now();
+  if(now-shimLastTick<50)return;
+  shimLastTick=now;
+  var u=ssShimUnionRect();
+  if(!u){stopShimAnim();return;}
+  if(typeof ssSceneImage!=='undefined'&&ssSceneImage&&typeof window!=='undefined'&&typeof window.RepaintRect==='function'){
+    shimDirty=true;
+    window.RepaintRect(u.x,u.y,u.w,u.h,false);
+  }else if(typeof repaintMain==='function'){
+    repaintMain();
+  }
+}
 function shimSettle(){
   artsGating=(gateWaiting>0);   // fetch harder while a section is holding its reveal back
-  /* 16fps: a slow sweep reads fine at this rate, and every frame costs a full main repaint at a
-     moment when artwork decoding is already competing for the same thread. Suppressed entirely
-     while a scroll animation runs -- that already repaints at 60fps, and the sweep is driven off
-     the clock, so it keeps moving for free instead of scheduling redundant frames. */
-  var want=(shimCount>0 && !scrollTimer);
-  if(want && !shimTimer) shimTimer=window.SetInterval(function(){ repaintMain(); },60);
-  else if(!want && shimTimer){ window.ClearInterval(shimTimer); shimTimer=null; }
+  var animOk=typeof ssAnimEnabled==='function'?ssAnimEnabled():!(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  var want=(shimCount>0 && shimRects.length>0 && !scrollTimer && animOk);
+  if(want && !shimTimer){
+    shimLastTick=Date.now();
+    if(typeof ssAnimRegister==='function'){
+      shimTimer=1;
+      ssAnimRegister('shimmer',ssShimTick);
+    }else{
+      shimTimer=window.SetInterval(ssShimTick,60);
+    }
+  }else if(!want && shimTimer){
+    stopShimAnim();
+  }
 }
-function stopShimAnim(){ if(shimTimer){ window.ClearInterval(shimTimer); shimTimer=null; } }
+function stopShimAnim(){
+  if(typeof ssAnimUnregister==='function')ssAnimUnregister('shimmer');
+  if(shimTimer&&typeof shimTimer!=='boolean'&&shimTimer!==1){
+    try{window.ClearInterval(shimTimer);}catch(e){}
+  }
+  shimTimer=null;shimDirty=false;
+}
+function ssDrawShimmerBand(gr,x,y,w,h){
+  if(w<=0||h<=0) return;
+  var bandW=Math.max(80,Math.round(w*0.32)), span=w+bandW;
+  var bx=x-bandW+((Date.now()/3)%span);
+  var cx0=Math.max(x,bx), cx1=Math.min(x+w,bx+bandW);
+  if(cx1<=cx0) return;
+  var p0=(cx0-bx)/bandW, p1=(cx1-bx)/bandW, mid=(0.5-p0)/Math.max(0.001,p1-p0);
+  var stops=(mid<=0||mid>=1)
+    ? [0.0,ssInk(0),1.0,ssInk(0)]
+    : [0.0,ssInk(0),mid,ssInk(22),1.0,ssInk(0)];
+  try{ gr.FillGradRectV2(cx0,y,cx1-cx0,h,0,stops); }catch(e){}
+}
+function ssPaintShimOverlay(gr){
+  if(!shimRects.length)return;
+  for(var i=0;i<shimRects.length;i++){
+    var r=shimRects[i];
+    ssDrawShimmerBand(gr,r.x,r.y,r.w,r.h);
+  }
+}
+function ssPaintShimDamage(gr){
+  if(!shimDirty)return false;
+  shimDirty=false;
+  if(!shimRects.length||!ssSceneImage||fsMode||ssModal||ssPopup||
+     dirtyAll||(typeof anyDirty==='function'&&anyDirty())||
+     (typeof ssHoverDirty!=='undefined'&&ssHoverDirty)||
+     (typeof ssSelectionDirty!=='undefined'&&ssSelectionDirty)||
+     (typeof ssTransDirty!=='undefined'&&ssTransDirty))return false;
+  for(var i=0;i<shimRects.length;i++){
+    var r=shimRects[i];
+    gr.DrawImage(ssSceneImage,r.x,r.y,r.w,r.h,r.x,r.y,r.w,r.h);
+    ssDrawShimmerBand(gr,r.x,r.y,r.w,r.h);
+  }
+  return true;
+}
 /* One sweep per section rather than one per element: a single fill regardless of how many
    placeholders are showing. Clamped to the section -- RepaintRect does not clip drawing, so a
    band running past the panel edge would be stranded on the neighbouring panel. */
 function shimmer(gr,x,y,w,h){
   shimCount++;
   if(w<=0||h<=0) return;
-  var bandW=Math.max(80,Math.round(w*0.32)), span=w+bandW;
-  var bx=x-bandW+((Date.now()/3)%span);
-  var cx0=Math.max(x,bx), cx1=Math.min(x+w,bx+bandW);
-  if(cx1<=cx0) return;
-  // re-derive the stops for the clamped slice so the highlight doesn't jump as it enters or leaves
-  var p0=(cx0-bx)/bandW, p1=(cx1-bx)/bandW, mid=(0.5-p0)/Math.max(0.001,p1-p0);
-  var stops=(mid<=0||mid>=1)
-    ? [0.0,ssInk(0),1.0,ssInk(0)]
-    : [0.0,ssInk(0),mid,ssInk(22),1.0,ssInk(0)];
-  try{ gr.FillGradRectV2(cx0,y,cx1-cx0,h,0,stops); }catch(e){}
+  var rx=Math.floor(x),ry=Math.floor(y);
+  shimRects.push({x:rx,y:ry,w:Math.ceil(x+w)-rx,h:Math.ceil(y+h)-ry});
+  // Keep ssSceneImage clean (static skeleton) so localized shimmer frames restore without baking old bands.
+  if(typeof ssQuietRows==='undefined'||!ssQuietRows)ssDrawShimmerBand(gr,x,y,w,h);
 }
 /* Reveal gate. A section holds its skeleton until every handle it needs has resolved artwork,
    then appears complete instead of filling in over placeholders.
