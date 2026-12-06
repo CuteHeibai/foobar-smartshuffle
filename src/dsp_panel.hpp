@@ -26,9 +26,10 @@ inline const auto& preset_names() {
     static const std::array<std::string,7> names{"flat","bass_boost","vocal","pop","acg_rock","jazz","classical"};
     return names;
 }
-inline Bytes preset_bytes(const std::string& name) {
+namespace detail {
+inline constexpr auto preset_table = [] {
     // Gain (dB) in the host's 18 bands from 55 Hz through 20 kHz.
-    static constexpr int curves[][18] = {
+    constexpr int curves[][18] = {
         {},
         {6,6,5,4,3,2,1,0,0,0,0,0,0,0,0,0,0,0},
         {-3,-3,-2,-2,-1,0,1,2,3,3,4,3,2,1,0,0,-1,-1},
@@ -37,12 +38,20 @@ inline Bytes preset_bytes(const std::string& name) {
         {3,2,2,1,0,0,-1,-1,0,1,2,2,1,1,2,2,3,2},
         {2,2,1,1,0,0,-1,-1,-1,0,0,1,1,2,2,3,3,2}
     };
+    std::array<std::array<uint8_t, 18>, 7> table{};
+    for (size_t preset = 0; preset < table.size(); ++preset)
+        for (size_t band = 0; band < table[preset].size(); ++band)
+            table[preset][band] = static_cast<uint8_t>(20 - curves[preset][band]);
+    return table;
+}();
+}
+
+inline Bytes preset_bytes(const std::string& name) {
     const auto& names = preset_names();
     const auto pos = std::find(names.begin(), names.end(), name);
     if (pos==names.end()) throw std::invalid_argument("未知的均衡器预设");
-    Bytes bytes;
-    for (int gain : curves[pos-names.begin()]) bytes.push_back(uint8_t(20-gain));
-    return bytes;
+    const auto& bytes = detail::preset_table[static_cast<size_t>(pos - names.begin())];
+    return Bytes(bytes.begin(), bytes.end());
 }
 inline uint32_t duration(const Bytes& data) {
     if (data.size()!=4) return 0;
@@ -68,11 +77,19 @@ inline json describe(const Chain& chain, const Defaults& defaults) {
         if (!ok) state["reason"]=def ? "此 DSP 的配置格式不受支持" : "此 DSP 组件不可用";
         if (kind==Kind::crossfade) state["duration_ms"]=data && supported(kind,*data) ? duration(*data) : 2000;
         else {
-            std::string current=data ? "custom" : "flat";
-            for (const auto& name : preset_names())
-                if (data && *data==preset_bytes(name)) { current=name; break; }
+            const auto& names = preset_names();
+            const char* current = data ? "custom" : "flat";
+            if (data) {
+                for (size_t i = 0; i < detail::preset_table.size(); ++i) {
+                    const auto& preset = detail::preset_table[i];
+                    if (std::equal(data->begin(), data->end(), preset.begin(), preset.end())) {
+                        current = names[i].c_str();
+                        break;
+                    }
+                }
+            }
             state["preset"]=current;
-            state["presets"]=preset_names();
+            state["presets"]=names;
         }
         result[key_for(kind)]=std::move(state);
     }

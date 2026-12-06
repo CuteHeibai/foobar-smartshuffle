@@ -296,7 +296,11 @@ def result(target, job, document, ok, error=None, backup=None):
 def apply(target, job):
     target, job, document = validate_job(target, job)
     backup = None
-    before = set((target / 'smartshuffle-backups').glob('*'))
+    backup_dir = target / 'smartshuffle-backups'
+    env_backup = os.environ.get('SMARTSHUFFLE_BACKUP_DIR', '').strip()
+    if env_backup:
+        backup_dir = Path(env_backup).resolve()
+    before = set(backup_dir.glob('*')) if backup_dir.is_dir() else set()
     try:
         ensure_stopped(target, document)
         # The local install backend follows existing directories, so reject links
@@ -316,7 +320,7 @@ def apply(target, job):
                                      with_eslyric=False, edition=document['edition'])
         return result(target, job, document, True, backup=backup)
     except Exception as error:
-        new_backups = set((target / 'smartshuffle-backups').glob('*')) - before
+        new_backups = (set(backup_dir.glob('*')) if backup_dir.is_dir() else set()) - before
         if new_backups:
             backup = max(new_backups, key=lambda p: p.name)
         result(target, job, document, False, error, backup)

@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "json.hpp"
@@ -108,12 +109,12 @@ inline bool is_ascii_space(unsigned char ch) {
     return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f';
 }
 
-inline std::string trim_ascii(std::string_view sv) {
+inline std::string_view trim_ascii(std::string_view sv) {
     size_t begin = 0;
     size_t end = sv.size();
     while (begin < end && is_ascii_space(static_cast<unsigned char>(sv[begin]))) ++begin;
     while (end > begin && is_ascii_space(static_cast<unsigned char>(sv[end - 1]))) --end;
-    return std::string(sv.substr(begin, end - begin));
+    return sv.substr(begin, end - begin);
 }
 
 inline bool starts_with_ci(std::string_view text, std::string_view prefix) {
@@ -376,7 +377,7 @@ inline TrackValidationResult validate_editable_track(
 }
 
 inline std::optional<std::string> normalize_tag_field_name(std::string_view raw_key) {
-    const std::string trimmed = detail::trim_ascii(raw_key);
+    const std::string_view trimmed = detail::trim_ascii(raw_key);
     if (trimmed.empty()) return std::nullopt;
 
     std::string normalized;
@@ -426,7 +427,11 @@ inline std::string normalize_tag_value(std::string_view raw_value) {
         }
         cleaned.push_back(static_cast<char>(uch));
     }
-    return detail::trim_ascii(cleaned);
+    const auto trimmed = detail::trim_ascii(cleaned);
+    const auto begin = static_cast<size_t>(trimmed.data() - cleaned.data());
+    cleaned.resize(begin + trimmed.size());
+    cleaned.erase(0, begin);
+    return cleaned;
 }
 
 inline NormalizedTags validate_and_normalize_tags(const nlohmann::json& tags_json) {
@@ -435,23 +440,22 @@ inline NormalizedTags validate_and_normalize_tags(const nlohmann::json& tags_jso
     }
     NormalizedTags result;
     for (auto it = tags_json.begin(); it != tags_json.end(); ++it) {
-        const auto canonical = normalize_tag_field_name(it.key());
+        auto canonical = normalize_tag_field_name(it.key());
         if (!canonical.has_value()) {
             throw std::runtime_error("不支持编辑标签字段：" + it.key());
         }
         if (!it.value().is_string()) {
             throw std::runtime_error("标签值必须为有效文本");
         }
-        const std::string raw_value = it.value().get<std::string>();
+        const std::string_view raw_value = it.value().get_ref<const std::string&>();
         if (raw_value.size() > kMaxTagValueBytes) {
             throw std::runtime_error("标签值长度超出限制");
         }
-        const std::string norm_value = normalize_tag_value(raw_value);
-        auto existing = result.fields.find(*canonical);
-        if (existing != result.fields.end() && existing->second != norm_value) {
-            throw std::runtime_error("存在冲突的重复标签字段：" + *canonical);
+        auto norm_value = normalize_tag_value(raw_value);
+        const auto [entry, inserted] = result.fields.try_emplace(std::move(*canonical), std::move(norm_value));
+        if (!inserted && entry->second != norm_value) {
+            throw std::runtime_error("存在冲突的重复标签字段：" + entry->first);
         }
-        result.fields[*canonical] = norm_value;
     }
     return result;
 }
@@ -469,7 +473,9 @@ inline CoverFormat detect_cover_format(const uint8_t* data, size_t size) {
     return CoverFormat::Unknown;
 }
 
-inline ValidatedCover validate_and_read_cover_image(const std::filesystem::path& image_path) {
+namespace detail {
+
+inline size_t checked_cover_size(const std::filesystem::path& image_path) {
     if (image_path.empty()) {
         throw std::runtime_error("请选择封面图片文件");
     }
@@ -491,21 +497,52 @@ inline ValidatedCover validate_and_read_cover_image(const std::filesystem::path&
     if (size > kMaxCoverBytes) {
         throw std::runtime_error("封面图片大小不能超过 20 MB");
     }
+    return static_cast<size_t>(size);
+}
 
-    std::ifstream in(image_path, std::ios::binary);
+inline std::ifstream open_cover_image(const std::filesystem::path& image_path) {
+    std::ifstream in;
+#ifndef _MSC_VER
+    in.rdbuf()->pubsetbuf(nullptr, 0);
+#endif
+    in.open(image_path, std::ios::binary);
     if (!in) {
         throw std::runtime_error("无法打开封面图片文件");
     }
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+#ifdef _MSC_VER
+    // MSVC requires an open stream to disable read-ahead.
+    in.rdbuf()->pubsetbuf(nullptr, 0);
+#endif
+    return in;
+}
+
+inline CoverFormat read_cover_bytes(std::ifstream& in, uint8_t* bytes, size_t size) {
+    if (!in.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(size))) {
         throw std::runtime_error("读取封面图片文件失败");
     }
-
-    const CoverFormat fmt = detect_cover_format(bytes.data(), bytes.size());
-    if (fmt == CoverFormat::Unknown) {
+    const auto format = detect_cover_format(bytes, size);
+    if (format == CoverFormat::Unknown) {
         throw std::runtime_error("仅支持有效的 JPG 或 PNG 图片文件");
     }
-    return ValidatedCover{fmt, std::move(bytes)};
+    return format;
+}
+
+} // namespace detail
+
+inline CoverFormat validate_cover_image(const std::filesystem::path& image_path) {
+    const auto size = detail::checked_cover_size(image_path);
+    auto in = detail::open_cover_image(image_path);
+    std::array<uint8_t, 16> header;
+    return detail::read_cover_bytes(in, header.data(), std::min(size, header.size()));
+}
+
+inline ValidatedCover validate_and_read_cover_image(const std::filesystem::path& image_path) {
+    const auto size = detail::checked_cover_size(image_path);
+    auto in = detail::open_cover_image(image_path);
+    ValidatedCover cover;
+    cover.bytes.resize(size);
+    cover.format = detail::read_cover_bytes(in, cover.bytes.data(), cover.bytes.size());
+    return cover;
 }
 
 inline bool invalidate_covers_manifest(

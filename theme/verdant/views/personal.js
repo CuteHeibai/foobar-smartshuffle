@@ -160,6 +160,26 @@ function ssSmartTint(hex,alpha){
   if(typeof RGBA==='function')return RGBA((hex>>16)&255,(hex>>8)&255,hex&255,alpha);
   return COL.rowActive;
 }
+var ssSmartMoodAnim={mood:'',from:0,to:0,t0:0,timer:0};
+function ssSmartMoodPos(mood){
+  var target=mood==='chill'?1:0,reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
+  if(reduced){ssSmartMoodAnim.mood=mood;ssSmartMoodAnim.to=target;ssSmartMoodAnim.t0=0;return target;}
+  var now=Date.now(),dur=105;
+  if(ssSmartMoodAnim.mood&&ssSmartMoodAnim.mood!==mood){
+    var p0=ssSmartMoodAnim.t0?Math.min(1,(now-ssSmartMoodAnim.t0)/dur):1;
+    ssSmartMoodAnim.from=ssSmartMoodAnim.t0?(ssSmartMoodAnim.from+(ssSmartMoodAnim.to-ssSmartMoodAnim.from)*(1-Math.pow(1-p0,4))):ssSmartMoodAnim.to;
+    ssSmartMoodAnim.to=target;ssSmartMoodAnim.mood=mood;ssSmartMoodAnim.t0=now;
+  }else if(!ssSmartMoodAnim.mood){
+    ssSmartMoodAnim.mood=mood;ssSmartMoodAnim.from=ssSmartMoodAnim.to=target;ssSmartMoodAnim.t0=0;
+  }
+  if(!ssSmartMoodAnim.t0)return target;
+  var p=(now-ssSmartMoodAnim.t0)/dur;
+  if(p>=1){ssSmartMoodAnim.t0=0;return target;}
+  if(!ssSmartMoodAnim.timer&&typeof window!=='undefined'&&typeof window.SetTimeout==='function'){
+    ssSmartMoodAnim.timer=window.SetTimeout(function(){ssSmartMoodAnim.timer=0;if(view==='smart_collections'&&typeof repaintMain==='function')repaintMain(true);},8);
+  }
+  return ssSmartMoodAnim.from+(ssSmartMoodAnim.to-ssSmartMoodAnim.from)*(1-Math.pow(1-p,4));
+}
 function ssSmartMeasure(gr,text,font){
   if(!text)return 0;
   if(typeof ssMeasureText==='function')return Math.ceil(ssMeasureText(gr,text,font));
@@ -178,13 +198,15 @@ function drawSmartCollections(gr,r){
 
   var titleY=r.y+Math.round(16*s),titleH=Math.round(40*s);
   var refLabel=sc.loading?'计算中…':'刷新';
-  var refW=Math.max(Math.round(64*s),ssSmartMeasure(gr,refLabel,FONT.plSub)+Math.round(24*s)),refH=Math.round(28*s);
+  var refIco=Math.round(14*s);
+  var refW=Math.max(Math.round(74*s),refIco+Math.round(6*s)+ssSmartMeasure(gr,refLabel,FONT.plSub)+Math.round(24*s)),refH=Math.round(30*s);
   var refX=rx-refW,refY=titleY+Math.round((titleH-refH)/2);
   tL(gr,'智能合集',FONT.title,COL.text,lx,titleY,Math.max(60,refX-lx-Math.round(12*s)),titleH);
   var refHot=!sc.loading&&hv(refX,refY,refX+refW,refY+refH);
-  ssFillContinuousRect(gr,refX,refY,refW,refH,rMd,rMd,refHot?COL.rowHover:COL.elev);
+  ssFillContinuousRect(gr,refX,refY,refW,refH,rMd,rMd,refHot?COL.buttonHover:COL.elev);
   if(typeof strokeRound==='function')strokeRound(gr,refX,refY,refW,refH,rMd,1,COL.line);
-  tC(gr,refLabel,FONT.plSub,sc.loading?COL.text3:COL.text,refX,refY,refW,refH);
+  drawIcon(gr,'refresh',sc.loading?COL.text3:(refHot?COL.text:COL.text2),refX+Math.round(10*s),refY,refIco,refH,refIco);
+  tL(gr,refLabel,FONT.plSub,sc.loading?COL.text3:COL.text,refX+Math.round(10*s)+refIco+Math.round(6*s),refY,Math.max(20,refW-refIco-Math.round(22*s)),refH);
   if(!sc.loading)HB_SMART_ACTIONS.push({x0:refX,y0:refY,x1:refX+refW,y1:refY+refH,act:'refresh',label:'刷新智能合集'});
 
   var subY=titleY+titleH+Math.round(2*s);
@@ -202,42 +224,52 @@ function drawSmartCollections(gr,r){
   var nCh=colCh&&colCh.tracks?colCh.tracks.length:0;
   var moodActiveCol=sc.mood==='chill'?colCh:colEn;
   var cards=[
-    {id:'top_recent',playId:'top_recent',title:'最近高分常听',sub:'近 30 天高评分与高完播',icon:'stats',accent:0xFA2D48,count:nTop,badge:nTop+' 首',shortBadge:nTop+' 首'},
-    {id:'forgotten_favorites',playId:'forgotten_favorites',title:'收藏久未听',sub:'收藏夹近 30 天未播放',icon:'heart',accent:0xFF5E7E,count:nFav,badge:nFav+' 首',shortBadge:nFav+' 首'},
-    {id:'hidden_gems',playId:'hidden_gems',title:'曲库遗珠',sub:'未听过或极少播放曲目',icon:'songs',accent:0x30B566,count:nGem,badge:nGem+' 首',shortBadge:nGem+' 首'},
-    {id:'mood',playId:sc.mood,title:'动感 / 舒缓',sub:'音频能量与节奏分区',icon:'equalizer',accent:sc.mood==='chill'?0x5E5CE6:0x0A84FF,
+    {id:'top_recent',playId:'top_recent',title:'最近高分常听',sub:'近 30 天高评分与高完播',icon:'stats',accent:0x0A6EF0,count:nTop,badge:nTop+' 首',shortBadge:nTop+' 首'},
+    {id:'forgotten_favorites',playId:'forgotten_favorites',title:'收藏久未听',sub:'收藏夹近 30 天未播放',icon:'heart',accent:0xE13B5E,count:nFav,badge:nFav+' 首',shortBadge:nFav+' 首'},
+    {id:'hidden_gems',playId:'hidden_gems',title:'曲库遗珠',sub:'未听过或极少播放曲目',icon:'songs',accent:0x1E9E63,count:nGem,badge:nGem+' 首',shortBadge:nGem+' 首'},
+    {id:'mood',playId:sc.mood,title:'动感 / 舒缓',sub:'音频能量与节奏分区',icon:'equalizer',accent:sc.mood==='chill'?0x5856D6:0x0A84FF,
       count:(moodActiveCol&&moodActiveCol.tracks?moodActiveCol.tracks.length:0),badge:'动感 '+nEn+' · 舒缓 '+nCh,shortBadge:'动 '+nEn+' / 舒 '+nCh}
   ];
   var cols=w>=Math.round(800*s)?4:2,cGap=Math.round(12*s);
-  var cardW=Math.floor((w-cGap*(cols-1))/cols),cardH=Math.round((cols===4?110:98)*s);
+  var cardW=Math.floor((w-cGap*(cols-1))/cols),cardH=Math.round((cols===4?114:102)*s);
   var cardsY=subY+Math.round(28*s),cardRows=Math.ceil(cards.length/cols);
   for(var ci=0;ci<cards.length;ci++){
     var cd=cards[ci],col=ci%cols,rowIdx=Math.floor(ci/cols);
     var cx=lx+col*(cardW+cGap),cy=cardsY+rowIdx*(cardH+cGap);
     var active=sc.selected===cd.id,cHot=hv(cx,cy,cx+cardW,cy+cardH);
-    var fill=active?(typeof ssAccent==='function'?ssAccent(isDark?24:14):COL.rowActive):(cHot?COL.rowHover:COL.elev);
-    ssFillContinuousRect(gr,cx,cy,cardW,cardH,rLg,rLg,fill);
-    if(typeof strokeRound==='function')strokeRound(gr,cx,cy,cardW,cardH,rLg,active?1.5:1,active?COL.green:COL.line);
-    var cPad=Math.round(12*s),icoSz=Math.round(26*s);
-    gr.FillEllipse(cx+cPad,cy+cPad,icoSz,icoSz,ssSmartTint(cd.accent,isDark?52:30));
-    drawIcon(gr,cd.icon,ssSmartTint(cd.accent,255),cx+cPad,cy+cPad,icoSz,icoSz,Math.round(14*s));
+    var accentRgb=typeof RGB==='function'?RGB((cd.accent>>16)&255,(cd.accent>>8)&255,cd.accent&255):COL.green;
+    var baseTint=typeof blend==='function'?blend(COL.elev,accentRgb,active?(isDark?0.18:0.11):(cHot?(isDark?0.10:0.06):(isDark?0.05:0.03))):COL.elev;
+    if((active||cHot)&&typeof RGBA==='function')ssFillContinuousRect(gr,cx,cy+2,cardW,cardH,rLg,rLg,RGBA(0,0,0,isDark?38:16));
+    ssFillContinuousRect(gr,cx,cy,cardW,cardH,rLg,rLg,baseTint);
+    var rimCol=active?accentRgb:(typeof ssInk==='function'?ssInk(isDark?(cHot?32:18):(cHot?22:12)):COL.line);
+    if(typeof strokeRound==='function')strokeRound(gr,cx,cy,cardW,cardH,rLg,active?1.5:1,rimCol);
+    if(isDark&&typeof strokeRound==='function'&&typeof RGBA==='function')
+      strokeRound(gr,cx+1,cy+1,cardW-2,cardH-2,Math.max(3,rLg-1),1,RGBA(255,255,255,active?18:10));
+    var cPad=Math.round(13*s),icoSz=Math.round(28*s);
+    gr.FillEllipse(cx+cPad,cy+cPad,icoSz,icoSz,ssSmartTint(cd.accent,isDark?54:28));
+    drawIcon(gr,cd.icon,ssSmartTint(cd.accent,255),cx+cPad,cy+cPad,icoSz,icoSz,Math.round(15*s));
     var availBdg=Math.max(24,cardW-icoSz-cPad*2-Math.round(8*s));
     var fullBdgW=ssSmartMeasure(gr,cd.badge,FONT.plSub)+Math.round(6*s);
     var showBdg=fullBdgW<=availBdg?cd.badge:cd.shortBadge;
     var bdgW=Math.min(availBdg,ssSmartMeasure(gr,showBdg,FONT.plSub)+Math.round(6*s));
-    tR(gr,showBdg,FONT.plSub,COL.text2,cx+cardW-cPad-bdgW,cy+cPad,bdgW,icoSz);
-    // Title spans full card inner width; compact play circle stays cleanly on the subtitle row.
+    tR(gr,showBdg,FONT.plSub,active?COL.text:COL.text2,cx+cardW-cPad-bdgW,cy+cPad,bdgW,icoSz);
     var titleFullW=Math.max(40,cardW-cPad*2);
-    var cardTitleY=cy+cPad+icoSz+Math.round(7*s);
-    tL(gr,cd.title,FONT.pl,COL.text,cx+cPad,cardTitleY,titleFullW,Math.round(21*s));
-    var playBtnSz=Math.round(24*s),playBtnX=cx+cardW-cPad-playBtnSz,playBtnY=cy+cardH-cPad-playBtnSz;
-    var subRowW=Math.max(30,(cd.count>0?playBtnX-Math.round(8*s):cx+cardW-cPad)-(cx+cPad));
-    tL(gr,cd.sub,FONT.plSub,COL.text2,cx+cPad,cardTitleY+Math.round(22*s),subRowW,Math.round(18*s));
+    var cardTitleY=cy+cPad+icoSz+Math.round(8*s);
+    var drawCardText=function(tg){
+      tL(tg,cd.title,FONT.card,COL.text,cx+cPad,cardTitleY,titleFullW,Math.round(22*s));
+      var playBtnSz=Math.round(26*s),playBtnX=cx+cardW-cPad-playBtnSz,playBtnY=cy+cardH-cPad-playBtnSz;
+      var subRowW=Math.max(30,(cd.count>0?playBtnX-Math.round(8*s):cx+cardW-cPad)-(cx+cPad));
+      tL(tg,cd.sub,FONT.plSub,COL.text2,cx+cPad,cardTitleY+Math.round(23*s),subRowW,Math.round(18*s));
+    };
+    if(typeof ssDrawPaneLabels==='function')ssDrawPaneLabels(gr,drawCardText,baseTint);
+    else drawCardText(gr);
     HB_SMART_ACTIONS.push({x0:cx,y0:cy,x1:cx+cardW,y1:cy+cardH,act:'card',id:cd.id,label:cd.title+'（'+showBdg+'）'});
     if(cd.count>0){
+      var playBtnSz=Math.round(26*s),playBtnX=cx+cardW-cPad-playBtnSz,playBtnY=cy+cardH-cPad-playBtnSz;
       var pHot=hv(playBtnX,playBtnY,playBtnX+playBtnSz,playBtnY+playBtnSz);
-      gr.FillEllipse(playBtnX,playBtnY,playBtnSz,playBtnSz,pHot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green));
-      drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,playBtnX+1,playBtnY,playBtnSz,playBtnSz,Math.round(playBtnSz*.44));
+      if(typeof RGBA==='function')gr.FillEllipse(playBtnX,playBtnY+1,playBtnSz,playBtnSz,RGBA(0,0,0,28));
+      gr.FillEllipse(playBtnX,playBtnY,playBtnSz,playBtnSz,pHot?(COL.accentFillHover||COL.greenHover):(active?accentRgb:(COL.accentFill||COL.green)));
+      drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,playBtnX+1,playBtnY,playBtnSz,playBtnSz,Math.round(playBtnSz*.46));
       HB_SMART_ACTIONS.push({x0:playBtnX,y0:playBtnY,x1:playBtnX+playBtnSz,y1:playBtnY+playBtnSz,act:'card-play',id:cd.playId,label:'播放 '+cd.title});
     }
   }
@@ -250,8 +282,8 @@ function drawSmartCollections(gr,r){
   var countLabel=tracks.length+' 首';
   var headingW=ssSmartMeasure(gr,heading,FONT.sect2)+Math.round(4*s);
   var countPillW=ssSmartMeasure(gr,countLabel,FONT.plSub)+Math.round(18*s),countPillH=Math.round(22*s);
-  var pBtnW=Math.max(Math.round(84*s),ssSmartMeasure(gr,'一键播放',FONT.plSub)+Math.round(26*s));
-  var qBtnW=Math.max(Math.round(100*s),ssSmartMeasure(gr,'全部加入队列',FONT.plSub)+Math.round(26*s));
+  var pBtnW=Math.max(Math.round(96*s),ssSmartMeasure(gr,'一键播放',FONT.plSub)+Math.round(42*s));
+  var qBtnW=Math.max(Math.round(112*s),ssSmartMeasure(gr,'全部加入队列',FONT.plSub)+Math.round(42*s));
   var actGap=Math.round(8*s),btnH=Math.round(30*s);
   var isMood=sc.selected==='mood';
   var segW=isMood?Math.max(Math.round(104*s),ssSmartMeasure(gr,'动感',FONT.plSub)+ssSmartMeasure(gr,'舒缓',FONT.plSub)+Math.round(44*s)):0;
@@ -277,15 +309,18 @@ function drawSmartCollections(gr,r){
     segX=Math.max(lx+headDrawW+Math.round(6*s),segX);
     var wellBg=typeof ssInk==='function'?ssInk(isDark?20:11):COL.elev,sPad=3,rIn=Math.max(3,rMd-sPad),halfW=Math.floor((segW-sPad*2)/2);
     ssFillContinuousRect(gr,segX,segY,segW,segH,rMd,rMd,wellBg);
+    var moodPos=ssSmartMoodPos(sc.mood),thumbX=Math.round(segX+sPad+halfW*moodPos),thumbY=segY+sPad,thumbH=segH-sPad*2;
+    if(!isDark&&typeof RGBA==='function')ssFillContinuousRect(gr,thumbX,thumbY+1,halfW,thumbH,rIn,rIn,RGBA(0,0,0,18));
+    ssFillContinuousRect(gr,thumbX,thumbY,halfW,thumbH,rIn,rIn,isDark?COL.hover:COL.base);
+    if(typeof strokeRound==='function')strokeRound(gr,thumbX,thumbY,halfW,thumbH,rIn,1,isDark?COL.submenuLine:(typeof RGBA==='function'?RGBA(0,0,0,14):COL.line));
     var moods=[{val:'energetic',label:'动感'},{val:'chill',label:'舒缓'}];
     for(var mi=0;mi<2;mi++){
       var mx0=segX+sPad+mi*halfW,mw0=mi===1?(segX+segW-sPad-mx0):halfW,my0=segY+sPad,mh0=segH-sPad*2;
       var mOn=sc.mood===moods[mi].val,mHot=hv(mx0,my0,mx0+mw0,my0+mh0);
-      if(mOn){
-        ssFillContinuousRect(gr,mx0,my0,mw0,mh0,rIn,rIn,isDark?COL.hover:COL.base);
-        if(typeof strokeRound==='function')strokeRound(gr,mx0,my0,mw0,mh0,rIn,1,COL.line);
-      }else if(mHot)ssFillContinuousRect(gr,mx0,my0,mw0,mh0,rIn,rIn,COL.rowHover);
-      tC(gr,moods[mi].label,FONT.plSub,mOn?COL.text:COL.text2,mx0,my0,mw0,mh0);
+      if(!mOn&&mHot)ssFillContinuousRect(gr,mx0,my0,mw0,mh0,rIn,rIn,COL.rowHover);
+      var mProx=Math.max(0,1-Math.abs(moodPos-mi));
+      var mCol=typeof blend==='function'?blend(COL.text2,COL.text,mProx):(mOn?COL.text:COL.text2);
+      tC(gr,moods[mi].label,FONT.plSub,mCol,mx0,my0,mw0,mh0);
       HB_SMART_ACTIONS.push({x0:mx0,y0:my0,x1:mx0+mw0,y1:my0+mh0,act:'mood',val:moods[mi].val,label:'切换为'+moods[mi].label});
     }
   }
@@ -294,15 +329,19 @@ function drawSmartCollections(gr,r){
   var btnY=stackedBar?(barY+barH+Math.round(8*s)):(barY+Math.round((barH-btnH)/2));
   var pBtnX=stackedBar?lx:(rx-qBtnW-actGap-pBtnW);
   var qBtnX=stackedBar?(lx+pBtnW+actGap):(rx-qBtnW);
-  var pAllHot=hasTracks&&hv(pBtnX,btnY,pBtnX+pBtnW,btnY+btnH);
+  var pAllHot=hasTracks&&hv(pBtnX,btnY,pBtnX+pBtnW,btnY+btnH),btnIco=Math.round(14*s);
   ssFillContinuousRect(gr,pBtnX,btnY,pBtnW,btnH,rMd,rMd,hasTracks?(pAllHot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green)):COL.seekbg);
-  tC(gr,'一键播放',FONT.plSub,hasTracks?(COL.onAccentFill||COL.onAccent):(COL.onDisabled||COL.text3),pBtnX,btnY,pBtnW,btnH);
+  var pFg=hasTracks?(COL.onAccentFill||COL.onAccent):(COL.onDisabled||COL.text3);
+  drawIcon(gr,'play',pFg,pBtnX+Math.round(10*s),btnY,btnIco,btnH,btnIco);
+  tL(gr,'一键播放',FONT.plSub,pFg,pBtnX+Math.round(10*s)+btnIco+Math.round(5*s),btnY,Math.max(20,pBtnW-btnIco-Math.round(20*s)),btnH);
   if(hasTracks)HB_SMART_ACTIONS.push({x0:pBtnX,y0:btnY,x1:pBtnX+pBtnW,y1:btnY+btnH,act:'play-all',id:activeId,label:'一键播放 '+heading});
 
   var qAllHot=hasTracks&&hv(qBtnX,btnY,qBtnX+qBtnW,btnY+btnH);
-  ssFillContinuousRect(gr,qBtnX,btnY,qBtnW,btnH,rMd,rMd,hasTracks?(qAllHot?COL.rowHover:COL.elev):COL.base);
+  ssFillContinuousRect(gr,qBtnX,btnY,qBtnW,btnH,rMd,rMd,hasTracks?(qAllHot?COL.buttonHover:COL.elev):COL.base);
   if(typeof strokeRound==='function')strokeRound(gr,qBtnX,btnY,qBtnW,btnH,rMd,1,COL.line);
-  tC(gr,'全部加入队列',FONT.plSub,hasTracks?COL.text:(COL.onDisabled||COL.text3),qBtnX,btnY,qBtnW,btnH);
+  var qFg=hasTracks?COL.text:(COL.onDisabled||COL.text3);
+  drawIcon(gr,'queue',hasTracks?(qAllHot?COL.text:COL.text2):qFg,qBtnX+Math.round(10*s),btnY,btnIco,btnH,btnIco);
+  tL(gr,'全部加入队列',FONT.plSub,qFg,qBtnX+Math.round(10*s)+btnIco+Math.round(5*s),btnY,Math.max(20,qBtnW-btnIco-Math.round(20*s)),btnH);
   if(hasTracks)HB_SMART_ACTIONS.push({x0:qBtnX,y0:btnY,x1:qBtnX+qBtnW,y1:btnY+btnH,act:'queue-all',id:activeId,label:'全部加入待播队列'});
 
   var barBottom=stackedBar?(btnY+btnH):(barY+barH);

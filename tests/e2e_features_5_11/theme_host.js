@@ -63,7 +63,7 @@ function graphics() {
         SetTextRenderingHint() {}, SetSmoothingMode() {}, SetInterpolationMode() {},
         SetClip: setClip, SetClipRect: setClip, ResetClip() { clip = null; },
         FillPolygon() {}, DrawPolygon() {}, DrawEllipse() {},
-        DrawRoundRect() {}, FillRoundRect() {}, SetTransform() {}, ResetTransform() {}
+        DrawRoundRect() {}, FillRoundRect: (x, y, w, h, rx, ry, color) => rect(x, y, w, h, color), SetTransform() {}, ResetTransform() {}
     };
 }
 

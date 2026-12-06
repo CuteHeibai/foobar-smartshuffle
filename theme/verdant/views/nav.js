@@ -3,29 +3,72 @@
    every module shares one global scope, so load order is set there. */
 
 var HB_ARTISTS_NAV=null,HB_STATS_NAV=null,HB_SMART_NAV=null;
+var ssNavGlide={key:'',fromY:0,fromH:0,toY:0,toH:0,t0:0,timer:0};
+function ssNavGlideRect(key,targetY,targetH){
+  var reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
+  if(reduced){ssNavGlide.key=key;ssNavGlide.toY=targetY;ssNavGlide.toH=targetH;ssNavGlide.t0=0;return {y:targetY,h:targetH};}
+  var now=Date.now(),dur=105;
+  if(ssNavGlide.key&&ssNavGlide.key!==key){
+    var prevP=ssNavGlide.t0?Math.min(1,(now-ssNavGlide.t0)/dur):1;
+    var prevEase=1-Math.pow(1-prevP,4);
+    ssNavGlide.fromY=ssNavGlide.t0?(ssNavGlide.fromY+(ssNavGlide.toY-ssNavGlide.fromY)*prevEase):ssNavGlide.toY;
+    ssNavGlide.fromH=ssNavGlide.t0?(ssNavGlide.fromH+(ssNavGlide.toH-ssNavGlide.fromH)*prevEase):ssNavGlide.toH;
+    ssNavGlide.toY=targetY;ssNavGlide.toH=targetH;ssNavGlide.key=key;ssNavGlide.t0=now;
+  }else if(!ssNavGlide.key){
+    ssNavGlide.key=key;ssNavGlide.fromY=ssNavGlide.toY=targetY;ssNavGlide.fromH=ssNavGlide.toH=targetH;ssNavGlide.t0=0;
+  }else{
+    ssNavGlide.toY=targetY;ssNavGlide.toH=targetH;
+  }
+  if(!ssNavGlide.t0)return {y:targetY,h:targetH};
+  var p=(now-ssNavGlide.t0)/dur;
+  if(p>=1){ssNavGlide.t0=0;return {y:targetY,h:targetH};}
+  var ease=1-Math.pow(1-p,4);
+  if(!ssNavGlide.timer&&typeof window!=='undefined'&&typeof window.SetTimeout==='function'){
+    ssNavGlide.timer=window.SetTimeout(function(){ssNavGlide.timer=0;if(typeof repaintNavAll==='function')repaintNavAll();},8);
+  }
+  return {y:Math.round(ssNavGlide.fromY+(ssNavGlide.toY-ssNavGlide.fromY)*ease),h:Math.round(ssNavGlide.fromH+(ssNavGlide.toH-ssNavGlide.fromH)*ease)};
+}
 // one sidebar playlist row: compact cover + name + subtitle
 function ssNavSelectFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?22:16):COL.rowActive;}
 function ssNavHoverFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?12:8):COL.rowHover;}
+function ssDrawNavAccentBar(gr,x,pillY,pillH,rad,s){
+  var barW=Math.max(3,Math.round(3*s));
+  var straightH=Math.max(10,pillH-Math.round(rad*2));
+  var barH=Math.min(straightH,Math.max(12,Math.round(pillH*0.48)));
+  if((pillH-barH)%2!==0&&barH>8)barH-=1;
+  var barY=pillY+(pillH-barH)/2, r=Math.max(1,Math.floor(barW/2));
+  if(gr&&typeof gr.FillRoundRect==='function'&&barW>=r*2&&barH>=r*2)gr.FillRoundRect(x,barY,barW,barH,r,r,COL.green);
+  else ssFillContinuousRect(gr,x,barY,barW,barH,r,r,COL.green);
+}
 function drawNavRow(gr,y,h,on,hov,pi,name,sub,picked,isSource){
   var s=ssDensity,pad=Math.round(12*s),rm=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rs=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
-  if(on||hov||picked) ssFillContinuousRect(gr,R.navLib.x+pad,y+2,R.navLib.w-pad*2,h-4,rm,rm,on||picked?ssNavSelectFill():ssNavHoverFill());
-  else if(isSource&&typeof ssAccent==='function') ssFillContinuousRect(gr,R.navLib.x+pad,y+2,R.navLib.w-pad*2,h-4,rm,rm,ssAccent(14));
-  if(isSource){
-    var barH=Math.max(12,Math.round(h*.48)),barW=Math.max(3,Math.round(3*s));
-    ssFillContinuousRect(gr,R.navLib.x+pad,y+Math.round((h-barH)/2),barW,barH,barW/2,barW/2,COL.green);
-  }
+  var pillY=Math.round(y)+2,pillH=Math.round(h)-4;
+  if(on||hov||picked) ssFillContinuousRect(gr,R.navLib.x+pad,pillY,R.navLib.w-pad*2,pillH,rm,rm,on||picked?ssNavSelectFill():ssNavHoverFill());
+  else if(isSource&&typeof ssAccent==='function') ssFillContinuousRect(gr,R.navLib.x+pad,pillY,R.navLib.w-pad*2,pillH,rm,rm,ssAccent(14));
+  if(isSource) ssDrawNavAccentBar(gr,R.navLib.x+pad,pillY,pillH,rm,s);
   var cs=Math.round(34*s), cx=R.navLib.x+Math.round(18*s), cy=y+Math.round((h-cs)/2);
   if(pi>=0) drawPlCover(gr,cx,cy,cs,rs,pi,name); else drawLibCover(gr,cx,cy,cs,rs);
+  if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function'){
+    var navDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+    strokeRound(gr,cx,cy,cs,cs,rs,1,ssInk(navDark?24:14));
+  }
   var right=R.navLib.x+R.navLib.w,badgeReserve=picked?36:(isSource&&!(hov&&pi>=0))?26:(hov&&pi>=0)?24:0;
   var tx=cx+cs+Math.round(10*s),tw=Math.max(1,right-pad-Math.round(8*s)-tx-badgeReserve);
   tL(gr,name,FONT.pl,isSource?COL.green:COL.text,tx,y+Math.round(7*s),tw,Math.round(18*s));
   tL(gr,isSource?('播放来源 · '+sub):sub,FONT.plSub,isSource?COL.green:COL.text3,tx,y+Math.round(25*s),tw,Math.round(15*s));
-  if(picked)tC(gr,'\uE73E',FONT.icon,COL.green,right-52,y,24,h);
+  if(picked)drawIcon(gr,'check',COL.green,right-Math.round(40*s),y,Math.round(20*s),h,Math.round(15*s));
   else if(isSource&&!(hov&&pi>=0)&&typeof drawIcon==='function')drawIcon(gr,'equalizer',COL.green,right-pad-Math.round(22*s),y,Math.round(16*s),h,Math.round(13*s));
 }
-function ssDrawNavItem(gr,x,w,y,h,icon,label,on,hov,rightText,s){
+function ssDrawNavItem(gr,x,w,y,h,icon,label,on,hov,rightText,s,glideKey){
   var pad=Math.round(12*s),rItem=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  if(on||hov) ssFillContinuousRect(gr,x+pad,y+1,w-pad*2,h-2,rItem,rItem,on?ssNavSelectFill():ssNavHoverFill());
+  var pillY=Math.round(y)+1,pillH=Math.round(h)-2;
+  if(on){
+    var g=glideKey?ssNavGlideRect(glideKey,pillY,pillH):{y:pillY,h:pillH};
+    ssFillContinuousRect(gr,x+pad,g.y,w-pad*2,g.h,rItem,rItem,ssNavSelectFill());
+    ssDrawNavAccentBar(gr,x+pad,g.y,g.h,rItem,s);
+  }else if(hov){
+    ssFillContinuousRect(gr,x+pad,pillY,w-pad*2,pillH,rItem,rItem,ssNavHoverFill());
+  }
   var isz=Math.round(16*s),ix=x+Math.round(20*s),iy=y+Math.round((h-isz)/2);
   drawIcon(gr,icon,on?COL.green:(hov?COL.text:COL.text2),ix,iy,isz,isz,isz);
   var tx=ix+isz+Math.round(10*s),countW=0;
@@ -74,7 +117,7 @@ function drawNav(gr){
   tL(gr,'音乐库',FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
   var personalEnabled=typeof ssPersonalEnabled==='function'&&ssPersonalEnabled();
   var personalRoom=R.navLib.h-footH-48*s-libRowsH-40*s;
-  var personalH=typeof ssPersonalTitle==='function'?Math.max(25*s,Math.min(rowH,personalRoom/3)):0;
+  var personalH=typeof ssPersonalTitle==='function'?Math.floor(Math.max(25*s,Math.min(rowH,personalRoom/3))):0;
   var groupGap=Math.round(14*s),secSpan=groupGap+secH+secPad;
   var secGap=personalH&&personalRoom>rowH*3+secSpan+Math.round(24*s)?secSpan:Math.round(6*s);
   var plHeadH=secSpan;
@@ -136,7 +179,7 @@ function drawNav(gr){
   for(var e=0;e<libEntries.length;e++){
     var ey=pinY+e*rowH,entry=libEntries[e];
     var eb=e===0?{x0:R.navLib.x,y0:ey,x1:R.navLib.x+R.navLib.w,y1:ey+rowH}:{x0:R.navLib.x+pad,y0:ey,x1:R.navLib.x+R.navLib.w-pad,y1:ey+rowH};
-    ssDrawNavItem(gr,R.navLib.x,R.navLib.w,ey,rowH,entry.icon,entry.label,entry.on,hv(eb.x0,ey,eb.x1,eb.y1),entry.count,s);
+    ssDrawNavItem(gr,R.navLib.x,R.navLib.w,ey,rowH,entry.icon,entry.label,entry.on,hv(eb.x0,ey,eb.x1,eb.y1),entry.count,s,'lib:'+e);
     if(e===0)HB_ALLSONGS=eb;else if(e===1)HB_ALBUMS=eb;else if(e===2)HB_ARTISTS_NAV=eb;else if(e===3)HB_STATS_NAV=eb;else HB_SMART_NAV=eb;
   }
   if(personalH){
@@ -147,7 +190,7 @@ function drawNav(gr){
       var kind=kinds[p].id,py=pBase+p*personalH,on=view===kind,hot=hv(R.navLib.x+pad,py,R.navLib.x+R.navLib.w-pad,py+personalH);
       var count=summary[kind==='history'?'history_count':kind==='favorites'?'favorites_count':'later_count']||0;
       var countText=personalEnabled?(count>0?fmtNum(count):''):'关闭';
-      ssDrawNavItem(gr,R.navLib.x,R.navLib.w,py,personalH,kinds[p].icon,ssPersonalTitle(kind),on,hot,countText,s);
+      ssDrawNavItem(gr,R.navLib.x,R.navLib.w,py,personalH,kinds[p].icon,ssPersonalTitle(kind),on,hot,countText,s,'personal:'+kind);
       HB_PERSONAL.push({x0:R.navLib.x+pad,y0:py,x1:R.navLib.x+R.navLib.w-pad,y1:py+personalH,kind:kind});
     }
   }
@@ -162,8 +205,13 @@ function drawNav(gr){
     if(personalH)HB_PERSONAL=HB_PERSONAL.filter(clipped);
     layer.finish();gr=outer;listTop=scrollTop;
   }
-  if(navScroll>0)gr.DrawLine(R.navLib.x+12,listTop,R.navLib.x+R.navLib.w-12,listTop,1,COL.line);
-  if(navScroll<maxPx)gr.DrawLine(R.navLib.x+12,cropY,R.navLib.x+R.navLib.w-12,cropY,1,COL.line);
+  var fadeH=Math.min(18,Math.floor(viewH/3));
+  if(navScroll>0&&fadeH>2&&typeof gr.FillGradRect==='function'&&typeof ssAlpha==='function')
+    gr.FillGradRect(R.navLib.x+8,listTop,R.navLib.w-16,fadeH,90,COL.black,ssAlpha(COL.black,0));
+  else if(navScroll>0)gr.DrawLine(R.navLib.x+12,listTop,R.navLib.x+R.navLib.w-12,listTop,1,COL.line);
+  if(navScroll<maxPx&&fadeH>2&&typeof gr.FillGradRect==='function'&&typeof ssAlpha==='function')
+    gr.FillGradRect(R.navLib.x+8,cropY-fadeH,R.navLib.w-16,fadeH,90,ssAlpha(COL.black,0),COL.black);
+  else if(navScroll<maxPx)gr.DrawLine(R.navLib.x+12,cropY,R.navLib.x+R.navLib.w-12,cropY,1,COL.line);
   drawScrollbarN(gr,R.navLib.x+R.navLib.w-9,listTop,viewH,navScroll,maxPx,viewH,contentH,[R.navLib.x,R.navLib.y,R.navLib.x+R.navLib.w,R.navLib.y+R.navLib.h]);
   drawAddPlaylist(gr,footTop,footH);
 }

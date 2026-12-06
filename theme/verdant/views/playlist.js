@@ -18,12 +18,19 @@ function drawPlaylist(gr,r){
   drawPlCover(gr,lx,ay,art,rMd,p.i,p.name);
   var button=Math.max(32,Math.round(38*s)),barY=ay+art+Math.round(6*s),playSpace=0;
   if(p.count>0){HB_PLAYLIST_PLAY=drawPlaylistPlay(gr,lx,barY,button,p.i);playSpace=button+Math.round(10*s);}
-  var addW=Math.min(136*s,list.w-art-48*s),addX=rx-addW,addY=r.y+10*s,showAdd=canEditPl(p.i)&&addW>82*s;
+  var addNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'添加文件夹',FONT.plSub,Math.round(30*s)))+Math.round(40*s):Math.round(136*s);
+  var addW=Math.round(Math.min(Math.max(Math.round(132*s),addNeed),list.w-art-48*s)),addH=Math.round(30*s),addX=Math.round(rx-addW),addY=Math.round(r.y+10*s),showAdd=canEditPl(p.i)&&addW>82*s;
   if(showAdd){
-    ssFillContinuousRect(gr,addX,addY,addW,28*s,rMd,rMd,COL.elev);tC(gr,'＋ 添加文件夹',FONT.pl,COL.green,addX,addY,addW,28*s);
-    HB_PLADD_FOLDER={x0:addX,y0:addY,x1:addX+addW,y1:addY+28*s};
+    var addHot=hv(addX,addY,addX+addW,addY+addH),addIco=Math.round(14*s);
+    ssFillContinuousRect(gr,addX,addY,addW,addH,rMd,rMd,addHot?COL.buttonHover:COL.elev);
+    if(typeof strokeRound==='function')strokeRound(gr,addX,addY,addW,addH,rMd,1,addHot?COL.green:COL.line);
+    drawIcon(gr,'add',COL.green,addX+Math.round(10*s),addY,addIco,addH,addIco);
+    tL(gr,'添加文件夹',FONT.plSub,addHot?COL.text:COL.green,addX+Math.round(10*s)+addIco+Math.round(5*s),addY,Math.max(1,addW-addIco-Math.round(20*s)),addH);
+    HB_PLADD_FOLDER={x0:addX,y0:addY,x1:addX+addW,y1:addY+addH};
   }
-  var sortDirW=38,sortGap=8,sortPillW=Math.max(1,Math.min(200,list.w-playSpace-sortDirW-sortGap));
+  var sortLabel='排序：'+labelOf(PL_SORTS,plSort,'歌手');
+  var sortNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,sortLabel,FONT.pl,button))+Math.round(48*s):Math.round(200*s);
+  var sortDirW=Math.round(38*s),sortGap=Math.round(8*s),sortPillW=Math.max(1,Math.min(Math.max(Math.round(196*s),sortNeed),list.w-playSpace-sortDirW-sortGap));
   var sortX=rx-sortDirW-sortGap-sortPillW,sortY=barY;
   var tx=lx+art+24*s,tw=Math.max(1,rx-tx-(showAdd?addW+10*s:0));
   var text=ssHeaderBoxes(art,false,s);

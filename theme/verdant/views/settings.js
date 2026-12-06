@@ -13,8 +13,8 @@ var SS_SETTINGS_TABS=[
   {id:'personal',label:'个人与统计',icon:'heart'},
   {id:'updates',label:'软件更新',icon:'refresh'},
   {id:'advanced',label:'高级',icon:'tools'},
-  {id:'shortcuts',label:'快捷键',icon:'tools'},
-  {id:'duplicates',label:'重复文件体检',icon:'library'}
+  {id:'shortcuts',label:'快捷键',icon:'keyboard'},
+  {id:'duplicates',label:'重复文件体检',icon:'duplicates'}
 ];
 
 var ssDuplicateRows=[],ssDuplicateStatus='',ssDuplicateLoading=false;
@@ -82,6 +82,7 @@ function ssSettingsMainDirty(){
 }
 function ssSettingsQueueWidgets(keys){
   if(view!=='settings'||typeof ssSceneImage==='undefined'||!ssSceneImage||ssSettingsMainDirty()||
+     (typeof ssTransDirty!=='undefined'&&ssTransDirty)||(typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
      (typeof ssModal!=='undefined'&&ssModal)||(typeof ssPopup!=='undefined'&&ssPopup)||
      (typeof ssTrackInfo!=='undefined'&&ssTrackInfo)||
      (typeof fsMode!=='undefined'&&fsMode))return false;
@@ -119,7 +120,7 @@ function ssSettingsAnimTick(){
 }
 function ssSettingsAnimStart(key,from,to,dur){
   if((typeof ssReducedMotion!=='undefined'&&ssReducedMotion)||Math.abs(to-from)<0.0005){delete ssSettingsAnim[key];return;}
-  ssSettingsAnim[key]={from:from,to:to,t0:Date.now(),dur:Math.min(190,dur||170)};
+  ssSettingsAnim[key]={from:from,to:to,t0:Date.now(),dur:Math.min(130,dur||115)};
   if(!ssSettingsAnimTimer)ssSettingsAnimTimer=window.SetInterval(ssSettingsAnimTick,8);
 }
 function ssSettingsAnimVal(key,target){
@@ -127,7 +128,7 @@ function ssSettingsAnimVal(key,target){
   if(!a)return target;
   var p=Math.max(0,Math.min(1,(Date.now()-a.t0)/Math.max(1,a.dur)));
   if(p>=1){delete ssSettingsAnim[key];return target;}
-  var ease=1-Math.pow(1-p,3.2);
+  var ease=1-Math.pow(1-p,4);
   return a.from+(a.to-a.from)*ease;
 }
 function ssSettingsSetPending(key,val){
@@ -153,20 +154,20 @@ function ssSettingsHoverChange(sig){
   var prevId=ssSettingsHoverId;
   ssSettingsHoverId=nextId;
   var keys=[];
-  if(prevId){ssSettingsAnimStart('h-'+prevId,ssSettingsAnimVal('h-'+prevId,1),0,105);keys.push(prevId);}
-  if(nextId){ssSettingsAnimStart('h-'+nextId,ssSettingsAnimVal('h-'+nextId,0),1,90);keys.push(nextId);}
+  if(prevId){ssSettingsAnimStart('h-'+prevId,ssSettingsAnimVal('h-'+prevId,1),0,75);keys.push(prevId);}
+  if(nextId){ssSettingsAnimStart('h-'+nextId,ssSettingsAnimVal('h-'+nextId,0),1,60);keys.push(nextId);}
   return ssSettingsQueueWidgets(keys);
 }
 function ssSettingsMouseLeave(){
   var keys=[];
   if(ssSettingsDown){
     var prevDown=ssSettingsDown;ssSettingsDown='';
-    ssSettingsAnimStart('p-'+prevDown,ssSettingsAnimVal('p-'+prevDown,1),0,95);
+    ssSettingsAnimStart('p-'+prevDown,ssSettingsAnimVal('p-'+prevDown,1),0,60);
     keys.push(prevDown);
   }
   if(ssSettingsHoverId){
     var prevHov=ssSettingsHoverId;ssSettingsHoverId='';
-    ssSettingsAnimStart('h-'+prevHov,ssSettingsAnimVal('h-'+prevHov,1),0,105);
+    ssSettingsAnimStart('h-'+prevHov,ssSettingsAnimVal('h-'+prevHov,1),0,75);
     keys.push(prevHov);
   }
   if(keys.length&&view==='settings'&&!ssSettingsQueueWidgets(keys))ssSettingsRepaint();
@@ -427,25 +428,37 @@ function ssDrawSettingsTabNav(gr,originX,bodyTop,totalW,wide,available,s,recordH
     }
     return {x:originX-2,y:bodyTop-2,w:railW+4,h:SS_SETTINGS_TABS.length*(tabH+tabGap)+4};
   }
-  // The small strip keeps the five main categories. Advanced links to its two detail pages.
+  // The small strip keeps the five main categories with proportional measured widths so longer labels never clip.
   var stripCount=5;
   if(curTabIdx>=stripCount)animTabIdx=ssSettingsTabIndex('advanced');
-  var stripH=Math.round(32*s),gapP=Math.round(6*s),pillW=Math.floor((totalW-gapP*(stripCount-1))/stripCount);
-  var slideX=originX+animTabIdx*(pillW+gapP);
-  ssFillContinuousRect(gr,slideX,bodyTop,pillW,stripH,rMd,rMd,selFill);
+  var stripH=Math.round(32*s),gapP=Math.round(5*s),availW=Math.max(stripCount,totalW-gapP*(stripCount-1));
+  var weights=[],sumW=0;
+  for(var wi=0;wi<stripCount;wi++){
+    var tw=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,SS_SETTINGS_TABS[wi].label,FONT.plSub,stripH))+Math.round(18*s):Math.round(64*s);
+    weights.push(tw);sumW+=tw;
+  }
+  var pills=[],curX=originX;
+  for(var pi=0;pi<stripCount;pi++){
+    var pw=pi===stripCount-1?Math.max(1,originX+totalW-curX):Math.max(1,Math.round(availW*weights[pi]/Math.max(1,sumW)));
+    pills.push({x:curX,w:pw});curX+=pw+gapP;
+  }
+  var baseIdx=Math.min(stripCount-1,Math.floor(animTabIdx)),nextIdx=Math.min(stripCount-1,Math.ceil(animTabIdx)),frac=animTabIdx-baseIdx;
+  var slideX=Math.round(pills[baseIdx].x+(pills[nextIdx].x-pills[baseIdx].x)*frac);
+  var slideW=Math.round(pills[baseIdx].w+(pills[nextIdx].w-pills[baseIdx].w)*frac);
+  ssFillContinuousRect(gr,slideX,bodyTop,slideW,stripH,rMd,rMd,selFill);
   for(var ci=0;ci<stripCount;ci++){
-    var ct=SS_SETTINGS_TABS[ci],px=originX+ci*(pillW+gapP),pw=ci===stripCount-1?(originX+totalW-px):pillW;
-    var cId='tab:'+ct.id,cOn=ssSettingsTab===ct.id,cHot=hv(px,bodyTop,px+pw,bodyTop+stripH);
+    var ct=SS_SETTINGS_TABS[ci],px=pills[ci].x,pw2=pills[ci].w;
+    var cId='tab:'+ct.id,cOn=ssSettingsTab===ct.id,cHot=hv(px,bodyTop,px+pw2,bodyTop+stripH);
     var cHovT=ssSettingsAnimVal('h-'+cId,cHot?1:0);
     if(!cOn&&cHovT>0.02){
       var cFill=typeof ssInk==='function'?ssInk(Math.round((isDark?12:7)*cHovT)):COL.rowHover;
-      ssFillContinuousRect(gr,px,bodyTop,pw,stripH,rMd,rMd,cFill);
+      ssFillContinuousRect(gr,px,bodyTop,pw2,stripH,rMd,rMd,cFill);
     }
     var cProx=Math.max(0,1-Math.abs(animTabIdx-ci));
     var cSub=COL.textSecondary||COL.text2;
     var cTxt=typeof blend==='function'?blend(cSub,COL.text,Math.max(cProx,cHovT)):(cOn||cHot?COL.text:cSub);
-    tC(gr,ct.label,FONT.plSub,cTxt,px+2,bodyTop,Math.max(1,pw-4),stripH);
-    if(recordHit)HB_SETTINGS.push({id:cId,x0:px,y0:bodyTop,x1:px+pw,y1:bodyTop+stripH,act:'tab',val:ct.id});
+    tC(gr,ct.label,FONT.plSub,cTxt,px+2,bodyTop,Math.max(1,pw2-4),stripH);
+    if(recordHit)HB_SETTINGS.push({id:cId,x0:px,y0:bodyTop,x1:px+pw2,y1:bodyTop+stripH,act:'tab',val:ct.id});
   }
   return {x:originX-2,y:bodyTop-2,w:totalW+4,h:stripH+4};
 }
@@ -455,6 +468,7 @@ function ssPaintSettingsDamage(gr){
   if(!ssSettingsDamage||!ssSettingsDamage.length)return false;
   var list=ssSettingsDamage;ssSettingsDamage=null;
   if(view!=='settings'||typeof ssSceneImage==='undefined'||!ssSceneImage||ssSettingsMainDirty()||
+     (typeof ssTransDirty!=='undefined'&&ssTransDirty)||(typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
      (typeof ssModal!=='undefined'&&ssModal)||(typeof ssPopup!=='undefined'&&ssPopup)||
      (typeof ssTrackInfo!=='undefined'&&ssTrackInfo)||
      (typeof fsMode!=='undefined'&&fsMode))return false;
@@ -491,6 +505,7 @@ function ssPaintSettingsDamage(gr){
     if(r&&r.w>0&&r.h>0)gr.DrawImage(ssSceneImage,r.x,r.y,r.w,r.h,r.x,r.y,r.w,r.h);
   }
   var otherDirty=(typeof anyDirty==='function'&&anyDirty())||
+    (typeof ssTransDirty!=='undefined'&&ssTransDirty)||(typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
     (typeof ssHoverDirty!=='undefined'&&ssHoverDirty)||(typeof ssSelectionDirty!=='undefined'&&ssSelectionDirty)||
     (typeof ssControlDamage!=='undefined'&&!!ssControlDamage)||(typeof ssMeterDirty!=='undefined'&&!!ssMeterDirty);
   return !otherDirty;
@@ -603,21 +618,39 @@ function drawSettings(gr,r){
     regIfVisible(keys,{kind:'segmented',x:sx,y:sy,w:sw,h:sh,items:items,s:s,animKey:animKey,bg:COL.elev,bounds:{x:sx-2,y:sy-2,w:sw+4,h:sh+5}});
   }
   function drawGroupBox(h){
+    if(!isDark&&typeof RGBA==='function')ssFillContinuousRect(g,detailX,y+1,detailW,h,rLg,rLg,RGBA(0,0,0,10));
     ssFillContinuousRect(g,detailX,y,detailW,h,rLg,rLg,COL.elev);
-    if(typeof strokeRound==='function')strokeRound(g,detailX,y,detailW,h,rLg,1,COL.line);
+    var boxRim=typeof ssInk==='function'?ssInk(isDark?20:14):COL.line;
+    if(typeof strokeRound==='function')strokeRound(g,detailX,y,detailW,h,rLg,1,boxRim);
     var cy=y;y+=h+Math.round(16*s);return cy;
   }
-  function drawRow(ry,label,desc,rightW){
+  function drawRow(ry,label,desc,rightW,rowBg){
     var tw=Math.max(40,detailW-pad*2-rightW-Math.round(14*s));
-    if(desc){
-      tL(g,label,FONT.pl,COL.text,detailX+pad,ry+Math.round(10*s),tw,Math.round(22*s));
-      tL(g,desc,FONT.plSub,COL.textSecondary||COL.text2,detailX+pad,ry+Math.round(33*s),tw,Math.round(20*s));
-    }else tL(g,label,FONT.pl,COL.text,detailX+pad,ry,tw,rowH);
+    var paintText=function(tg){
+      if(desc){
+        tL(tg,label,FONT.pl,COL.text,detailX+pad,ry+Math.round(10*s),tw,Math.round(22*s));
+        tL(tg,desc,FONT.plSub,COL.textSecondary||COL.text2,detailX+pad,ry+Math.round(33*s),tw,Math.round(20*s));
+      }else tL(tg,label,FONT.pl,COL.text,detailX+pad,ry,tw,rowH);
+    };
+    if(typeof ssDrawPaneLabels==='function')ssDrawPaneLabels(g,paintText,rowBg||COL.elev);
+    else paintText(g);
   }
   function drawSep(dy){g.DrawLine(detailX+pad,dy,detailX+detailW-pad,dy,1,COL.line);}
 
   try{
-    var seg3W=Math.min(Math.round(192*s),Math.max(Math.round(150*s),Math.floor(detailW*.38)));
+    function segWidthFor(items,minW,maxRatio){
+      var maxLbl=0;
+      if(typeof ssMeasureText==='function'){
+        for(var mi=0;mi<items.length;mi++){
+          var mw=Math.ceil(ssMeasureText(g,items[mi].label,FONT.plSub,segH));
+          if(mw>maxLbl)maxLbl=mw;
+        }
+      }
+      var need=maxLbl>0?(maxLbl+Math.round(18*s))*items.length+Math.round(8*s):minW;
+      var maxW=Math.max(minW,Math.floor(detailW*(maxRatio||0.62)));
+      return Math.min(maxW,Math.max(minW,need));
+    }
+    var seg3W=segWidthFor([{label:'柔和'},{label:'标准'},{label:'快速'}],Math.round(176*s),0.46);
 
     if(ssSettingsTab==='appearance'){
       tL(g,'外观',FONT.sect2,COL.text,detailX,y,detailW,secH);
@@ -652,12 +685,12 @@ function drawSettings(gr,r){
         var dsp=st.dsp||{},cf=dsp.available===false?dsp:(dsp.crossfade||{}),eq=dsp.available===false?dsp:(dsp.equalizer||{});
         var dspH=Math.round(204*s),p4=drawGroupBox(dspH);
         var innerX=detailX+pad,innerW=detailW-pad*2;
-        var seg5W=Math.min(Math.round(310*s),Math.max(Math.round(220*s),Math.floor(detailW*0.56)));
+        var durations=[0,1000,2000,3000,5000],applied=ssSettingsLiveSegVal('seg-crossfade');
+        if(applied>0&&durations.indexOf(applied)<0)durations.push(applied);
+        var segments=durations.map(function(ms){return {label:ms===1000?'短':ms?(ms/1000)+' 秒':'关闭',act:'crossfade',val:ms};});
+        var seg5W=segWidthFor(segments,Math.round(240*s),0.62);
         drawRow(p4,'淡入淡出',cf.available?'短档 1 秒 · 末尾提前叠合下首片头':cf.reason||'等待读取 DSP 状态',cf.available?seg5W:0);
         if(cf.available){
-          var durations=[0,1000,2000,3000,5000],applied=ssSettingsLiveSegVal('seg-crossfade');
-          if(applied>0&&durations.indexOf(applied)<0)durations.push(applied);
-          var segments=durations.map(function(ms){return {label:ms===1000?'短':ms?(ms/1000)+' 秒':'关闭',act:'crossfade',val:ms};});
           drawSegRow(detailX+detailW-pad-seg5W,p4+Math.round((rowH-segH)/2),seg5W,segH,segments,applied,'seg-crossfade');
         }
         drawSep(p4+rowH);
@@ -683,19 +716,21 @@ function drawSettings(gr,r){
       ],ceilBucket,'seg-ceil');
 
       var p2=drawGroupBox(rowH*3);
-      var seg4W=Math.min(Math.round(256*s),Math.max(Math.round(182*s),Math.floor(detailW*.49)));
-      drawRow(p2,'播放模式','切换智能随机或顺序与循环模式',seg4W);
-      drawSegRow(detailX+detailW-pad-seg4W,p2+Math.round((rowH-segH)/2),seg4W,segH,[
+      var modeItems=[
         {label:'智能随机',val:'smart',act:'playback-mode'},{label:'顺序',val:'0',act:'playback-mode'},
         {label:'列表循环',val:'1',act:'playback-mode'},{label:'单曲',val:'2',act:'playback-mode'}
-      ],curMode,'seg-mode');
+      ];
+      var seg4W=segWidthFor(modeItems,Math.round(268*s),0.64);
+      drawRow(p2,'播放模式','切换智能随机或顺序与循环模式',seg4W);
+      drawSegRow(detailX+detailW-pad-seg4W,p2+Math.round((rowH-segH)/2),seg4W,segH,modeItems,curMode,'seg-mode');
       drawSep(p2+rowH);
-      var seg2W=Math.min(Math.round(186*s),Math.max(Math.round(148*s),Math.floor(detailW*.36)));
+      var stratItems=[
+        {label:'整轮不重复',val:'round',act:'shuffle-strategy'},{label:'自由偏好',val:'free',act:'shuffle-strategy'}
+      ];
+      var seg2W=segWidthFor(stratItems,Math.round(192*s),0.50);
       var cdHint=st&&typeof st.cooldown==='number'&&st.cooldown>0?('冷却 '+st.cooldown+' 首后平滑回归，同歌手防扎堆'):'过冷却间隔后平滑回归抽样，同歌手防扎堆';
       drawRow(p2+rowH,'智能随机策略',curStrategy==='free'?cdHint:'整轮全覆盖，跨轮边界自动防近距重复与同歌手扎堆',seg2W);
-      drawSegRow(detailX+detailW-pad-seg2W,p2+rowH+Math.round((rowH-segH)/2),seg2W,segH,[
-        {label:'整轮不重复',val:'round',act:'shuffle-strategy'},{label:'自由偏好',val:'free',act:'shuffle-strategy'}
-      ],curStrategy,'seg-strategy');
+      drawSegRow(detailX+detailW-pad-seg2W,p2+rowH+Math.round((rowH-segH)/2),seg2W,segH,stratItems,curStrategy,'seg-strategy');
       drawSep(p2+rowH*2);
       var prefW=Math.round(112*s);
       drawRow(p2+rowH*2,'二维随机偏好','调节常听/少听与风格相似/跳跃权重',prefW);
@@ -731,21 +766,27 @@ function drawSettings(gr,r){
       if(backup.last_backup_path)tL(g,backup.last_backup_path,FONT.plSub,COL.textSecondary||COL.text2,detailX,y,detailW,secH);
       if(ssBackupDetail)tL(g,ssBackupDetail,FONT.plSub,COL.textSecondary||COL.text2,detailX,y+secH,detailW,secH);
     }else if(ssSettingsTab==='shortcuts'){
-      tL(g,'应用内快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH;
+      tL(g,'应用内快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH+Math.round(12*s);
       var shortcutsY=drawGroupBox(2*rowH);
       var keyInk=COL.textSecondary||COL.text2;
       function shortcutRow(ry,name,key){
         var keyW=Math.min(detailW*.42,142*s);
         drawRow(ry,name,'',keyW);
-        tC(g,key,FONT.plSub,keyInk,detailX+detailW-pad-keyW,ry,keyW,rowH);
+        var kbW=Math.min(keyW,Math.max(Math.round(58*s),Math.ceil(ssMeasureText(g,key,FONT.plSub,Math.round(24*s)))+Math.round(20*s))),kbH=Math.round(24*s);
+        var kbX=detailX+detailW-pad-kbW,kbY=ry+Math.round((rowH-kbH)/2),kbR=Math.max(4,Math.round(6*s));
+        ssFillContinuousRect(g,kbX,kbY,kbW,kbH,kbR,kbR,isDark?COL.button:COL.base);
+        if(typeof strokeRound==='function')strokeRound(g,kbX,kbY,kbW,kbH,kbR,1,COL.line);
+        tC(g,key,FONT.plSub,keyInk,kbX,kbY,kbW,kbH);
       }
       shortcutRow(shortcutsY,'收藏或取消收藏当前曲','Ctrl+L');
+      drawSep(shortcutsY+rowH);
       shortcutRow(shortcutsY+rowH,'播放 / 暂停','Space');
-      tL(g,'foobar2000 快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH;
+      tL(g,'foobar2000 快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH+Math.round(12*s);
       var bindings=st.shortcuts||[],bindingsY=drawGroupBox(rowH*4);
       ['收藏或取消收藏当前曲','加入或移出稍后听','切换整轮 / 自由偏好'].forEach(function(label,i){
         var binding=bindings.find(function(entry){return Number(entry.id)===12+i;})||{};
         var ry=bindingsY+i*rowH,keyW=Math.min(detailW*.48,200*s),keyX=detailX+detailW-pad-keyW;
+        if(i>0)drawSep(ry);
         drawRow(ry,binding.label||label,'',keyW);
         if(binding.key&&binding.local_key===undefined&&binding.global_key===undefined){
           tL(g,'范围未知  '+binding.key,FONT.plSub,keyInk,keyX,ry,keyW,rowH);
@@ -754,8 +795,11 @@ function drawSettings(gr,r){
           tL(g,'全局  '+(binding.global_key||'未绑定'),FONT.plSub,keyInk,keyX,ry+rowH/2,keyW,rowH/2);
         }
       });
+      drawSep(bindingsY+3*rowH);
       drawBtnRow(detailX+pad,bindingsY+3*rowH+(rowH-btnH)/2,148*s,btnH,'打开快捷键设置',false,false,'open-shortcuts');
     }else if(ssSettingsTab==='duplicates'){
+      tL(g,'重复文件体检',FONT.sect2,COL.text,detailX,y,detailW,secH);
+      y+=secH+Math.round(14*s);
       var scanW=Math.round(108*s),head=drawGroupBox(rowH);
       drawRow(head,'曲库体检',ssDuplicateRows.length?'':ssDuplicateStatus,scanW);
       drawBtnRow(detailX+detailW-pad-scanW,head+(rowH-btnH)/2,scanW,btnH,'重新检查',false,ssDuplicateLoading,'scan-duplicates');
@@ -763,11 +807,11 @@ function drawSettings(gr,r){
       for(var di=first;di<end;di++){
         var row=ssDuplicateRows[di],ry=y+di*rowH;
         if(row.group){
-          drawRow(ry,row.group.title,row.group.artist+' · '+fmtTime(row.group.duration||0),0);
+          drawRow(ry,row.group.title,row.group.artist+' · '+fmtTime(row.group.duration||0),0,COL.base);
         }else{
           var item=row.copy,bw=Math.round(Math.min(100*s,detailW*.18)),gapX=Math.round(5*s);
           var meta=item.format+' · 播放 '+(item.play_count||0)+' 次'+(item.shared_file?' · 共享文件 / 分轨':'');
-          drawRow(ry,item.path,meta,bw*2+gapX);
+          drawRow(ry,item.path,meta,bw*2+gapX,COL.base);
           var bx=Math.round(detailX+detailW-pad-2*bw-gapX),by=Math.round(ry+(rowH-btnH)/2);
           drawBtnRow(bx,by,bw,btnH,'定位文件',false,false,'locate-'+di,COL.base);
           drawBtnRow(bx+bw+gapX,by,bw,btnH,'移入回收站',false,false,'recycle-'+di,COL.base);
@@ -778,7 +822,7 @@ function drawSettings(gr,r){
       y+=secH+Math.round(14*s);
       var heroH=Math.round((phase==='downloading'?172:150)*s);
       var u1=drawGroupBox(heroH);
-      var pillW=Math.min(detailW-pad*2,Math.max(Math.round(134*s),Math.ceil(ssMeasureText(g,updBadge,FONT.plSub,24))+Math.round(24*s))),pillH=Math.round(24*s);
+      var pillH=Math.round(24*s),pillW=Math.min(detailW-pad*2,Math.max(Math.round(134*s),Math.ceil(ssMeasureText(g,updBadge,FONT.plSub,pillH))+Math.round(24*s)));
       if(typeof ssFillCapsule==='function'){
         ssFillCapsule(g,detailX+pad,u1+pad,pillW,pillH,COL.base);
         if(typeof ssStrokeCapsule==='function')ssStrokeCapsule(g,detailX+pad,u1+pad,pillW,pillH,1,COL.line);

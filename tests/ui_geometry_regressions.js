@@ -491,6 +491,8 @@ test('desktop sliders only show the thumb on hover or drag without changing seek
   c.COL=c.ssPalette(mode);c.ssDensity=density;
   const th=4*density,x=50,y=32,w=80,g=graphics(),rects=[],dots=[];
   g.FillSolidRect=(...a)=>rects.push(a);g.FillEllipse=(...a)=>dots.push(a);
+  g.FillRoundRect=(rx,ry,rw,rh,arcX,arcY,col)=>rects.push([rx,ry,rw,rh,col]);
+  g.FillPolygon=(col,mode,pts)=>{const ys=[];for(let i=1;i<pts.length;i+=2)ys.push(pts[i]);rects.push([0,Math.min(...ys),0,Math.max(...ys)-Math.min(...ys),col]);};
   const draw=(px,py,drag,pos)=>{c.mx=px;c.my=py;c.drag=drag;rects.length=dots.length=0;
    const box=c.drawTrackBar(g,x,y,w,th,c.COL.seekbg,pos,c.COL.green,c.COL.base,'seek',y-5);
    return {geometry:[box.x0,box.y0,box.x1,box.y1],height:rects[0][3],dots:dots.slice()};};
@@ -510,7 +512,7 @@ test('scrollbar proximity changes the visual thickness only and respects its ori
   c.COL=c.ssPalette(mode);c.ssDensity=density;
   for(const key of ['scroll','scrolln','scrollq','scrollh']){
    const style=key==='scroll'?c.SB_MAIN:key==='scrolln'?c.SB_NAV:c.SB_QUEUE,horiz=key==='scrollh';
-   const g=graphics(),rects=[];g.FillSolidRect=(...args)=>rects.push(args);
+   const g=graphics(),rects=[];g.FillSolidRect=(...args)=>rects.push(args);g.FillRoundRect=(rx,ry,rw,rh,ax,ay,col)=>rects.push([rx,ry,rw,rh,col]);
    const draw=(px,drag,show)=>{c.mx=px;c.my=45;c.drag=drag;rects.length=0;
     const box=horiz?(c.drawScrollbarH(g,40,44,100,30,300,100,400,show),c.SBH):c.drawSBV(g,40,44,100,30,300,100,400,show,style);
     if(!box)return null;
@@ -527,7 +529,7 @@ test('a cached desktop rail appears, expands and hides with only thumb-strip pai
  const h=context(),c=h.c;h.app();h.load('ui/chrome.js');c.clearDirty();c.ssSceneImage={};
  c.view='playlist';c.R={main:{x:80,y:20,w:360,h:300},barY:350};
  c.mx=c.my=-1;c.ssQuietRows=true;
- const g=graphics(),fills=[],copies=[],damage=[];g.FillSolidRect=(...a)=>fills.push(a);g.DrawImage=(...a)=>copies.push(a);
+ const g=graphics(),fills=[],copies=[],damage=[];g.FillSolidRect=(...a)=>fills.push(a);g.FillRoundRect=(...a)=>fills.push(a);g.DrawImage=(...a)=>copies.push(a);
  c.drawScrollbar(g,430,100,180,50,320,180,500,[80,20,440,280]);c.ssQuietRows=false;
  assert.equal(c.SB,null);assert.equal(fills.length,0,'hover must not be baked into the scene');
  c.window.RepaintRect=(...a)=>damage.push(a);c.window.Repaint=()=>assert.fail('full paint');

@@ -8,18 +8,49 @@ function ssStatsTime(seconds){
 function drawFsStats(gr,bottom){
   var s=ssFsScale(W,H),w=Math.min(W-Math.round(100*s),Math.round(960*s)),x=Math.round((W-w)/2);
   var y=Math.round(28*s),h=Math.round(32*s),bw=Math.round(176*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  if(hv(x,y,x+bw,y+h))ssFillContinuousRect(gr,x,y,bw,h,rMd,rMd,COL.rowHover);
-  tC(gr,'‹  返回全屏播放',FONT.pl,COL.text2,x,y,bw,h);
+  var bHot=hv(x,y,x+bw,y+h);
+  if(bHot)ssFillContinuousRect(gr,x,y,bw,h,rMd,rMd,COL.rowHover);
+  drawIcon(gr,'back',bHot?COL.text:COL.text2,x+Math.round(10*s),y,Math.round(16*s),h,Math.round(15*s));
+  tL(gr,'返回全屏播放',typeof ssFsFont==='function'?ssFsFont(FONT.pl,Math.min(1.25,s)):FONT.pl,bHot?COL.text:COL.text2,x+Math.round(30*s),y,bw-Math.round(34*s),h);
   HB_FS.push({x0:x,y0:y,x1:x+bw,y1:y+h,act:'stats-back'});
-  var top=y+h+Math.round(8*s);
-  drawStats(gr,{x:x,y:top,w:w,h:Math.max(0,bottom-top)});
+  var top=y+h+Math.round(8*s),rect={x:x,y:top,w:w,h:Math.max(0,bottom-top)};
+  if(typeof ssDrawScaledLibrary==='function')ssDrawScaledLibrary(gr,function(g){drawStats(g,rect);},Math.min(1.25,s),false);
+  else drawStats(gr,rect);
 }
-function ssDrawStatsSegmented(gr,x,y,w,h,items,s){
+var ssStatsAnim={},ssStatsAnimTimer=0;
+function ssStatsAnimVal(key,target){
+  var reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
+  if(reduced){delete ssStatsAnim[key];return target;}
+  var a=ssStatsAnim[key],now=Date.now(),dur=105;
+  if(!a){ssStatsAnim[key]={from:target,to:target,t0:0};return target;}
+  if(a.to!==target){
+    var p0=a.t0?Math.min(1,(now-a.t0)/dur):1;
+    var cur=a.t0?(a.from+(a.to-a.from)*(1-Math.pow(1-p0,4))):a.to;
+    a.from=cur;a.to=target;a.t0=now;
+  }
+  if(!a.t0)return target;
+  var p=(now-a.t0)/dur;
+  if(p>=1){a.t0=0;a.from=target;return target;}
+  if(!ssStatsAnimTimer&&typeof window!=='undefined'&&typeof window.SetTimeout==='function'){
+    ssStatsAnimTimer=window.SetTimeout(function(){ssStatsAnimTimer=0;if(typeof ssStatsActive==='function'&&ssStatsActive()&&typeof ssStatsRepaint==='function')ssStatsRepaint();},8);
+  }
+  return a.from+(a.to-a.from)*(1-Math.pow(1-p,4));
+}
+function ssDrawStatsSegmented(gr,x,y,w,h,items,s,animKey){
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var rOuter=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),pad=Math.max(2,Math.round(3*s)),rInner=Math.max(3,rOuter-pad);
   var wellBg=typeof ssInk==='function'?ssInk(isDark?20:11):COL.elev;
   ssFillContinuousRect(gr,x,y,w,h,rOuter,rOuter,wellBg);
   var innerX=x+pad,innerW=Math.max(items.length,w-pad*2),sy=y+pad,sh=h-pad*2;
+  var activeIdx=-1;
+  for(var k=0;k<items.length;k++)if(items[k].active){activeIdx=k;break;}
+  var curIdx=activeIdx>=0?(animKey?ssStatsAnimVal(animKey,activeIdx):activeIdx):-1;
+  if(curIdx>=0){
+    var segW=innerW/items.length,tx=Math.round(innerX+curIdx*segW),tw=Math.max(1,Math.round(segW));
+    if(!isDark&&typeof RGBA==='function')ssFillContinuousRect(gr,tx,sy+1,tw,sh,rInner,rInner,RGBA(0,0,0,20));
+    ssFillContinuousRect(gr,tx,sy,tw,sh,rInner,rInner,isDark?COL.hover:COL.base);
+    if(typeof strokeRound==='function')strokeRound(gr,tx,sy,tw,sh,rInner,1,isDark?COL.submenuLine:(typeof RGBA==='function'?RGBA(0,0,0,14):COL.line));
+  }
   for(var i=0;i<items.length;i++){
     var item=items[i];
     var sx0=innerX+Math.round(i*innerW/items.length);
@@ -27,11 +58,7 @@ function ssDrawStatsSegmented(gr,x,y,w,h,items,s){
     var sw=Math.max(1,sx1-sx0);
     var box={x0:i===0?x:sx0,y0:y,x1:i===items.length-1?x+w:sx1,y1:y+h};
     var hot=!item.disabled&&hv(box.x0,box.y0,box.x1,box.y1);
-    if(item.active){
-      if(!isDark&&typeof RGBA==='function')ssFillContinuousRect(gr,sx0,sy+1,sw,sh,rInner,rInner,RGBA(0,0,0,20));
-      ssFillContinuousRect(gr,sx0,sy,sw,sh,rInner,rInner,isDark?COL.hover:COL.base);
-      if(typeof strokeRound==='function')strokeRound(gr,sx0,sy,sw,sh,rInner,1,isDark?COL.submenuLine:(typeof RGBA==='function'?RGBA(0,0,0,14):COL.line));
-    }else if(hot){
+    if(!item.active&&hot){
       ssFillContinuousRect(gr,sx0,sy,sw,sh,rInner,rInner,COL.rowHover);
     }
     var fg=item.disabled?(COL.onDisabled||COL.text3):item.active?COL.text:(hot?COL.text:(COL.textSecondary||COL.text2));
@@ -40,7 +67,7 @@ function ssDrawStatsSegmented(gr,x,y,w,h,items,s){
   }
 }
 function ssDrawMergeToggle(gr,x,y,w,h,active,s,isDark){
-  var mHot=hv(x,y,x+w,y+h);
+  var mHot=hv(x,y,x+w,y+h),t=ssStatsAnimVal('merge',active?1:0);
   var accInk=COL.accentText||COL.green,subInk=COL.textSecondary||COL.text2;
   var fill=active?(COL.accentTint||(typeof ssAccent==='function'?ssAccent(isDark?44:18):COL.rowActive)):(mHot?COL.rowHover:COL.elev);
   var border=active?accInk:COL.line;
@@ -52,10 +79,10 @@ function ssDrawMergeToggle(gr,x,y,w,h,active,s,isDark){
     if(typeof strokeRound==='function')strokeRound(gr,x,y,w,h,h/2,1,border);
   }
   var swW=Math.round(24*s),swH=Math.round(14*s),swX=x+Math.round(10*s),swY=y+Math.round((h-swH)/2);
-  var trackCol=active?COL.green:(COL.seekbg||COL.line);
+  var trackCol=typeof blend==='function'?blend(COL.seekbg||COL.line,COL.green,t):(active?COL.green:(COL.seekbg||COL.line));
   if(typeof ssFillCapsule==='function')ssFillCapsule(gr,swX,swY,swW,swH,trackCol);
   else ssFillContinuousRect(gr,swX,swY,swW,swH,swH/2,swH/2,trackCol);
-  var knobD=Math.max(8,swH-4),knobX=active?(swX+swW-knobD-2):(swX+2),knobY=swY+Math.round((swH-knobD)/2);
+  var knobD=Math.max(8,swH-4),knobX=Math.round(swX+2+(swW-knobD-4)*t),knobY=swY+Math.round((swH-knobD)/2);
   var knobCol=typeof RGB==='function'?RGB(255,255,255):(COL.onAccentFill||COL.onAccent||COL.text);
   gr.FillEllipse(knobX,knobY,knobD,knobD,knobCol);
   var tx=swX+swW+Math.round(7*s),tw=Math.max(1,x+w-tx-Math.round(8*s));
@@ -117,12 +144,20 @@ function drawStats(gr,r){
   }
   top+=Math.round(48*s);
 
-  var tabsW=Math.min(w,Math.round(348*s));
-  ssDrawStatsSegmented(gr,x,top,tabsW,ctrlH,[
+  var tabItems=[
     {label:'歌曲排行',tab:'rank',active:p.tab==='rank'},
     {label:'听歌概览',tab:'overview',active:p.tab==='overview'},
     {label:'智能随机进度',tab:'progress',active:p.tab==='progress'}
-  ],s);
+  ];
+  var maxTabLbl=0;
+  if(typeof ssMeasureText==='function'){
+    for(var ti=0;ti<tabItems.length;ti++){
+      var tlw=Math.ceil(ssMeasureText(gr,tabItems[ti].label,FONT.plSub,ctrlH));
+      if(tlw>maxTabLbl)maxTabLbl=tlw;
+    }
+  }
+  var tabsW=Math.min(w,Math.max(Math.round(356*s),maxTabLbl>0?(maxTabLbl+Math.round(22*s))*tabItems.length+Math.round(8*s):Math.round(356*s)));
+  ssDrawStatsSegmented(gr,x,top,tabsW,ctrlH,tabItems,s,'tabs');
   if(!pausedEmpty){
     var mergeTextW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'合并同名曲目',FONT.plSub,ctrlH))+Math.round(4*s):Math.round(92*s);
     var mergeW=Math.min(w,Math.max(Math.round(148*s),Math.round(50*s)+mergeTextW)),mergeGap=Math.round(12*s);
@@ -140,10 +175,12 @@ function drawStats(gr,r){
       var range=ssStatsRange(days);return {label:'近 '+days+' 天',days:days,active:p.from===range[0]&&p.to===range[1]};
     });
     var e=p.edit||p;
-    var daysW=Math.min(w,Math.round(216*s)),dateW=Math.round(106*s),applyW=Math.min(w,Math.round(80*s)),subGap=Math.round(8*s),minDateW=Math.round(48*s);
+    var maxDayLbl=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'近 90 天',FONT.plSub,ctrlH)):0;
+    var daysW=Math.min(w,Math.max(Math.round(224*s),maxDayLbl>0?(maxDayLbl+Math.round(18*s))*3+Math.round(8*s):Math.round(224*s)));
+    var dateW=Math.round(108*s),applyW=Math.min(w,Math.max(Math.round(84*s),typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'应用日期',FONT.plSub,ctrlH))+Math.round(20*s):Math.round(84*s))),subGap=Math.round(8*s),minDateW=Math.round(48*s);
     var oneLine=w>=daysW+dateW*2+applyW+subGap*4+Math.round(12*s);
     var wrapApply=!oneLine&&w<applyW+subGap*2+minDateW*2;
-    ssDrawStatsSegmented(gr,x,top,daysW,ctrlH,daysItems,s);
+    ssDrawStatsSegmented(gr,x,top,daysW,ctrlH,daysItems,s,'days');
     var dx=oneLine?(x+daysW+Math.round(14*s)):x,dy=oneLine?top:(top+ctrlH+subGap);
     if(!oneLine)dateW=wrapApply?Math.max(24,Math.floor((w-subGap)/2)):Math.min(Math.round(122*s),Math.floor((w-applyW-subGap*2)/2));
     var dateFields=[
@@ -176,7 +213,8 @@ function drawStats(gr,r){
       for(var mi=0;mi<metrics.length;mi++){
         var pair=metrics[mi],mAct=p.order===pair[1];
         var mLbl=pair[0]+(mAct?(p.ascending?' ↑':' ↓'):'');
-        var cw=Math.min(Math.round(96*s),Math.floor((w-chipGap*(metrics.length-1))/metrics.length));
+        var needChipW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,mLbl,FONT.plSub,chipH))+Math.round(20*s):Math.round(98*s);
+        var cw=Math.min(Math.max(Math.round(102*s),needChipW),Math.floor((w-chipGap*(metrics.length-1))/metrics.length));
         var mHot=hv(cx,top,cx+cw,top+chipH);
         var cFill=mAct?(COL.accentTint||(typeof ssAccent==='function'?ssAccent(isDark?44:18):COL.rowActive)):(mHot?COL.rowHover:COL.elev);
         if(typeof ssFillCapsule==='function')ssFillCapsule(gr,cx,top,cw,chipH,cFill);
@@ -546,11 +584,18 @@ function drawStats(gr,r){
         tL(g,blk.title,FONT.sect,COL.text,x+cp,cy+Math.round(12*s),w-cp*2,Math.round(22*s));
         tL(g,ssStatsDistribution(blk.counts),FONT.plSub,subInk2,x+cp,cy+Math.round(36*s),w-cp*2,Math.round(18*s));
         var sum=Math.max(1,(blk.counts[0]||0)+(blk.counts[1]||0)+(blk.counts[2]||0));
-        var dBarY=cy+ch-Math.round(18*s),dBarH=Math.max(5,Math.round(6*s)),dBarW=w-cp*2;
-        var w0=Math.round(dBarW*(blk.counts[0]||0)/sum),w1=Math.round(dBarW*(blk.counts[1]||0)/sum),w2=Math.max(0,dBarW-w0-w1);
-        g.FillSolidRect(x+cp,dBarY,w0,dBarH,COL.green);
-        g.FillSolidRect(x+cp+w0,dBarY,w1,dBarH,typeof ssAccent==='function'?ssAccent(130):COL.text2);
-        g.FillSolidRect(x+cp+w0+w1,dBarY,w2,dBarH,COL.seekbg);
+        var dBarY=cy+ch-Math.round(18*s),dBarH=Math.max(6,Math.round(6*s)),dBarW=w-cp*2;
+        var w0=Math.round(dBarW*(blk.counts[0]||0)/sum),w1=Math.round(dBarW*(blk.counts[1]||0)/sum);
+        if(typeof ssFillCapsule==='function'){
+          ssFillCapsule(g,x+cp,dBarY,dBarW,dBarH,COL.seekbg);
+          if(w0+w1>0)ssFillCapsule(g,x+cp,dBarY,Math.max(dBarH,w0+w1),dBarH,typeof ssAccent==='function'?ssAccent(130):COL.text2);
+          if(w0>0)ssFillCapsule(g,x+cp,dBarY,Math.max(dBarH,w0),dBarH,COL.green);
+        }else{
+          var w2=Math.max(0,dBarW-w0-w1);
+          g.FillSolidRect(x+cp,dBarY,w0,dBarH,COL.green);
+          g.FillSolidRect(x+cp+w0,dBarY,w1,dBarH,typeof ssAccent==='function'?ssAccent(130):COL.text2);
+          g.FillSolidRect(x+cp+w0+w1,dBarY,w2,dBarH,COL.seekbg);
+        }
       }
     });
   }

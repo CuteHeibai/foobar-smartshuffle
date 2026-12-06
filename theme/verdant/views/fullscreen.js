@@ -54,6 +54,9 @@ function setFsView(v){
 function doFsAct(act,album){
   if(act==='browse'){view='songs';songsScroll=songsScrollT=0;exitFullscreen();}
   else if(act==='featured'&&album)ssPlayCollection('play_album',[album]);
+  else if(act==='fs-default')setFsView('default');
+  else if(act==='fs-lyrics')setFsView('lyrics');
+  else if(act==='fs-viz')setFsView('viz');
   else if(act==='lyrics') setFsView(fsView==='lyrics'?'default':'lyrics');
   else if(act==='viz') setFsView(fsView==='viz'?'default':'viz');
   else if(act==='stats-back')setFsView(ssFsStatsPrevious);
@@ -211,18 +214,23 @@ function npPlaylistSrc(){
   return null;
 }
 function fsMiniNP(gr){   // small cover + title + artist, top-left (lyrics/viz views)
-  var s=64, src=npPlaylistSrc();
+  var sc=typeof ssFsScale==='function'?ssFsScale(W,H):1;
+  var padX=Math.round(64*sc),s=Math.round(64*sc),src=npPlaylistSrc();
   if(src){
-    var lbl='正在播放歌单  ';
-    tL(gr,lbl,FONT.fsSrc,COL.text3,64,20,W/2,20);
-    var lw=ssMeasureText(gr,lbl,FONT.fsSrc,20);
-    tL(gr,src,FONT.fsSrcName,COL.text,64+lw,20,Math.max(0,W/2-lw),20);
+    var lbl='正在播放歌单  ',srcFont=ssFsFont(FONT.fsSrc,sc),srcNameFont=ssFsFont(FONT.fsSrcName,sc),srcH=Math.round(20*sc),srcY=Math.round(20*sc);
+    tL(gr,lbl,srcFont,COL.text3,padX,srcY,W/2,srcH);
+    var lw=ssMeasureText(gr,lbl,srcFont,srcH);
+    tL(gr,src,srcNameFont,COL.text,padX+lw,srcY,Math.max(0,W/2-lw),srcH);
   }
-  var rMiniMd=typeof ssRad==='function'?ssRad('md'):8,resMini=typeof ssResumeTrack==='function'?ssResumeTrack():null;
-  var miniCov=NP||(resMini&&typeof ssFooterCoverHandle==='function'?ssFooterCoverHandle(resMini):null);
-  if(miniCov)drawRounded(gr,64,78,s,rMiniMd,miniCov,'np');else ssDrawIdleRecord(gr,64,78,s);
-  tL(gr,NP?(npTitleStr||'尚未播放'):resMini?(resMini.title||'尚未播放'):'尚未播放',FONT.sect2,COL.text,64+s+18,84,W/2,26);
-  tL(gr,NP?npArtistStr:(resMini?resMini.artist:''),FONT.qName,COL.text2,64+s+18,116,W/2,20);
+  var rMiniMd=typeof ssRad==='function'?ssRad('md',sc):8,resMini=typeof ssResumeTrack==='function'?ssResumeTrack():null;
+  var miniCov=NP||(resMini&&typeof ssFooterCoverHandle==='function'?ssFooterCoverHandle(resMini):null),covY=Math.round(74*sc);
+  if(miniCov){
+    drawRounded(gr,padX,covY,s,rMiniMd,miniCov,'np');
+    if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,padX,covY,s,s,rMiniMd,1,ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?36:18));
+  }else ssDrawIdleRecord(gr,padX,covY,s);
+  var tx=padX+s+Math.round(18*sc),tw=Math.max(80,Math.round(W/2));
+  tL(gr,NP?(npTitleStr||'尚未播放'):resMini?(resMini.title||'尚未播放'):'尚未播放',ssFsFont(FONT.sect2,sc),COL.text,tx,covY+Math.round(6*sc),tw,Math.round(28*sc));
+  tL(gr,NP?npArtistStr:(resMini?resMini.artist:''),ssFsFont(FONT.qName,sc),COL.text2,tx,covY+Math.round(38*sc),tw,Math.round(22*sc));
 }
 // Fullscreen renders the release's centred stage at the available desktop scale.
 function ssFsTransportScale(w,h){return Math.max(.75,Math.min(1.7,Math.round(Math.min(w/1180,h/780)*40)/40));}
@@ -262,6 +270,9 @@ function drawFsDefault(gr,bot){
     var rFsLg=typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s);
     var coverHandle=NP||(resume&&typeof ssFooterCoverHandle==='function'?ssFooterCoverHandle(resume):null)||(album&&album.handle);
     drawRounded(gr,m.x,m.y,m.size,rFsLg,coverHandle,NP?'np':resume?resume.title:album.album);
+    var fsDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
+      strokeRound(gr,m.x,m.y,m.size,m.size,rFsLg,1,ssInk(fsDark?42:22));
     tCE(gr,title,ssFsFont(FONT.fsTitle,s),COL.text,m.textX,m.textY,m.textW,Math.round(45*s));
     tCE(gr,artist,ssFsFont(FONT.fsArtist,s),COL.text2,m.textX,m.textY+Math.round(44*s),m.textW,Math.round(30*s));
     if(NP||resume){
@@ -442,11 +453,94 @@ function ssFsVizRect(w,h){
   var top=Math.round(VIZ_TOP*ssFsScale(w,h));
   return {x:0,y:top,w:w,h:Math.max(0,ssFsStageBottom(w,h)-top)};
 }
+/* ---- True GDI+ blurred album-art fullscreen backdrop (cached once per cover/size/appearance) ----
+   Downscales the real album art to 14x14 and upscales the inner 12x12 crop via HighQualityBicubic (mode 7)
+   under a calibrated studio veil -- silky multi-hue Apple Music atmosphere with zero banding or edge seams. */
+var ssFsBlurImg=null, ssFsBlurKey='';
+function ssDropFsBlur(){
+  if(ssFsBlurImg&&typeof ssFsBlurImg.Dispose==='function')try{ssFsBlurImg.Dispose();}catch(e){}
+  ssFsBlurImg=null;ssFsBlurKey='';
+}
+function ssFsCoverArt(coverHandle){
+  if(!coverHandle||typeof getArt!=='function')return null;
+  try{return getArt(coverHandle);}catch(e){return null;}
+}
+function ssEnsureFsBlur(coverHandle){
+  if((typeof ssReducedMotion!=='undefined'&&ssReducedMotion)||!(W>0&&H>0)||typeof gdi==='undefined'||!gdi||typeof gdi.CreateImage!=='function'){
+    ssDropFsBlur();return null;
+  }
+  var art=ssFsCoverArt(coverHandle);
+  if(!art||typeof art.Resize!=='function'){ssDropFsBlur();return null;}
+  var mode=(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark')?'dark':'light';
+  var artId=typeof coverVisualKey==='function'?coverVisualKey(art,typeof albKey==='function'?albKey(coverHandle):''):(typeof albKey==='function'?albKey(coverHandle):'art');
+  var key=W+'|'+H+'|'+mode+'|'+artId;
+  if(ssFsBlurImg&&ssFsBlurKey===key)return ssFsBlurImg;
+  ssDropFsBlur();
+  var tiny=null, img=null;
+  try{
+    tiny=art.Resize(14,14,1);
+    img=gdi.CreateImage(W,H);
+    var bg=img.GetGraphics();
+    try{
+      bg.SetSmoothingMode(2);
+      if(typeof bg.SetInterpolationMode==='function')bg.SetInterpolationMode(7);
+      // Crop 1px inward from 14x14 so bicubic never samples outside bitmap borders.
+      bg.DrawImage(tiny,0,0,W,H,1,1,12,12,0,255);
+      var isDark=mode==='dark';
+      var topVeil=isDark?RGBA(14,15,20,165):RGBA(248,249,252,196);
+      var botVeil=isDark?RGBA(16,17,20,232):RGBA(255,255,255,244);
+      if(typeof bg.FillGradRect==='function')bg.FillGradRect(0,0,W,H,90,topVeil,botVeil);
+      else bg.FillSolidRect(0,0,W,H,isDark?RGBA(16,17,20,210):RGBA(252,252,254,225));
+    }finally{img.ReleaseGraphics(bg);}
+    ssFsBlurImg=img;ssFsBlurKey=key;
+  }catch(e){
+    if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e2){}
+    ssDropFsBlur();
+  }finally{
+    if(tiny&&typeof tiny.Dispose==='function')try{tiny.Dispose();}catch(e3){}
+  }
+  return ssFsBlurImg;
+}
+function ssFsUseBlurBg(){
+  // Keep stats and lyrics on seamless COL.base so native ESLyric/OpenLyrics never shows a solid cutout or frame flash.
+  return fsView!=='stats'&&fsView!=='lyrics';
+}
+function ssPaintFsBg(gr,x,y,w,h){
+  if(ssFsUseBlurBg()&&ssFsBlurImg&&gr&&typeof gr.DrawImage==='function')gr.DrawImage(ssFsBlurImg,x,y,w,h,x,y,w,h,0,255);
+  else if(gr&&typeof gr.FillSolidRect==='function')gr.FillSolidRect(x,y,w,h,COL.base);
+}
+function drawFsModeSwitcher(gr){
+  if(fsView==='stats'||W<520)return;
+  var s=ssFsScale(W,H),isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  var items=[['封面','default','fs-default'],['歌词','lyrics','fs-lyrics'],['频谱','viz','fs-viz']];
+  var pillH=Math.round(32*s),itemW=Math.round(58*s),pad=3,totalW=itemW*items.length+pad*2;
+  var x=W-Math.round(64*s)-totalW,y=Math.round(24*s);
+  var wellBg=typeof ssInk==='function'?ssInk(isDark?18:10):COL.elev;
+  var rOut=pillH/2,rIn=(pillH-pad*2)/2;
+  if(typeof ssFillCapsule==='function')ssFillCapsule(gr,x,y,totalW,pillH,wellBg);
+  else if(typeof ssFillContinuousRect==='function')ssFillContinuousRect(gr,x,y,totalW,pillH,rOut,rOut,wellBg);
+  if(typeof ssStrokeCapsule==='function'&&typeof ssInk==='function')ssStrokeCapsule(gr,x,y,totalW,pillH,1,ssInk(isDark?22:14));
+  var font=ssFsFont(FONT.plSub,Math.min(1.15,s));
+  for(var i=0;i<items.length;i++){
+    var ix=x+pad+i*itemW,iy=y+pad,ih=pillH-pad*2;
+    var active=fsView===items[i][1],hot=hv(ix,iy,ix+itemW,iy+ih);
+    if(active){
+      var actBg=isDark?(typeof ssInk==='function'?ssInk(30):COL.hover):COL.base;
+      if(typeof ssFillCapsule==='function')ssFillCapsule(gr,ix,iy,itemW,ih,actBg);
+      else if(typeof ssFillContinuousRect==='function')ssFillContinuousRect(gr,ix,iy,itemW,ih,rIn,rIn,actBg);
+    }else if(hot){
+      if(typeof ssFillCapsule==='function')ssFillCapsule(gr,ix,iy,itemW,ih,COL.rowHover);
+    }
+    var fg=active?COL.text:(hot?COL.text:(COL.textSecondary||COL.text2));
+    tC(gr,items[i][0],font,fg,ix,iy,itemW,ih);
+    HB_FS.push({x0:ix,y0:iy,x1:ix+itemW,y1:iy+ih,act:items[i][2]});
+  }
+}
 function drawFsViz(gr){
   fsMiniNP(gr);
   var s=ssFsScale(W,H);
   drawVizBand(gr);
-  var pw=Math.round(196*s),ph=Math.round(36*s),px=W-Math.round(72*s)-pw,py=Math.round(52*s);
+  var pw=Math.round(196*s),ph=Math.round(36*s),px=W-Math.round(64*s)-pw,py=Math.round(66*s);
   HB_VIZ=drawDropPill(gr,px,py,pw,ph,labelOf(VIZ_STYLES,vizStyle,'频谱'),!!(ssPopup&&ssPopup.kind==='viz'));
 }
 // The repaint request and the opaque band must cover the same pixels at every scale.
@@ -455,12 +549,17 @@ function drawVizBand(gr){
   if(!r.h)return;
   // Clear edge pixels fully before restoring smoothing for the spectrum shapes.
   gr.SetSmoothingMode(3);
-  gr.FillSolidRect(r.x,r.y,r.w,r.h,COL.base);
+  ssPaintFsBg(gr,r.x,r.y,r.w,r.h);
   gr.SetSmoothingMode(2);
   drawVizBody(gr,r.y,r.y+r.h);
 }
 function drawFsBar(gr,featured){
   var scale=ssFsTransportScale(W,H),s=scale*56/48,height=Math.round(120*scale),by=H-height,tools=ssFooterToolLayout(s,true);
+  var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  if(gr&&typeof gr.FillSolidRect==='function'&&typeof ssInk==='function'){
+    var inset=Math.round(64*Math.min(1.2,scale));
+    if(W>inset*2)gr.FillSolidRect(inset,by,W-inset*2,1,ssInk(isDark?20:14));
+  }
   tools.modeFont=ssFsFont(FONT.fsSrc,scale);
   if(W>=1720)tools.panelLabelFont=ssFsFont(FONT.fsSrc,ssFsScale(W,H));
   var action=!NP&&ssHasTransportSource()?'开始播放':'';
@@ -476,11 +575,15 @@ function drawFsBar(gr,featured){
 function drawFullscreen(gr){
   HB_PLPLAY=[];HB_PLAYLIST_PLAY=null;
   HB_CTRL=[]; HB_SEEK=null; HB_VOL=null; HB_FS=[]; HB_VIZ=null; SB=null; SBH=null; SBN=null;
-  gr.FillSolidRect(0,0,W,H,COL.base);
   var bot=ssFsStageBottom(W,H),featured;
+  var resume=typeof ssResumeTrack==='function'?ssResumeTrack():null;
+  var bgCover=NP||(resume&&typeof ssFooterCoverHandle==='function'?ssFooterCoverHandle(resume):null);
+  if(ssFsUseBlurBg())ssEnsureFsBlur(bgCover);
+  ssPaintFsBg(gr,0,0,W,H);
   if(fsView==='lyrics')drawFsLyrics(gr,bot);
   else if(fsView==='viz')drawFsViz(gr);
   else if(fsView==='stats')drawFsStats(gr,bot);
   else featured=drawFsDefault(gr,bot);
+  drawFsModeSwitcher(gr);
   drawFsBar(gr,featured);
 }

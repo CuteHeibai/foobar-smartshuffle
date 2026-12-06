@@ -1,4 +1,5 @@
 #include "native_cases.hpp"
+#include "async_writer.hpp"
 #include "backup_manager.hpp"
 #include "listening_stats.hpp"
 #include "personal_store.hpp"
@@ -98,6 +99,7 @@ struct BackupFixture {
 // state, SDK-facing operations and the normal save/reload hooks are doubled.
 struct BackupEngine {
     fs::path root;
+    native_ss::io::AsyncWriter asyncWriter;
     ss::PersonalStore personal;
     json store{{"version",1}}, response;
     std::string personalError,lastBackupAt,lastBackupPath,lastRestoreAt;

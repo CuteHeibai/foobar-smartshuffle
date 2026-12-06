@@ -23,8 +23,11 @@ function drawSongs(gr,r){
     playSpace=button+Math.round(10*s);
     HB_SONGS_PLAY.label='播放全部歌曲';HB_SONGS_PLAY.library=true;
   }
-  var pgap=8,toolbarW=Math.max(2,list.w-pgap-playSpace);
-  var gpW=Math.min(232,Math.floor(toolbarW*.54)),nzW=Math.min(196,toolbarW-gpW);
+  var pgap=Math.round(8*s),toolbarW=Math.max(2,list.w-pgap-playSpace);
+  var gpLabel='分组：'+labelOf(SONGS_GROUPS,songsGroup,'不分组');
+  var gpNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,gpLabel,FONT.pl,button))+Math.round(48*s):Math.round(220*s);
+  var gpW=Math.min(Math.max(Math.round(216*s),gpNeed),Math.floor(toolbarW*.58));
+  var nzW=Math.min(Math.round(196*s),Math.max(1,toolbarW-gpW));
   var gpX=rx-gpW,clX=gpX-pgap-nzW;
   var tx=lx+art+24*s,tw=Math.max(1,rx-tx);
   var text=ssHeaderBoxes(art,false,s);

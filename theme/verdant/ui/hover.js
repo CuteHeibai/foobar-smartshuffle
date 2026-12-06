@@ -70,27 +70,35 @@ function ssSyncMeterTimer(){
     ssMeterTimer=0;
     if(!ssMeterAllowed()||window.IsVisible===false||
        (typeof UIWizard!=='undefined'&&UIWizard&&UIWizard.WindowState===2))return;
-    ssMeterPhase=Math.floor(Date.now()/160);
+    ssMeterPhase=(Date.now()%60000)/145;
     var r=ssMeterRect();ssMeterDirty=true;ssQueueInteractionDamage(r);
     window.RepaintRect(r.x,r.y,r.w,r.h,false);
-  },160);
+  },33);
 }
 function ssDrawMeter(gr){
   if(!ssMeterCell||(view!=='playlist'&&view!=='songs'))return;
-  var c=ssMeterCell,r=c.row,s=c.scale,unit=Math.max(1,Math.round(2*s));
+  var c=ssMeterCell,r=c.row,s=c.scale,unit=Math.max(2,Math.round(2.5*s));
   var cx=Math.round(c.x+c.w/2),cy=Math.round(r.rowY+r.rowH/2);
   // The existing play button is already painted in its clickable lead cell.
   if(ssMeterHovered())return;
-  var base=cy+Math.round(6*s);
+  var base=cy+Math.round(6*s),rad=Math.max(1,Math.floor(unit/2));
   for(var i=0;i<3;i++){
-    var height=Math.round((4+8*(.5+.5*Math.sin(ssMeterPhase*(1+i*.3)+i*2)))*s);
-    var top=Math.max(r.y0,base-height),bottom=Math.min(r.y1,base);
-    if(bottom>top)gr.FillSolidRect(cx+(i-1)*2*unit,top,unit,bottom-top,COL.green);
+    var height=Math.round((3.5+9.5*(.5+.5*Math.sin(ssMeterPhase*(1+i*.28)+i*2.1)))*s);
+    var top=Math.max(r.y0,base-height),bottom=Math.min(r.y1,base),bh=bottom-top;
+    if(bh>0){
+      var bx=cx+(i-1)*(unit+Math.max(2,Math.round(2*s)))-Math.floor(unit/2);
+      if(typeof gr.FillRoundRect==='function'&&unit>=rad*2&&bh>=rad*2)gr.FillRoundRect(bx,top,unit,bh,rad,rad,COL.green);
+      else gr.FillSolidRect(bx,top,unit,bh,COL.green);
+    }
   }
 }
 function ssPaintMeterDamage(gr){
   if(!ssMeterDirty)return false;
-  if(dirtyAll||anyDirty()||ssHoverDirty||ssSelectionDirty||!ssMeterAllowed()){
+  if(dirtyAll||anyDirty()||ssHoverDirty||ssSelectionDirty||
+     (typeof ssTransDirty!=='undefined'&&ssTransDirty)||
+     (typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
+     (typeof ssSettingsDamage!=='undefined'&&ssSettingsDamage&&ssSettingsDamage.length)||
+     !ssMeterAllowed()){
     ssMeterDirty=false;ssHoverDirty=true;return false;
   }
   // A timer frame restores only the number cell, including a selection tint.
@@ -121,7 +129,7 @@ function ssRequestRowHover(){
     ssHoverFrame=0;if(!ssSceneImage)return;
     ssHoverDirty=true;var rows=[ssHoverPainted,ssHoverRow()];
     for(var i=0;i<rows.length;i++){var r=rows[i];if(r){r=ssPixelRect(r);ssQueueInteractionDamage(r);window.RepaintRect(r.x,r.y,r.w,r.h);}}
-  },16);
+  },8);
 }
 function ssPaintRowHover(gr,restore,row){
   if(row===undefined)row=ssHoverRow();

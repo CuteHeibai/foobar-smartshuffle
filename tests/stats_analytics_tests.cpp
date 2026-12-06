@@ -1,6 +1,7 @@
 #include "stats_analytics.hpp"
 #include "listening_stats.hpp"
 #include "personal_store.hpp"
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -59,9 +60,84 @@ std::string local_day_str(int64_t epoch_seconds) {
 json make_track(const std::string& id, const std::string& title, const std::string& artist, const std::string& album, double duration) {
     return {{"id", id}, {"title", title}, {"artist", artist}, {"album", album}, {"duration", duration}};
 }
+
+std::map<std::string, ss::TrackListeningSignal> reference_listening_signals(const json& history) {
+    std::map<std::string, ss::ListeningRow> rows;
+    for (const auto& event : history) {
+        if (!event.is_object() || !event.contains("id") || !event["id"].is_string()) continue;
+        const auto& id = event.at("id").get_ref<const std::string&>();
+        if (id.empty()) continue;
+        auto& row = rows[id];
+        row.id = id;
+        row.add(event);
+    }
+    unsigned maxPlays = 0;
+    for (const auto& entry : rows) maxPlays = std::max(maxPlays, entry.second.plays);
+    std::map<std::string, ss::TrackListeningSignal> result;
+    for (const auto& [id, row] : rows) {
+        if (row.ended == 0) continue;
+        const auto score = row.positive ? std::clamp(row.score(maxPlays) / 100.0, 0.0, 1.0) : 0.0;
+        result.emplace(id, ss::TrackListeningSignal{score, row.ended, row.switches});
+    }
+    return result;
+}
 }
 
 int main() {
+    test("track listening signals exactly match the reference across 10000 events", [] {
+        constexpr size_t eventCount = 10000;
+        json history = json::array({123, json::object(), {{"id", ""}}, {{"id", 42}}});
+        auto& events = history.get_ref<json::array_t&>();
+        events.reserve(eventCount);
+        auto add = [&](const std::string& id, const char* outcome, double elapsed, double duration, bool qualified) {
+            auto event = make_track(id, "A long title that exceeds inline string storage",
+                "An artist name that exceeds inline string storage", "An album name that exceeds inline string storage", duration);
+            event.update({{"started_at", 1781539200 + static_cast<int64_t>(events.size())},
+                {"outcome", outcome}, {"listened", elapsed}, {"qualified", qualified}});
+            events.push_back(std::move(event));
+        };
+        for (int i = 0; i < 32; ++i) add("playing-only", "playing", 120, 120, true);
+        events.back().erase("duration");
+        add("zero-duration", "completed", 15, 0, true);
+        add("no-positive", "switched", 0, 50, false);
+        add("no-positive", "playing", 25, 50, true);
+        add("lower-clamp", "switched", -1000, 100, false);
+        add("lower-clamp", "completed", 1, 100, false);
+        for (size_t i = 0; events.size() < eventCount; ++i) {
+            constexpr std::array outcomes{"completed", "switched", "skipped", "playing"};
+            const auto variant = (i / 512 + i % 512) % outcomes.size();
+            add("D:\\music\\listening-benchmark-" + std::to_string(i % 512) + ".flac|0",
+                outcomes[variant], variant == 0 ? 180.0 : 11.0, 120.0, variant != 1);
+        }
+
+        const auto expected = reference_listening_signals(history);
+        const auto actual = ss::track_listening_signals(history);
+        expect(actual.size() == expected.size(), "same number of signals");
+        for (const auto& [id, want] : expected) {
+            const auto& got = actual.at(id);
+            expect(got.score == want.score && got.samples == want.samples && got.switches == want.switches,
+                "score, ended samples and confirmed switches must match exactly");
+        }
+        expect(!actual.contains("playing-only"), "playing-only track has no ended signal");
+        expect(actual.at("no-positive").score == 0.0 && actual.at("no-positive").samples == 1 &&
+            actual.at("no-positive").switches == 1, "playing time does not make an ended sample positive");
+        const double zeroDurationScore = (50 * std::log1p(1.0) / std::log1p(32.0) + 25) / .75 / 100.0;
+        expect(actual.at("zero-duration").score == zeroDurationScore,
+            "zero duration uses the no-ratio formula and qualified playing events still normalize it");
+        expect(actual.at("lower-clamp").score == 0.0, "negative aggregate score is clamped");
+
+        std::array<double, 7> times{};
+        for (auto& elapsed : times) {
+            const auto begin = std::chrono::steady_clock::now();
+            const auto result = ss::track_listening_signals(history);
+            elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            expect(result.size() == expected.size(), "timed query returns all signals");
+        }
+        std::sort(times.begin(), times.end());
+        std::cout << "  [10000-event track signals] median of " << times.size() << " queries: "
+                  << times[times.size() / 2] << " ms\n";
+    });
+
     test("duplicate report preserves large finite mean duration on the wire", [] {
         DuplicateCandidate a{"A","a.flac","Song","Artist","FLAC",1e308,1,false};
         DuplicateCandidate b{"B","b.flac","Song","Artist","FLAC",1e308,1,false};

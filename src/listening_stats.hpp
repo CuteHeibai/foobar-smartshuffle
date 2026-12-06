@@ -99,23 +99,44 @@ struct TrackListeningSignal {
 
 template<class History>
 std::map<std::string,TrackListeningSignal> track_listening_signals(const History& history) {
-    std::map<std::string,ListeningRow> songs;
+    struct SignalAcc {
+        unsigned plays=0, switches=0, ended=0, positive=0, ratios=0;
+        double ratioSum=0;
+    };
+    FlatStringMap<SignalAcc> songs;
     for(const auto& e:history){
-        if(!e.is_object()||!e.contains("id")||!e["id"].is_string())continue;
-        const auto& id=e.at("id").template get_ref<const std::string&>();
+        const auto idField=e.find("id");
+        if(idField==e.end()||!idField->is_string())continue;
+        const auto& id=idField->template get_ref<const std::string&>();
         if(id.empty())continue;
-        auto& row=songs[id];row.id=id;row.add(e);
+        const double elapsed=e.at("listened").template get<double>();
+        // Keep the same timestamp field validation as ListeningRow::add.
+        (void)e.at("started_at").template get<int64_t>();
+        auto& row=songs[id];
+        if(e.at("qualified").template get<bool>())++row.plays;
+        const auto& outcome=e.at("outcome").template get_ref<const std::string&>();
+        if(outcome=="playing")continue;
+        ++row.ended;
+        if(elapsed>0)++row.positive;
+        if(outcome=="switched")++row.switches;
+        const double duration=e.at("duration").template get<double>();
+        if(duration>0){row.ratioSum+=std::min(1.0,elapsed/duration);++row.ratios;}
     }
     unsigned maxPlays=0;
-    for(const auto& [id,row]:songs)maxPlays=std::max(maxPlays,row.plays);
+    for(const auto& entry:songs.entries)maxPlays=std::max(maxPlays,entry.val.plays);
+    const double maxPlayLog=maxPlays?std::log1p(maxPlays):0.0;
     std::map<std::string,TrackListeningSignal> out;
-    for(const auto& [id,row]:songs){
+    for(auto& entry:songs.entries){
+        const auto& row=entry.val;
         if(row.ended==0)continue;
-        TrackListeningSignal sig;
-        sig.samples=row.ended;
-        sig.switches=row.switches;
-        sig.score=row.positive?std::clamp(row.score(maxPlays)/100.0,0.0,1.0):0.0;
-        out.emplace(id,sig);
+        double score=0.0;
+        if(row.positive){
+            double result=maxPlays?50*std::log1p(row.plays)/maxPlayLog:0;
+            result+=25*(1.0-double(row.switches)/row.ended);
+            result=row.ratios?result+25*row.ratioSum/row.ratios:result/.75;
+            score=std::clamp(result/100.0,0.0,1.0);
+        }
+        out.emplace(std::move(entry.key),TrackListeningSignal{score,row.ended,row.switches});
     }
     return out;
 }
@@ -273,6 +294,7 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
     double seconds=0;
     int minDaySeen=90,maxDaySeen=-1;
     std::string first,last,dateFallback;
+    constexpr bool localCalendar = std::is_same_v<Day,LocalListeningDay>;
     auto accumulate=[&](const ListeningEventView& e){
         if (!e.id || e.id->empty() || !e.outcome || e.outcome->empty()) return;
         const auto started=e.started;
@@ -286,14 +308,18 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         if(d>=0&&elapsed>0.0){
             analyticsAcc.add_event_for_day_hashed(d,started,elapsed,artistPtr,artHash);
         }
-        constexpr bool localCalendar = std::is_same_v<Day,LocalListeningDay>;
-        if (localCalendar && d >= 0) {
-            minDaySeen = std::min(minDaySeen, d);
-            maxDaySeen = std::max(maxDaySeen, d);
-            if (!dayInRange[d]) return;
-            add_capped_seconds(dailyBuckets[d], elapsed);
-            dailySeen[d] = true;
-        } else {
+        bool needsDate = true;
+        if constexpr (localCalendar) {
+            if (d >= 0) {
+                minDaySeen = std::min(minDaySeen, d);
+                maxDaySeen = std::max(maxDaySeen, d);
+                if (!dayInRange[d]) return;
+                add_capped_seconds(dailyBuckets[d], elapsed);
+                dailySeen[d] = true;
+                needsDate = false;
+            }
+        }
+        if (needsDate) {
             if constexpr (localCalendar) dateFallback = historicalLocalDate(started);
             else dateFallback = day(started);
             if (dateFallback.empty()) return;
@@ -326,10 +352,10 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         std::vector<Block> blocks;
         auto firstEvent=history.begin();
         const size_t blockSize=(decoded.size()+7)/8;
-        for (size_t offset=0; offset<decoded.size(); offset+=blockSize) {
-            const auto count=std::min(blockSize,decoded.size()-offset);
+        for (size_t blockOffset=0; blockOffset<decoded.size(); blockOffset+=blockSize) {
+            const auto count=std::min(blockSize,decoded.size()-blockOffset);
             auto end=std::next(firstEvent,count);
-            blocks.push_back({firstEvent,end,offset});
+            blocks.push_back({firstEvent,end,blockOffset});
             firstEvent=end;
         }
         std::for_each(std::execution::par,blocks.begin(),blocks.end(),[&](const Block& block){
@@ -424,10 +450,10 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         return a.row->id<b.row->id;
     });
     json rows=json::array();
-    for(size_t i=std::min(offset,ordered.size());i<ordered.size()&&i-offset<limit;++i){
+    for(size_t i=pageStart;i<pageEnd;++i){
         const auto& row=*ordered[i].row;
-        rows.push_back({{"id",std::string(row.id)},{"title",std::string(row.title)},
-            {"artist",std::string(row.artist)},{"album",std::string(row.album)},
+        rows.push_back({{"id",row.id},{"title",row.title},
+            {"artist",row.artist},{"album",row.album},
             {"samples",row.samples},{"plays",row.plays},{"switches",row.switches},
             {"seconds",row.seconds.seconds()},
             {"average",row.samples?json(row.seconds.average(row.samples)):json(nullptr)},
@@ -445,7 +471,7 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         });
         json result=json::array();
         for(size_t i=0;i<n;++i){
-            result.push_back({{"name",std::string(rank[i]->key)},{"artist",std::string{}},
+            result.push_back({{"name",rank[i]->key},{"artist",""},
                 {"plays",rank[i]->val.plays},{"seconds",rank[i]->val.seconds}});
         }
         return result;
@@ -463,7 +489,7 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         });
         json result=json::array();
         for(size_t i=0;i<n;++i){
-            result.push_back({{"name",std::string(rank[i]->album)},{"artist",std::string(rank[i]->artist)},
+            result.push_back({{"name",rank[i]->album},{"artist",rank[i]->artist},
                 {"plays",rank[i]->val.plays},{"seconds",rank[i]->val.seconds}});
         }
         return result;

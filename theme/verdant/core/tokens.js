@@ -102,16 +102,16 @@ function ssUIFont(sz,style){
 }
 function ssCreateFonts(){return {
   // Page titles, sections and artwork captions.
-  title:ssUIFont(28,1), sect2:ssUIFont(20,1), sect:ssUIFont(15,1),
+  title:ssUIFont(28,1), sect2:ssUIFont(18,1), sect:ssUIFont(15,1),
   card:ssUIFont(14,1), meta:ssUIFont(13), eyebrow:ssUIFont(12),
   // Navigation, menus and search input.
-  searchTxt:ssUIFont(16), tab:ssUIFont(16), lib:ssUIFont(15),
+  searchTxt:ssUIFont(15), tab:ssUIFont(15), lib:ssUIFont(14),
   pl:ssUIFont(13), plSub:ssUIFont(12), menuPrimary:ssUIFont(13), menu:ssUIFont(12),
   titleMenu:ssCreateFont('Segoe UI',14),
   // Track lists, lyrics and now playing.
   rowTitle:ssUIFont(14), rowArtist:ssUIFont(12), rowNum:ssUIFont(13), rowCell:ssUIFont(13),
   head:ssUIFont(12), qName:ssUIFont(13), qArtist:ssUIFont(12), lyric:ssUIFont(16),
-  npTitle:ssUIFont(15,1), npArtist:ssUIFont(12), time:ssUIFont(12),
+  npTitle:ssUIFont(14,1), npArtist:ssUIFont(12), time:ssUIFont(12),
   // Fullscreen text.
   fsTitle:ssUIFont(26,1), fsArtist:ssCreateFont('Segoe UI',18),
   fsSrc:ssCreateFont('Segoe UI',13), fsSrcName:ssCreateFont('Segoe UI',13), fsLyric:ssCreateFont('Segoe UI',28),
@@ -154,7 +154,10 @@ function ssFitFont(gr,font,height,text,width){
   var ratio=Math.min(1,limit/Math.max(1,lineH(gr,font)));if(fitWidth)ratio=Math.min(ratio,width/Math.max(1,gr.CalcTextWidth(text,font)));
   var size=Math.max(floor,Math.floor(meta.size*ratio)),f;
   do{f=gdi.Font(meta.name,size,meta.style);if(lineH(gr,f)<=limit&&(!fitWidth||gr.CalcTextWidth(text,f)<=width))break;}while(--size>=floor);
-  if(SS_FIT_FONTS.length>=192)SS_FIT_FONTS=[];SS_FIT_FONTS.push({base:font,height:limit,key:key,font:f});return f;
+  if(SS_FIT_FONTS.length>=192)SS_FIT_FONTS=[];
+  SS_FIT_FONTS.push({base:font,height:limit,key:key,font:f});
+  if(SS_FONT_META.length<512)SS_FONT_META.push({font:f,name:meta.name,size:size,style:meta.style});
+  return f;
 }
 var SS_CJK=/[⺀-鿿぀-ヿ가-퟿豈-﫿＀-￯\u{20000}-\u{323af}]/u;
 var SS_WESTERN=/[A-Za-z0-9À-ʯ]/;
@@ -162,12 +165,23 @@ var SS_BIDI=/[֐-ࣿ‎‏‪-‮⁦-⁩יִ-﷿ﹰ-﻿\u{10800}-\u{10fff}\u{1e80
 var SS_FONT_MARK=/[̀-゙ͯ-゚︀-️\u{e0100}-\u{e01ef}]/u;
 var SS_RUN_FORMAT=0x1800; // NoWrap and MeasureTrailingSpaces
 var SS_GRAPHEMES=typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'?new Intl.Segmenter():null;
+function ssUiFontCutoff(){
+  var u=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
+  var d=(typeof ssDensity==='number'&&ssDensity>0)?ssDensity:1;
+  return Math.round(22*Math.max(1,u)*Math.max(1,d));
+}
 function ssCjkFont(font){
   var meta=null;for(var i=0;i<SS_FONT_META.length;i++)if(SS_FONT_META[i].font===font){meta=SS_FONT_META[i];break;}
   if(!meta||(meta.name!=='Inter'&&meta.name!=='Segoe UI'&&meta.name!=='Segoe UI Semibold'))return font;
   var heading=!!(meta.style&1)||meta.name==='Segoe UI Semibold';
   var spec=heading?ssCjkHeadingSpec():{name:'Microsoft YaHei UI',style:meta.style||0};
-  var size=meta.size,key=spec.name+'|'+size+'|'+spec.style;
+  var size=meta.size;
+  // CFF OpenType fonts (Source Han / Noto Sans) and DengXian lack TrueType grid-fitting instructions
+  // at UI sizes (<=22px logical, scaled by DPI/density), causing spindly/uneven strokes under GDI+.
+  // Always use TrueType-hinted Microsoft YaHei UI for body/card/section/menu sizes; reserve Medium
+  // CJK faces for large display titles (> cutoff).
+  if(heading&&size<=ssUiFontCutoff())spec={name:'Microsoft YaHei UI',style:1};
+  var key=spec.name+'|'+size+'|'+spec.style;
   // Prefer refined Medium/Semibold CJK heading faces over heavy 700 YaHei UI Bold when installed.
   if(!SS_SCRIPT_FONTS[key]){
     var face=gdi.Font(spec.name,size,spec.style);
@@ -259,14 +273,23 @@ function ssMeasureText(gr,text,font,h){
   for(var run of ssMeasuredRuns(gr,text,font,h,false))width+=run.width;
   return width;
 }
-var ssTextRenderingHint=4; // GDI+ AntiAlias (unhinted grayscale): avoids ClearType RGB fringes on ARGB scenes and GridFit stroke warping on bold CJK.
+var ssTextRenderingHint=4; // GDI+ AntiAlias (unhinted grayscale): used for large display headings (>22px logical) in light mode.
 var ssTextTransparent=false;
-var ssPaneTextFade=false,ssPaneLabelWidths=new Map(),ssPaneLabelImages=new Map();
-function ssDrawPaneLabels(gr,draw){
-  var old=ssPaneTextFade;ssPaneTextFade=true;
-  try{draw(gr);}finally{ssPaneTextFade=old;}
+var ssPaneTextFade=false,ssPaneTextBg=null,ssPaneLabelWidths=new Map(),ssPaneLabelImages=new Map();
+function ssClearPaneLabelCaches(){
+  ssPaneLabelImages.forEach(function(img){if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e){}});
+  ssPaneLabelImages.clear();
+  ssPaneLabelWidths.clear();
+}
+function ssDrawPaneLabels(gr,draw,bgColor){
+  var old=ssPaneTextFade,oldBg=ssPaneTextBg;
+  ssPaneTextFade=true;
+  if(bgColor!==undefined)ssPaneTextBg=bgColor;
+  try{draw(gr);}finally{ssPaneTextFade=old;ssPaneTextBg=oldBg;}
 }
 function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
+  x=Math.round(x);y=Math.round(y);w=Math.max(1,Math.floor(w));h=Math.max(1,Math.round(h));
+  var bg=ssPaneTextBg;
   var textKey=JSON.stringify([s,font.Name,font.Size,font.Style||0,h,!!fixed]);
   var measured=ssPaneLabelWidths.get(textKey);
   if(measured===undefined){
@@ -275,22 +298,36 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
     ssPaneLabelWidths.set(textKey,measured);
   }
   if(measured<=w+2)return false;
-  x=Math.round(x);y=Math.round(y);w=Math.max(1,Math.floor(w));h=Math.max(1,Math.round(h));
-  var textW=Math.min(Math.ceil(measured)+3,Math.max(4096,w+3));
-  var imageKey=textKey+'|'+col+'|'+textW,image=ssPaneLabelImages.get(imageKey);
+  var fade=Math.max(1,Math.min(Math.floor(w*0.28),Math.round(22*Math.max(1,UISCALE)))),body=w-fade;
+  var useOpaque=bg!==null&&bg!==undefined&&typeof gr.FillGradRect==='function';
+  var textW=useOpaque?w:Math.min(Math.ceil(measured)+3,Math.max(4096,w+3));
+  var imageKey=textKey+'|'+col+'|'+textW+'|'+(useOpaque?bg:'t'),image=ssPaneLabelImages.get(imageKey);
   if(!image){
-    if(ssPaneLabelImages.size>=80){
+    if(ssPaneLabelImages.size>=96){
       var oldest=ssPaneLabelImages.keys().next().value,previous=ssPaneLabelImages.get(oldest);
-      if(typeof previous.Dispose==='function')previous.Dispose();
+      if(previous&&typeof previous.Dispose==='function')previous.Dispose();
       ssPaneLabelImages.delete(oldest);
     }
     image=gdi.CreateImage(textW,h);var raster=image.GetGraphics();
-    var prevTrans=ssTextTransparent;ssTextTransparent=true;
-    try{ssText(raster,s,font,col,0,0,textW,h,0,false,fixed);}finally{ssTextTransparent=prevTrans;image.ReleaseGraphics(raster);}
+    var prevTrans=ssTextTransparent;
+    if(useOpaque){
+      raster.FillSolidRect(0,0,textW,h,bg);
+      ssTextTransparent=false;
+      try{
+        ssText(raster,s,font,col,0,0,Math.ceil(measured)+4,h,0,false,fixed);
+        if(fade>0&&typeof raster.FillGradRect==='function')raster.FillGradRect(body,0,fade,h,0,ssAlpha(bg,0),bg);
+      }finally{ssTextTransparent=prevTrans;image.ReleaseGraphics(raster);}
+    }else{
+      ssTextTransparent=true;
+      try{ssText(raster,s,font,col,0,0,textW,h,0,false,fixed);}finally{ssTextTransparent=prevTrans;image.ReleaseGraphics(raster);}
+    }
     ssPaneLabelImages.set(imageKey,image);
   }
+  if(useOpaque){
+    gr.DrawImage(image,x,y,w,h,0,0,w,h);
+    return true;
+  }
   // Copy at 1:1; only the last few source columns lose opacity.
-  var fade=Math.max(1,Math.min(Math.floor(w*0.28),Math.round(22*Math.max(1,UISCALE)))),body=w-fade;
   if(body>0)gr.DrawImage(image,x,y,body,h,0,0,body,h);
   for(var step=0;step<fade;step+=2){
     var span=Math.min(2,fade-step),opacity=(fade-step-span)/fade;
@@ -299,6 +336,16 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
   }
   return true;
 }
+function ssResolveTextHint(fontSize){
+  var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  var isSmall=!(fontSize>ssUiFontCutoff());
+  // Use AntiAliasGridFit (3) for all UI/body/menu/card/section text (<=22px logical, scaled by DPI/density)
+  // in both light and dark modes: pixel-aligned TrueType stems stay crisp with ZERO ClearType cyan/red RGB
+  // color fringes on 32bpp PARGB offscreen bitmaps and blue-tinted pills. Large display headings in light
+  // mode keep unhinted AntiAlias (4) for smooth curves.
+  if(isDark||isSmall)return 3;
+  return ssTextRenderingHint;
+}
 function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
   if(w<=0||h<=0)return;
   s=String(s);
@@ -306,19 +353,18 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
     if(ssDrawOverflowLabel(gr,s,f,c,x,y,w,h,fixed))return;
     ellipsis=false;
   }
-  // In dark mode, opaque scenes use ClearTypeGridFit (5) so white-on-dark and white-on-accent
-  // strokes receive Windows gamma-boosted subpixel weight instead of thin washed-out hairlines;
-  // transparent fade bitmaps keep grayscale AntiAliasGridFit (3) to avoid RGB alpha fringes.
-  var textHint=(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark')?(ssTextTransparent?3:5):(ssTextTransparent?4:ssTextRenderingHint);
-  gr.SetTextRenderingHint(textHint);
   var runs=ssTextRuns(s,f);
   if(runs.length===1){
     var font=fixed?runs[0].font:ssFitFont(gr,runs[0].font,h);
+    gr.SetTextRenderingHint(ssResolveTextHint(ssFontSizeOf(font)));
     gr.DrawString(s,font,c,Math.round(x),Math.round(y),Math.max(1,Math.round(w)),Math.max(1,Math.round(h)),
       (align<<28)|(1<<24)|((ellipsis?3:0)<<20)|0x1000);
     return;
   }
   ssFitRuns(gr,runs,h,fixed);
+  var minRunSize=Infinity;
+  for(var r0 of runs){var rsz=ssFontSizeOf(r0.font);if(rsz<minRunSize)minRunSize=rsz;}
+  gr.SetTextRenderingHint(ssResolveTextHint(isFinite(minRunSize)?minRunSize:ssFontSizeOf(f)));
   var width=0;
   for(var run of runs){
     run.width=ssRunWidth(gr,run.text,run.font);width+=run.width;
@@ -394,7 +440,14 @@ var STROKE_ICONS={
  clock:"<circle cx='12' cy='12' r='9.5'/><path d='M12 7v5l3.5 2'/>",
  add:"<path d='M5 12h14'/><path d='M12 5v14'/>",
  back:"<path d='m15 18-6-6 6-6'/>",
- sparkle:"<path d='M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z'/>"
+ sparkle:"<path d='M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z'/>",
+ duplicates:"<rect x='8' y='8' width='12' height='12' rx='2'/><path d='M4 16V6a2 2 0 0 1 2-2h10'/>",
+ keyboard:"<rect x='2.5' y='5.5' width='19' height='13' rx='2.5'/><path d='M6.5 9.5h1M10 9.5h1M13.5 9.5h1M17 9.5h.5M7 14h10'/>",
+ chevronRight:"<path d='m9 6 6 6-6 6'/>",
+ chevronLeft:"<path d='m15 6-6 6 6 6'/>",
+ chevronUp:"<path d='m6 15 6-6 6 6'/>",
+ chevronDown:"<path d='m6 9 6 6 6-6'/>",
+ pin:"<path d='M12 17v5'/><path d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/>"
 };
 var svgCache={},ssIconSources={};
 var SS_SVG_FILES={lyric:'captions',heart:'heart',heartFilled:'heart',bookmark:'bookmark',bookmarkFilled:'bookmark',

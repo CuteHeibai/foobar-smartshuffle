@@ -8,7 +8,10 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "../vendor/json.hpp"
 
@@ -30,6 +33,15 @@ struct Tree {
     HWND window{};
     uint64_t revision{};
     std::vector<Item> items;
+    std::unordered_map<int, size_t> indexByRuntimeId;
+
+    void rebuild_index() {
+        indexByRuntimeId.clear();
+        indexByRuntimeId.reserve(items.size());
+        for (size_t i = 0; i < items.size(); ++i) {
+            indexByRuntimeId.try_emplace(items[i].runtimeId, i);
+        }
+    }
 };
 struct Surface {
     std::mutex mutex;
@@ -41,9 +53,22 @@ struct Surface {
         std::lock_guard lock(mutex);return current;
     }
 };
+inline std::optional<size_t> find_index(const Tree& tree, int key) {
+    if (!tree.indexByRuntimeId.empty()) {
+        auto it = tree.indexByRuntimeId.find(key);
+        if (it != tree.indexByRuntimeId.end()) return it->second;
+        return std::nullopt;
+    }
+
+    // A manually assembled tree may be used before its index is built.
+    for (size_t i = 0; i < tree.items.size(); ++i) {
+        if (tree.items[i].runtimeId == key) return i;
+    }
+    return std::nullopt;
+}
 inline const Item* find(const Tree& tree,int key){
-    auto i=std::find_if(tree.items.begin(),tree.items.end(),[key](const Item& item){return item.runtimeId==key;});
-    return i==tree.items.end()?nullptr:&*i;
+    auto index = find_index(tree, key);
+    return index ? &tree.items[*index] : nullptr;
 }
 inline bool has_focus(HWND hwnd){
     GUITHREADINFO info{sizeof(info)};
@@ -63,19 +88,31 @@ class Node final:public IRawElementProviderSimple,public IRawElementProviderFrag
     std::atomic<ULONG> refs{1};
     std::shared_ptr<Surface> surface;
     int key;
-    Node* node(int id){return new Node(surface,id);}
+    template<class Provider>
+    HRESULT make_provider(int id, Provider** out) {
+        *out = new (std::nothrow) Node(surface, id);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
     HRESULT request(const char* kind,double value=0){
+        constexpr size_t maxActions = 256;
         std::lock_guard lock(surface->mutex);
         const auto& tree=*surface->current;
         const auto* item=find(tree,key);
         if(!item)return UIA_E_ELEMENTNOTAVAILABLE;
         if(item->disabled||item->role=="text")return UIA_E_ELEMENTNOTENABLED;
-        Json action={{"id",item->id},{"kind",kind},{"revision",tree.revision},{"serial",++surface->serial}};
-        if(!strcmp(kind,"setValue")){
-            if(item->role!="slider"||!std::isfinite(value)||value<item->minimum||value>item->maximum)return E_INVALIDARG;
-            action["value"]=value;
+        const bool setValue = !strcmp(kind, "setValue");
+        if (setValue && (item->role != "slider" || !std::isfinite(value) ||
+                         value < item->minimum || value > item->maximum)) return E_INVALIDARG;
+        if (surface->actions.size() >= maxActions) return HRESULT_FROM_WIN32(ERROR_BUSY);
+        const auto serial = surface->serial + 1;
+        try {
+            Json action = {{"id", item->id}, {"kind", kind}, {"revision", tree.revision}, {"serial", serial}};
+            if (setValue) action["value"] = value;
+            surface->actions.push_back(std::move(action));
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
         }
-        surface->actions.push_back(std::move(action));
+        surface->serial = serial;
         return S_OK;
     }
     HRESULT number(double Item::*field,double* out){
@@ -98,8 +135,12 @@ public:
     }
     ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
     ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
-    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override{*out=ProviderOptions_ServerSideProvider;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override{
+        if(!out)return E_POINTER;
+        *out=ProviderOptions_ServerSideProvider;return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern,IUnknown** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;if(!key)return S_OK;
         auto tree=surface->read();const auto* item=find(*tree,key);if(!item)return UIA_E_ELEMENTNOTAVAILABLE;
         if(pattern==UIA_RangeValuePatternId&&item->role=="slider")return QueryInterface(__uuidof(IRangeValueProvider),reinterpret_cast<void**>(out));
@@ -108,11 +149,17 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID prop,VARIANT* out) override{
+        if(!out)return E_POINTER;
         VariantInit(out);auto tree=surface->read();const auto* item=find(*tree,key);
         if(!tree->window||(key&&!item))return UIA_E_ELEMENTNOTAVAILABLE;
-        if(prop==UIA_NamePropertyId){out->vt=VT_BSTR;out->bstrVal=SysAllocString(item?item->name.c_str():L"音乐播放器");}
-        else if(prop==UIA_ItemStatusPropertyId&&item&&item->checked){out->vt=VT_BSTR;out->bstrVal=SysAllocString(L"已选中");}
-        else if(prop==UIA_ControlTypePropertyId){out->vt=VT_I4;out->lVal=item?type(item->role):UIA_PaneControlTypeId;}
+        if (prop == UIA_NamePropertyId || (prop == UIA_ItemStatusPropertyId && item && item->checked)) {
+            const wchar_t* value = L"已选中";
+            if (prop == UIA_NamePropertyId) value = item ? item->name.c_str() : L"音乐播放器";
+            auto bstr = SysAllocString(value);
+            if (!bstr) return E_OUTOFMEMORY;
+            out->vt = VT_BSTR;
+            out->bstrVal = bstr;
+        } else if(prop==UIA_ControlTypePropertyId){out->vt=VT_I4;out->lVal=item?type(item->role):UIA_PaneControlTypeId;}
         else if(prop==UIA_IsEnabledPropertyId||prop==UIA_IsKeyboardFocusablePropertyId||prop==UIA_HasKeyboardFocusPropertyId||prop==UIA_IsControlElementPropertyId||prop==UIA_IsContentElementPropertyId){
             bool value=prop==UIA_IsEnabledPropertyId?(!item||!item->disabled):prop==UIA_IsKeyboardFocusablePropertyId?(item&&item->role!="text"&&!item->disabled):prop==UIA_HasKeyboardFocusPropertyId?(item&&item->focused&&has_focus(tree->window)):true;
             out->vt=VT_BOOL;out->boolVal=value?VARIANT_TRUE:VARIANT_FALSE;
@@ -120,40 +167,74 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;if(key)return S_OK;auto hwnd=surface->read()->window;return hwnd?UiaHostProviderFromHwnd(hwnd,out):UIA_E_ELEMENTNOTAVAILABLE;
     }
     HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection dir,IRawElementProviderFragment** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;auto tree=surface->read();const auto& rows=tree->items;
         if(!tree->window)return UIA_E_ELEMENTNOTAVAILABLE;
-        if(!key){if(!rows.empty()&&(dir==NavigateDirection_FirstChild||dir==NavigateDirection_LastChild))*out=node((dir==NavigateDirection_FirstChild?rows.front():rows.back()).runtimeId);}
-        else {auto item=find(*tree,key);if(!item)return UIA_E_ELEMENTNOTAVAILABLE;
-            if(dir==NavigateDirection_Parent)*out=node(0);
-            if(dir==NavigateDirection_NextSibling&&item!=&rows.back())*out=node((item+1)->runtimeId);
-            if(dir==NavigateDirection_PreviousSibling&&item!=rows.data())*out=node((item-1)->runtimeId);
-        }return S_OK;
+        if (!key) {
+            if (!rows.empty() && dir == NavigateDirection_FirstChild) return make_provider(rows.front().runtimeId, out);
+            if (!rows.empty() && dir == NavigateDirection_LastChild) return make_provider(rows.back().runtimeId, out);
+            return S_OK;
+        }
+        auto index = find_index(*tree, key);
+        if (!index) return UIA_E_ELEMENTNOTAVAILABLE;
+        if (dir == NavigateDirection_Parent) return make_provider(0, out);
+        if (dir == NavigateDirection_NextSibling && *index + 1 < rows.size())
+            return make_provider(rows[*index + 1].runtimeId, out);
+        if (dir == NavigateDirection_PreviousSibling && *index > 0)
+            return make_provider(rows[*index - 1].runtimeId, out);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;if(!key)return S_OK;
-        *out=SafeArrayCreateVector(VT_I4,0,2);if(!*out)return E_OUTOFMEMORY;
-        LONG i=0,a=UiaAppendRuntimeId,b=key;SafeArrayPutElement(*out,&i,&a);++i;return SafeArrayPutElement(*out,&i,&b);
+        auto array = SafeArrayCreateVector(VT_I4, 0, 2);
+        if (!array) return E_OUTOFMEMORY;
+        LONG values[] = {UiaAppendRuntimeId, key};
+        for (LONG i = 0; i < 2; ++i) {
+            auto result = SafeArrayPutElement(array, &i, &values[i]);
+            if (FAILED(result)) {
+                SafeArrayDestroy(array);
+                return result;
+            }
+        }
+        *out = array;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect* out) override{
+        if(!out)return E_POINTER;
         *out={};auto tree=surface->read();if(!tree->window)return UIA_E_ELEMENTNOTAVAILABLE;
         if(!key){RECT r{};GetWindowRect(tree->window,&r);*out={double(r.left),double(r.top),double(r.right-r.left),double(r.bottom-r.top)};}
         else{auto i=find(*tree,key);if(!i)return UIA_E_ELEMENTNOTAVAILABLE;POINT p{i->x,i->y};ClientToScreen(tree->window,&p);*out={double(p.x),double(p.y),double(i->w),double(i->h)};}return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY** out) override{*out=nullptr;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY** out) override{
+        if(!out)return E_POINTER;
+        *out=nullptr;return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE SetFocus() override{return key?request("focus"):S_OK;}
-    HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** out) override{*out=node(0);return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** out) override{
+        if(!out)return E_POINTER;
+        return make_provider(0, out);
+    }
     HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double x,double y,IRawElementProviderFragment** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;auto tree=surface->read();if(!tree->window)return UIA_E_ELEMENTNOTAVAILABLE;
         POINT p{LONG(x),LONG(y)};ScreenToClient(tree->window,&p);
-        for(auto it=tree->items.rbegin();it!=tree->items.rend();++it)if(it->x<=p.x&&p.x<it->x+it->w&&it->y<=p.y&&p.y<it->y+it->h){*out=node(it->runtimeId);break;}
-        if(!*out)*out=node(0);return S_OK;
+        for (auto it = tree->items.rbegin(); it != tree->items.rend(); ++it) {
+            if (it->x <= p.x && p.x < it->x + it->w && it->y <= p.y && p.y < it->y + it->h) {
+                return make_provider(it->runtimeId, out);
+            }
+        }
+        return make_provider(0, out);
     }
     HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment** out) override{
+        if(!out)return E_POINTER;
         *out=nullptr;auto tree=surface->read();if(!has_focus(tree->window))return S_OK;
-        for(auto& i:tree->items)if(i.focused){*out=node(i.runtimeId);break;}return S_OK;
+        for(auto& i:tree->items)if(i.focused)return make_provider(i.runtimeId, out);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Invoke() override{return request("invoke");}
     HRESULT STDMETHODCALLTYPE SetValue(double value) override{return request("setValue",value);}
@@ -170,13 +251,14 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Toggle() override{return request("invoke");}
     HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* out) override{
+        if(!out)return E_POINTER;
         auto tree=surface->read();auto item=find(*tree,key);if(!item)return UIA_E_ELEMENTNOTAVAILABLE;*out=item->checked?ToggleState_On:ToggleState_Off;return S_OK;
     }
 };
 class Host {
     std::shared_ptr<Surface> surface=std::make_shared<Surface>();
     HWND panel{};
-    static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
+    static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
         auto& h=*reinterpret_cast<Host*>(data);
         if(msg==WM_GETOBJECT&&static_cast<LONG>(lp)==UiaRootObjectId){
             auto provider=new Node(h.surface);auto result=UiaReturnRawElementProvider(hwnd,wp,lp,provider);provider->Release();return result;
@@ -213,6 +295,7 @@ public:
             tree->items.push_back(std::move(i));
         }
         structure|=tree->items.size()!=old->items.size();
+        tree->rebuild_index();
         {std::lock_guard lock(surface->mutex);surface->current=tree;}
         if(UiaClientsAreListening()){
             if(structure){auto root=new Node(surface);UiaRaiseStructureChangedEvent(root,StructureChangeType_ChildrenInvalidated,nullptr,0);root->Release();}

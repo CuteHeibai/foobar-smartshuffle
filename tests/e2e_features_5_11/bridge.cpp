@@ -1,4 +1,5 @@
 #include "native_cases.hpp"
+#include "async_writer.hpp"
 #include "stats_analytics.hpp"
 #include "tag_cover_editor.hpp"
 #include <future>
@@ -135,6 +136,7 @@ struct Engine {
     #include "bridge_engine.inc"
     using Clock=std::chrono::steady_clock;
     Clock::time_point lastPublish;
+    std::string lastStatePayload;
     fs::path root;
     std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest;
     std::map<fs::path,json> readyReplies;

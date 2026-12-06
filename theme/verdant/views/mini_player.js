@@ -46,51 +46,122 @@ function ssMiniText(gr,title,artist,x,y,w,h,s){
     tL(layer.gr,text,font,color,x-offset,top,Math.max(w,width+2),h);
   }
   try{
-    layer.gr.FillSolidRect(x,y,w,2*h,COL.base);
+    if(typeof ssMiniBlurImg!=='undefined'&&ssMiniBlurImg&&typeof layer.gr.DrawImage==='function')
+      layer.gr.DrawImage(ssMiniBlurImg,x,y,w,2*h,x,y,w,2*h,0,255);
+    else layer.gr.FillSolidRect(x,y,w,2*h,COL.base);
     line(title,titleW,FONT.npTitle,COL.text,y);
     line(artist,artistW,FONT.npArtist,COL.textSecondary||COL.text2,y+h);
   }finally{layer.finish();}
 }
+var ssMiniBlurImg=null,ssMiniBlurKey='';
+function ssDropMiniBlur(){
+  if(ssMiniBlurImg&&typeof ssMiniBlurImg.Dispose==='function')try{ssMiniBlurImg.Dispose();}catch(e){}
+  ssMiniBlurImg=null;ssMiniBlurKey='';
+}
+function ssEnsureMiniBlur(cover){
+  if((typeof ssReducedMotion!=='undefined'&&ssReducedMotion)||!cover||!(W>0&&H>0)||
+     typeof getArt!=='function'||typeof gdi==='undefined'||!gdi||typeof gdi.CreateImage!=='function'){
+    ssDropMiniBlur();return null;
+  }
+  var art=null;
+  try{art=getArt(cover);}catch(e){art=null;}
+  if(!art||typeof art.Resize!=='function'){ssDropMiniBlur();return null;}
+  var mode=(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark')?'dark':'light';
+  var artId=typeof coverVisualKey==='function'?coverVisualKey(art,typeof albKey==='function'?albKey(cover):''):(typeof albKey==='function'?albKey(cover):'mini');
+  var key=W+'|'+H+'|'+mode+'|'+artId;
+  if(ssMiniBlurImg&&ssMiniBlurKey===key)return ssMiniBlurImg;
+  ssDropMiniBlur();
+  var tiny=null,img=null;
+  try{
+    tiny=art.Resize(12,12,1);
+    img=gdi.CreateImage(W,H);
+    var bg=img.GetGraphics();
+    try{
+      bg.SetSmoothingMode(2);
+      if(typeof bg.SetInterpolationMode==='function')bg.SetInterpolationMode(7);
+      bg.DrawImage(tiny,0,0,W,H,1,1,10,10,0,255);
+      var isDark=mode==='dark';
+      var topVeil=isDark?RGBA(18,19,24,195):RGBA(250,251,254,210);
+      var botVeil=isDark?RGBA(20,21,25,238):RGBA(255,255,255,246);
+      if(typeof bg.FillGradRect==='function')bg.FillGradRect(0,0,W,H,90,topVeil,botVeil);
+      else bg.FillSolidRect(0,0,W,H,isDark?RGBA(20,21,25,220):RGBA(252,253,255,230));
+    }finally{img.ReleaseGraphics(bg);}
+    ssMiniBlurImg=img;ssMiniBlurKey=key;
+  }catch(e){
+    if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e2){}
+    ssDropMiniBlur();
+  }finally{
+    if(tiny&&typeof tiny.Dispose==='function')try{tiny.Dispose();}catch(e3){}
+  }
+  return ssMiniBlurImg;
+}
 function ssDrawMiniPlayer(gr){
   var s=Math.min(UISCALE,W/260,H/72);
+  var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var pad=Math.round(8*s),controls=Math.min(H*.42,Math.round(38*s));
   var body=H-controls-5*s,size=Math.max(1,Math.min(Math.round(60*s),body-pad)),x=pad+size+pad;
   var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),length=NP?fb.PlaybackLength:resume&&resume.duration;
   var time=NP?fb.PlaybackTime:resume&&resume.seconds,hasTrack=!!(NP||resume&&resume.id);
   HB_MINI=[];HB_CTRL=[];HB_TOP_ACTIONS=[];
-  gr.FillSolidRect(0,0,W,H,COL.base);
-  var cy=Math.round((body-size)/2);
-  if(cover)drawCover(gr,pad,cy,size,ssRad('sm',s),cover,'np');
-  else ssDrawIdleRecord(gr,pad,cy,size);
-  var lineH=Math.min(Math.round(22*s),Math.floor(body/2));
+  var blurBg=ssEnsureMiniBlur(cover);
+  if(blurBg&&typeof gr.DrawImage==='function')gr.DrawImage(blurBg,0,0,W,H,0,0,W,H,0,255);
+  else gr.FillSolidRect(0,0,W,H,COL.base);
+  var cy=Math.round((body-size)/2),covRad=ssRad('sm',s);
+  if(cover){
+    drawCover(gr,pad,cy,size,covRad,cover,'np');
+    if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,pad,cy,size,size,covRad,1,ssInk(isDark?36:20));
+  }else ssDrawIdleRecord(gr,pad,cy,size);
+  var lineH=Math.max(15,Math.min(Math.round(22*s),Math.floor(body/2)));
   ssMiniText(gr,NP?npTitleStr:resume?resume.title:'尚未播放',NP?npArtistStr:resume?resume.artist:'',
-    x,Math.round((body-2*lineH)/2),W-x-pad,lineH,s);
+    Math.round(x),Math.round((body-2*lineH)/2),Math.max(1,Math.round(W-x-pad)),lineH,s);
   var favored=ssCurrentFavorite(NP,ssCurrentTrackId(NP));
   var actions=['prev','play','next','favorite','pin','restore'];
   var icons=['prev',NP&&!fb.IsPaused?'pause':'play','next',favored?'heartFilled':'heart',null,'expand'];
   var labels=['上一首','播放 / 暂停','下一首','收藏',ssState.mini_player.always_on_top?'取消置顶':'置顶','还原窗口'];
   var width=(W-2*pad)/actions.length;
+  var btnRad=ssRad('sm',s);
   for(var i=0;i<actions.length;i++){
     var left=Math.round(pad+i*width),right=Math.round(pad+(i+1)*width),act=actions[i];
     var b={x0:left,x1:right,y0:body,y1:body+controls,act:act,label:labels[i]};
     HB_MINI.push(b);
     var active=act==='pin'&&ssState.mini_player.always_on_top||act==='favorite'&&favored;
-    if(ssMiniHover===act)ssFillContinuousRect(gr,left,body,right-left,controls,ssRad('sm',s),ssRad('sm',s),COL.rowHover);
+    var hovered=ssMiniHover===act;
+    if(active&&!hovered){
+      ssFillContinuousRect(gr,left+2,body+2,Math.max(1,right-left-4),Math.max(1,controls-4),btnRad,btnRad,COL.accentTint||(typeof ssAccent==='function'?ssAccent(isDark?36:18):COL.rowActive));
+    }else if(hovered){
+      ssFillContinuousRect(gr,left+2,body+2,Math.max(1,right-left-4),Math.max(1,controls-4),btnRad,btnRad,COL.rowHover);
+    }
     var color=i<4&&!hasTrack?(COL.onDisabled||COL.text3):active?(COL.accentText||COL.green):COL.text;
     if(act==='pin'){
-      var cx=(left+right)/2,mid=body+controls/2;
-      gr.FillPolygon(color,0,[cx-4*s,mid-7*s,cx+4*s,mid-7*s,cx+3*s,mid-s,
-        cx+6*s,mid+2*s,cx-6*s,mid+2*s,cx-3*s,mid-s]);
-      gr.DrawLine(cx,mid+2*s,cx,mid+8*s,1.5*s,color);
+      if(typeof STROKE_ICONS!=='undefined'&&STROKE_ICONS.pin)drawIcon(gr,'pin',color,left,body,right-left,controls,Math.round(17*s));
+      else{
+        var cx=(left+right)/2,mid=body+controls/2;
+        gr.FillPolygon(color,0,[cx-4*s,mid-7*s,cx+4*s,mid-7*s,cx+3*s,mid-s,
+          cx+6*s,mid+2*s,cx-6*s,mid+2*s,cx-3*s,mid-s]);
+        gr.DrawLine(cx,mid+2*s,cx,mid+8*s,1.5*s,color);
+      }
     }else drawIcon(gr,icons[i],color,left,body,right-left,controls,Math.round(18*s));
     if(ssKeyboardFocus==='mini:'+act)ssPaintFocusBox(gr,b);
   }
-  var rail=Math.max(2,Math.round(3*s));
-  gr.FillSolidRect(0,H-rail,W,rail,COL.seekbg);
+  var seekHot=ssMiniHover==='seek';
+  var rail=Math.max(4,Math.round((seekHot?6:4)*s/2)*2),railY=H-rail-Math.max(2,Math.round(2*s)),railPad=Math.round(pad/2),railW=Math.max(1,W-railPad*2),railR=Math.floor(rail/2);
+  if(typeof gr.FillRoundRect==='function'&&railW>=rail)gr.FillRoundRect(railPad,railY,railW,rail,railR,railR,COL.seekbg);
+  else gr.FillSolidRect(railPad,railY,railW,rail,COL.seekbg);
   if(length>0){
-    gr.FillSolidRect(0,H-rail,W*clamp01((time||0)/length),rail,COL.green);
+    var frac=clamp01((time||0)/length),fw=Math.round(railW*frac);
+    if(fw>0){
+      var pw=Math.min(railW,Math.max(rail,fw));
+      if(typeof gr.FillRoundRect==='function'&&pw>=rail)gr.FillRoundRect(railPad,railY,pw,rail,railR,railR,COL.green);
+      else gr.FillSolidRect(railPad,railY,fw,rail,COL.green);
+    }
+    if(seekHot&&typeof gr.FillEllipse==='function'){
+      var knob=Math.max(8,Math.round(9*s)),kx=Math.max(railPad,Math.min(railPad+railW-knob,railPad+fw-Math.round(knob/2))),ky=Math.max(0,railY+Math.round((rail-knob)/2));
+      gr.FillEllipse(kx,ky,knob,knob,COL.green);
+    }
     HB_MINI.push({x0:0,x1:W,y0:body+controls,y1:H,act:'seek',label:'播放进度'});
   }
+  if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,0,0,Math.max(1,W),Math.max(1,H),ssRad('sm',s),1,ssInk(isDark?28:18));
+  else if(typeof gr.DrawRect==='function')gr.DrawRect(0,0,Math.max(1,W-1),Math.max(1,H-1),1,COL.line);
 }
 function ssMiniAction(act,x){
   if(act==='restore')ssSend('mini_player',{enabled:false});

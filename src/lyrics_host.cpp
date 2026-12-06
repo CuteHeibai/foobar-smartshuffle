@@ -66,7 +66,11 @@ public:
     void set_light(bool light) {
         if(light_==light)return;
         light_=light;
-        if(healthy())instance_->notify(ui_element_notify_colors_changed,0,nullptr,0);
+        if(healthy()){
+            instance_->notify(ui_element_notify_colors_changed,0,nullptr,0);
+            if(IsWindow(window_)&&IsWindowVisible(window_))
+                RedrawWindow(window_,nullptr,nullptr,RDW_ERASE|RDW_INVALIDATE|RDW_ALLCHILDREN);
+        }
     }
 
     nlohmann::json update(const nlohmann::json& request) {
@@ -105,14 +109,19 @@ public:
             if (!healthy()) throw std::runtime_error("ESLyric 未创建有效的歌词子窗口");
             apply_fullscreen_font(font_size);
             const std::array next_bounds{x, y, width, height};
-            if (bounds_ != next_bounds) {
-                if (!SetWindowPos(window_, nullptr, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS))
+            const bool positionChanged = bounds_ != next_bounds;
+            const bool windowVisible = (GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0;
+            if (positionChanged) {
+                UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS;
+                if (!windowVisible) flags |= SWP_NOREDRAW;
+                if (!SetWindowPos(window_, nullptr, x, y, width, height, flags))
                     throw std::runtime_error("无法调整歌词面板大小");
                 bounds_ = next_bounds;
-                RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
             }
-            apply_window_region(request, x, y, width, height);
+            apply_window_region(request, windowVisible);
             set_visible(true);
+            if (positionChanged)
+                RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
             error_.clear();
         } catch (const std::exception& e) {
             error_ = e.what();
@@ -132,19 +141,18 @@ public:
             error_ = "歌词面板父窗口或子窗口已销毁";
         }
         const bool ready = healthy();
-        bool segoe=false,simsun=false,inter=false,yahei=false;
-        if(ready)try{auto cfg=instance_->get_configuration();std::string data(static_cast<const char*>(cfg->get_data()),cfg->get_data_size());yahei=data.find("Microsoft YaHei UI")!=std::string::npos;inter=data.find("Inter")!=std::string::npos;segoe=data.find("Segoe UI")!=std::string::npos;simsun=data.find("SimSun")!=std::string::npos;}catch(...){}
         return {{"ready", ready}, {"visible", ready && visible_ && IsWindowVisible(window_) != FALSE},
             {"region_clip", true}, {"clipped", clipped_}, {"font_size", font_size_},
             {"fullscreen_font_configured", !original_font_.empty()},
-            {"error", error_},{"appearance",light_?"light":"dark"},{"configuration_yahei_ui",yahei},{"configuration_inter",inter},{"configuration_segoe_ui",segoe},{"configuration_simsun",simsun}};
+            {"error", error_},{"appearance",light_?"light":"dark"},{"configuration_yahei_ui",cfgYahei_},
+            {"configuration_inter",cfgInter_},{"configuration_segoe_ui",cfgSegoe_},{"configuration_simsun",cfgSimsun_}};
     }
 
     bool query_color(const GUID& which, t_ui_color& result) override {
         if (which == ui_color_background) result = light_?RGB(255,255,255):RGB(22,23,26);
-        else if (which == ui_color_text) result = light_?RGB(102,102,102):RGB(175,175,175);
-        else if (which == ui_color_highlight) result = light_?RGB(0,82,190):RGB(112,181,255);
-        else if (which == ui_color_selection) result = light_?RGB(214,228,252):RGB(40,60,90);
+        else if (which == ui_color_text) result = light_?RGB(82,82,88):RGB(174,174,178);
+        else if (which == ui_color_highlight) result = light_?RGB(10,110,240):RGB(64,156,255);
+        else if (which == ui_color_selection) result = light_?RGB(214,228,252):RGB(34,48,72);
         else if (which == ui_color_darkmode) result = light_?RGB(255,255,255):0;
         else return false;
         return true;
@@ -167,14 +175,31 @@ private:
     int font_size_ = 0, configured_size_ = 0;
     bool clipped_ = false;
     std::array<int, 4> bounds_{};
+    std::array<int, 4> lastRegionBounds_{};
+    std::vector<std::array<int, 4>> lastExclusions_;
     bool visible_ = false;
     bool light_ = false;
+    bool cfgYahei_ = false, cfgInter_ = false, cfgSegoe_ = false, cfgSimsun_ = false;
     std::string error_;
     std::string lastConfiguration_;
     std::string original_font_;
     ui_element::ptr element_;
     ui_element_instance::ptr instance_;
 
+    void refresh_font_flags(const ui_element_config::ptr& configuration = {}) noexcept {
+        try {
+            const auto cfg = configuration.is_valid() ? configuration : instance_->get_configuration();
+            const std::string_view data = cfg.is_valid() && cfg->get_data_size()
+                ? std::string_view(static_cast<const char*>(cfg->get_data()), cfg->get_data_size())
+                : std::string_view{};
+            cfgYahei_ = data.find("Microsoft YaHei UI") != std::string_view::npos;
+            cfgInter_ = data.find("Inter") != std::string_view::npos;
+            cfgSegoe_ = data.find("Segoe UI") != std::string_view::npos;
+            cfgSimsun_ = data.find("SimSun") != std::string_view::npos;
+        } catch (...) {
+            cfgYahei_ = cfgInter_ = cfgSegoe_ = cfgSimsun_ = false;
+        }
+    }
     bool healthy() const {
         return instance_.is_valid() && in_this_process(parent_) && in_this_process(window_)
             && GetParent(window_) == parent_ && (GetWindowLongPtrW(window_, GWL_STYLE) & WS_CHILD) != 0;
@@ -222,15 +247,22 @@ private:
         if (const auto child = instance_->get_wnd(); child != window_) {
             window_ = child;
             bounds_ = {};
+            lastRegionBounds_ = {};
+            lastExclusions_.clear();
             clipped_ = false;
+            if (healthy() && (GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0)
+                ShowWindow(window_, SW_HIDE);
         }
         if (!healthy()) throw std::runtime_error("ESLyric 字体更新后未返回有效窗口");
+        refresh_font_flags();
     }
-    void apply_window_region(const nlohmann::json& request, int x, int y, int width, int height) {
-        std::unique_ptr<std::remove_pointer_t<HRGN>, decltype(&DeleteObject)> region(nullptr, DeleteObject);
-        if (const auto exclusions = request.find("exclude"); exclusions != request.end()) {
-            if (!exclusions->is_array() || exclusions->size() > 8) throw std::runtime_error("歌词遮挡区域无效");
-            for (const auto& exclude : *exclusions) {
+    void apply_window_region(const nlohmann::json& request, bool redraw) {
+        const auto [x, y, width, height] = bounds_;
+        std::vector<std::array<int, 4>> exclusions;
+        if (const auto input = request.find("exclude"); input != request.end()) {
+            if (!input->is_array() || input->size() > 8) throw std::runtime_error("歌词遮挡区域无效");
+            exclusions.reserve(input->size());
+            for (const auto& exclude : *input) {
                 const int64_t left = int64_t(dimension(exclude, "x", false)) - x;
                 const int64_t top = int64_t(dimension(exclude, "y", false)) - y;
                 const int64_t right = left + dimension(exclude, "w", true);
@@ -239,17 +271,33 @@ private:
                 const int t = static_cast<int>(std::clamp<int64_t>(top, 0, height));
                 const int r = static_cast<int>(std::clamp<int64_t>(right, 0, width));
                 const int b = static_cast<int>(std::clamp<int64_t>(bottom, 0, height));
-                if (l >= r || t >= b) continue;
-                if (!region) region.reset(CreateRectRgn(0, 0, width, height));
-                decltype(region) cut(CreateRectRgn(l, t, r, b), DeleteObject);
-                if (!region || !cut || CombineRgn(region.get(), region.get(), cut.get(), RGN_DIFF) == ERROR)
+                if (l < r && t < b) exclusions.push_back({l, t, r, b});
+            }
+        }
+        std::sort(exclusions.begin(), exclusions.end());
+        exclusions.erase(std::unique(exclusions.begin(), exclusions.end()), exclusions.end());
+        if (exclusions == lastExclusions_ && bounds_ == lastRegionBounds_) return;
+
+        using Region = std::unique_ptr<std::remove_pointer_t<HRGN>, decltype(&DeleteObject)>;
+        Region region(nullptr, DeleteObject);
+        if (!exclusions.empty()) {
+            region.reset(CreateRectRgn(0, 0, width, height));
+            if (!region) throw std::runtime_error("无法计算歌词窗口可见区域");
+            for (const auto& [l, t, r, b] : exclusions) {
+                Region cut(CreateRectRgn(l, t, r, b), DeleteObject);
+                if (!cut || CombineRgn(region.get(), region.get(), cut.get(), RGN_DIFF) == ERROR)
                     throw std::runtime_error("无法计算歌词窗口可见区域");
             }
         }
-        if (!region && !clipped_) return;
-        if (!SetWindowRgn(window_, region.get(), TRUE)) throw std::runtime_error("无法更新歌词窗口可见区域");
-        clipped_ = bool(region);
-        region.release(); // SetWindowRgn takes ownership.
+        if (region || clipped_) {
+            if (!SetWindowRgn(window_, region.get(), redraw ? TRUE : FALSE))
+                throw std::runtime_error("无法更新歌词窗口可见区域");
+            clipped_ = bool(region);
+            region.release(); // SetWindowRgn takes ownership.
+        }
+        // Track the applied region separately so a failed request can retry after a resize.
+        lastRegionBounds_ = bounds_;
+        lastExclusions_ = std::move(exclusions);
     }
     void create() {
         service_enum_t<ui_element> entries;
@@ -270,6 +318,8 @@ private:
         instance_ = element_->instantiate(parent_, config, ui_element_instance_callback_get_ptr());
         if (instance_.is_empty()) throw std::runtime_error("ESLyric 未返回面板实例");
         window_ = instance_->get_wnd();
+        if (window_ && (GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0)
+            ShowWindow(window_, SW_HIDE);
         if(window_){
             SetWindowLongPtrW(window_,GWL_STYLE,GetWindowLongPtrW(window_,GWL_STYLE)&~WS_BORDER);
             SetWindowLongPtrW(window_,GWL_EXSTYLE,GetWindowLongPtrW(window_,GWL_EXSTYLE)&~(WS_EX_CLIENTEDGE|WS_EX_STATICEDGE));
@@ -277,6 +327,7 @@ private:
         if (!healthy()) throw std::runtime_error("ESLyric 未将歌词窗口创建在请求的主题面板内");
         instance_->notify(ui_element_notify_colors_changed, 0, nullptr, 0);
         instance_->notify(ui_element_notify_font_changed, 0, nullptr, 0);
+        refresh_font_flags();
         // Force an initial visibility notification through set_visible().
         visible_ = false;
     }
@@ -284,7 +335,8 @@ private:
         const bool changed = visible_ != visible;
         visible_ = visible;
         if (!healthy()) return;
-        if(!visible)persist_configuration();
+        const bool windowVisible = (GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0;
+        if (!visible && (changed || windowVisible)) persist_configuration();
         if (changed) instance_->notify(ui_element_notify_visibility_changed, visible ? 1 : 0, nullptr, 0);
         if (((GetWindowLongPtrW(window_, GWL_STYLE) & WS_VISIBLE) != 0) != visible)
             ShowWindow(window_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
@@ -292,7 +344,10 @@ private:
     void persist_configuration() noexcept {
         if(instance_.is_empty())return;
         try{
-            auto cfg=instance_->get_configuration();std::string data(static_cast<const char*>(cfg->get_data()),cfg->get_data_size());
+            const auto cfg=instance_->get_configuration();
+            if(cfg.is_empty())return;
+            refresh_font_flags(cfg);
+            std::string data(static_cast<const char*>(cfg->get_data()),cfg->get_data_size());
             if (!original_font_.empty()) {
                 const auto field = eslyric_find_font(data);
                 if (!field) return;
@@ -316,8 +371,11 @@ private:
         font_ = nullptr;
         dpi_ = 0;
         font_size_ = configured_size_ = 0;
+        cfgYahei_ = cfgInter_ = cfgSegoe_ = cfgSimsun_ = false;
         original_font_.clear();
         bounds_ = {};
+        lastRegionBounds_ = {};
+        lastExclusions_.clear();
         clipped_ = false;
         parent_ = nullptr;
     }

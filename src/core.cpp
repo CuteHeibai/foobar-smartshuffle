@@ -367,8 +367,9 @@ std::vector<std::string> similar_tracks(const Track& seed_track, const std::vect
 
 std::size_t cooldown_size(std::size_t total) {
     if (total <= 1) return 0;
-    const std::size_t cap = std::min<std::size_t>(25, std::max<std::size_t>(1, total / 2));
-    return std::min(total - 1, cap);
+    if (total <= 50) return std::min(total - 1, std::max<std::size_t>(1, total / 2));
+    if (total >= 400) return 120;
+    return std::min<std::size_t>(120, 25 + (total - 50) * 3 / 10);
 }
 
 std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed,
@@ -392,7 +393,7 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
     const auto frequencies = frequency_scores(items, recent);
     const auto corpus = p.y != 0 ? scales(acoustic_items) : Corpus{};
     const std::size_t limit = cooldown_size(items.size());
-    const std::size_t soft_span = limit > 0 ? std::max<std::size_t>(1, limit / 2) : 0;
+    const std::size_t soft_span = limit;
     const std::size_t history_cap = limit + soft_span;
     const bool spread = has_multiple_artists(items);
     const double spread_strength = spread ? std::clamp(1.0 + p.y, 0.0, 1.0) : 0.0;
@@ -407,7 +408,11 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
         history.push_back(id);
         while (history.size() > history_cap) history.pop_front();
     };
-    for (const auto& id : cooldown) push_history(id);
+    std::unordered_map<std::string, int> session_hits;
+    for (const auto& id : cooldown) {
+        push_history(id);
+        ++session_hits[id];
+    }
     if (anchor) push_history(anchor->id);
 
     const Track* previous = anchor;
@@ -434,11 +439,9 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
         std::unordered_map<std::string, double> soft_factor;
         if (soft_span > 0 && hard_begin > 0) {
             for (std::size_t h = 0; h < hard_begin; ++h) {
-                // h = hard_begin - 1 just exited hard cooldown (age = 0 -> ~0.35 weight);
-                // h = 0 is oldest in soft zone (approaches 1.0 weight).
                 const std::size_t age = (hard_begin - 1) - h;
-                const double factor = 0.35 + 0.65 * static_cast<double>(age + 1) / static_cast<double>(soft_span + 1);
-                soft_factor[history[h]] = std::clamp(factor, 0.35, 1.0);
+                const double t = static_cast<double>(age + 1) / static_cast<double>(soft_span + 1);
+                soft_factor[history[h]] = 0.06 + 0.94 * t * t;
             }
         }
         candidates.clear();
@@ -453,7 +456,10 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
         for (std::size_t c = 0; c < candidates.size(); ++c) {
             const auto i = candidates[c];
             const double style = (p.y != 0 && previous) ? combined(*previous, *items[i], &corpus) : unknown;
-            double exponent = 2.5 * p.x * frequencies[i] + signal_bonus(*items[i], pref) - (std::isfinite(style) ? 3 * p.y * (2 * style - 1) : 0);
+            double exponent = 1.65 * p.x * frequencies[i] + signal_bonus(*items[i], pref) -
+                (std::isfinite(style) ? 2.1 * p.y * (2 * style - 1) : 0);
+            if (auto hit = session_hits.find(items[i]->id); hit != session_hits.end())
+                exponent -= 1.25 * std::min(hit->second, 4);
             if (spread_strength > 0 && !artists[i].empty()) {
                 if (artists[i] == prev_artist_1) exponent -= 2.2 * spread_strength;
                 else if (artists[i] == prev_artist_2) exponent -= 0.7 * spread_strength;
@@ -474,6 +480,7 @@ std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, u
         prev_artist_1 = artists[picked];
         result.push_back(previous->id);
         push_history(previous->id);
+        ++session_hits[previous->id];
     }
     return result;
 }
@@ -648,7 +655,7 @@ void consume_free(Round& round, const std::string& id, std::size_t cooldown_limi
     auto seen = std::find(round.seen.begin(), round.seen.end(), chosen);
     if (seen != round.seen.end()) round.seen.erase(seen);
     round.seen.push_back(chosen);
-    const std::size_t keep = std::max<std::size_t>(cooldown_limit * 2, 48);
+    const std::size_t keep = std::max<std::size_t>(cooldown_limit * 2 + 16, 64);
     if (round.seen.size() > keep)
         round.seen.erase(round.seen.begin(), round.seen.begin() + static_cast<std::ptrdiff_t>(round.seen.size() - keep));
     round.last = chosen;

@@ -20,10 +20,16 @@ inline nlohmann::json select_release(const nlohmann::json& releases,const std::s
         auto tag=r.at("tag_name").get<std::string>();if(r.value("draft",false)||!newer_version(tag,current)||(!best.is_null()&&!newer_version(tag,best.at("version"))))continue;
         auto version=tag.starts_with('v')?tag.substr(1):tag;auto asset="foobar-smartshuffle-"+edition+"-"+version+".zip";
         if(r.at("html_url")!=base+"tag/"+tag)continue;
-        for(auto& a:r.at("assets"))if(a.at("name")==asset&&a.value("state",std::string{})=="uploaded"&&a.value("size",int64_t(0))>0&&a.at("browser_download_url")==base+"download/"+tag+"/"+asset){
+        const auto prerelease=r.value("prerelease",false);
+        const auto& assets=r.at("assets");
+        if(!assets.is_array())continue;
+        for(const auto& a:assets)try{
+            if(a.at("name")!=asset||a.value("state",std::string{})!="uploaded"||
+                a.value("size",int64_t(0))<=0||a.at("browser_download_url")!=base+"download/"+tag+"/"+asset)continue;
             auto digest=a.value("digest",nlohmann::json{});std::string hash;
             if(digest.is_string()){auto text=digest.get<std::string>();if(text.starts_with("sha256:")&&text.size()==71&&text.substr(7).find_first_not_of("0123456789abcdef")==std::string::npos)hash=text.substr(7);}
-            best={{"version",version},{"tag",tag},{"asset",asset},{"url",a.at("browser_download_url")},{"page",r.at("html_url")},{"prerelease",r.value("prerelease",false)},{"size",a.at("size")},{"sha256",hash}};break;}
+            best={{"version",version},{"tag",tag},{"asset",asset},{"url",a.at("browser_download_url")},{"page",r.at("html_url")},{"prerelease",prerelease},{"size",a.at("size")},{"sha256",hash}};break;
+        }catch(const json::exception&){/* A malformed asset can have valid siblings. */}
     }catch(const std::exception&){/* Ignore malformed or incomplete release entries. */}
     return best;
 }

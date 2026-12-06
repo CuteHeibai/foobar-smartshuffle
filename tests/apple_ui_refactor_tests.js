@@ -188,11 +188,15 @@ test('AntiAlias renders bold and CJK text smoothly without ClearType fringes or 
   const hints=[];
   const g=graphics();g.SetTextRenderingHint=h=>hints.push(h);
   c.tL(g,'智能合集',c.FONT.title,c.COL.text,0,0,200,34);
-  assert.equal(hints.at(-1),4,'direct bold heading uses smooth AntiAlias');
+  assert.equal(hints.at(-1),4,'direct large bold display heading uses smooth AntiAlias in light mode');
+  c.tL(g,'12px 小字测试',c.FONT.plSub,c.COL.text2,0,0,200,18);
+  assert.equal(hints.at(-1),3,'small UI text uses fringe-free AntiAliasGridFit (3) in light mode');
   const offHints=[];
   c.gdi.CreateImage=(Width,Height)=>({Width,Height,GetGraphics:()=>Object.assign(graphics(),{SetTextRenderingHint:h=>offHints.push(h)}),ReleaseGraphics(){},Dispose(){}});
   c.ssDrawPaneLabels(g,()=>c.tL(g,'这是一段非常非常长会触发透明渐隐截断的歌曲标题文字内容',c.FONT.npTitle,c.COL.text,0,0,80,24));
-  assert.equal(offHints.at(-1),4,'transparent fade bitmap uses the same AntiAlias hint for consistent stroke weight');
+  assert.equal(offHints.at(-1),3,'small transparent fade bitmap uses grid-fitted AntiAliasGridFit for crisp stems');
+  c.ssDrawPaneLabels(g,()=>c.tL(g,'这是一段非常非常长会触发透明渐隐截断的大号标题文字内容',c.FONT.title,c.COL.text,0,0,80,34));
+  assert.equal(offHints.at(-1),4,'large transparent display heading keeps smooth AntiAlias');
 
   // When host exposes Semibold/Medium fonts via utils.CheckFont, headings choose refined Medium/Semibold instead of heavy 700 Bold
   load('core/util.js');load('views/fullscreen.js');
@@ -739,6 +743,92 @@ test('smart collections full count, narrow responsive 2-row header, queue source
   c.openPlaylistMenu(1,50,200);
   const plMenuLabels=c.ssPopup.levels[0].items.filter(i=>i&&!i.separator).map(i=>i.label);
   assert.ok(plMenuLabels.includes('播放此歌单')&&plMenuLabels.includes('设为后续播放来源（不打断当前曲）')&&plMenuLabels.includes('复制为新歌单'),'playlist menu exposes source management & duplicate actions');
+});
+
+test('Wave 4 crisp scaled ClearType, opaque overflow labels, valid icons, and black-flash-free transitions',()=>{
+  const {c,load}=context();
+  load('core/util.js');load('views/fullscreen.js');load('ui/layout.js');load('ui/motion.js');load('views/settings.js');
+  // 1. At 1642x960 light mode (scales.main = 1.225), scaled rowTitle/card/sect stay on fringe-free AntiAliasGridFit (3) & YaHei UI
+  c.W=1642;c.H=960;c.UISCALE=1;c.SS_APPEARANCE='light';c.ssDensity=1.225;
+  const scaledRow=c.ssFsFont(c.FONT.rowTitle,1.225);
+  const scaledCard=c.ssFsFont(c.FONT.card,1.225);
+  const scaledSect=c.ssFsFont(c.FONT.sect,1.225);
+  assert.equal(c.ssResolveTextHint(scaledRow.Size),3,'scaled 17px rowTitle uses AntiAliasGridFit in light mode');
+  assert.equal(c.ssResolveTextHint(scaledCard.Size),3,'scaled 17px card heading uses AntiAliasGridFit in light mode');
+  assert.equal(c.ssResolveTextHint(scaledSect.Size),3,'scaled 18px section heading uses AntiAliasGridFit in light mode');
+  c.utils={CheckFont:name=>name==='Source Han Sans SC Medium'||name==='DengXian'||name==='Segoe UI Semibold'};
+  c.ssResetFontWeightCache();
+  assert.equal(c.ssCjkFont(scaledCard).Name,'Microsoft YaHei UI','scaled card CJK heading avoids CFF Source Han / DengXian at UI sizes');
+  assert.equal(c.ssCjkFont(scaledSect).Name,'Microsoft YaHei UI','scaled section CJK heading avoids CFF Source Han / DengXian at UI sizes');
+
+  // 2. Opaque ssDrawPaneLabels(g, fn, COL.base) uses fringe-free AntiAliasGridFit (3) on overflowing track titles
+  const offHints=[];
+  c.gdi.CreateImage=(Width,Height)=>({Width,Height,GetGraphics:()=>Object.assign(graphics(),{SetTextRenderingHint:h=>offHints.push(h),FillGradRect(){}}),ReleaseGraphics(){},Dispose(){}});
+  const g=Object.assign(graphics(),{FillGradRect(){}});
+  c.ssDrawPaneLabels(g,()=>c.tL(g,'这是一首非常长的日语和中文混合歌曲标题测试用来触发渐隐截断',scaledRow,c.COL.text,0,0,90,24),c.COL.base);
+  assert.equal(offHints.at(-1),3,'opaque overflow track title uses fringe-free AntiAliasGridFit');
+
+  // 3. DPI-normalized ssLibraryScales avoids double-scaling at 150% DPI
+  c.UISCALE=1.5;
+  const dpiScales=c.ssLibraryScales(1770,1170);
+  assert.deepEqual([dpiScales.nav,dpiScales.main],[1,1],'1770x1170 at 150% DPI normalizes to 1180x780 logical scale 1');
+  c.UISCALE=1;
+
+  // 4. Every Settings tab icon resolves to a registered SVG/stroke icon (no missing library -> '?')
+  for(const tab of c.SS_SETTINGS_TABS){
+    const valid=Object.prototype.hasOwnProperty.call(c.SS_SVG_FILES,tab.icon)||
+                Object.prototype.hasOwnProperty.call(c.STROKE_ICONS,tab.icon)||
+                Object.prototype.hasOwnProperty.call(c.ICONS,tab.icon);
+    assert.ok(valid,'Settings tab icon exists: '+tab.id+' -> '+tab.icon);
+  }
+
+  // 5. Coalesced ssPaintTransitionDamage blits full ssSceneImage (0,0,W,H) and bails cleanly on any other pending damage
+  c.W=1200;c.H=800;c.ssSceneW=1200;c.ssSceneH=800;
+  c.ssSceneImage={Width:1200,Height:800,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){}};
+  c.ssTransImg={Width:800,Height:600,Dispose(){}};
+  c.ssTransRect={x:250,y:50,w:800,h:600};
+  c.ssFadeStart=Date.now();c.ssTransDirty=true;c.dirtyAll=false;c.anyDirty=()=>false;c.ssControlDamage=null;c.ssHoverDirty=false;c.ssSelectionDirty=false;c.ssMeterDirty=false;c.ssSettingsDamage=null;
+  c.fsMode=false;c.ssModal=false;c.ssPopup=null;c.renameEdit=null;c.confirmDel=null;c.dupPrompt=null;c.rgPrompt=null;c.sgMenuOpen=false;c.plSortMenuOpen=false;
+  const blits=[];
+  const paintGr=Object.assign(graphics(),{DrawImage(img,x,y,w,h){blits.push({img,x,y,w,h});}});
+  assert.equal(c.ssPaintTransitionDamage(paintGr),true,'fast-path handles isolated transition damage');
+  assert.equal(blits[0].x,0);assert.equal(blits[0].y,0);assert.equal(blits[0].w,1200);assert.equal(blits[0].h,800);
+  c.ssTransDirty=true;c.ssControlDamage={scrolln:{x:0,y:0,w:10,h:50}};
+  assert.equal(c.ssPaintTransitionDamage(paintGr),false,'fast-path yields when another control damage rect coalesced');
+});
+
+test('Wave 5 non-truncating mode pill, balanced playback menu icons/proportions, and snappy 8ms animations',()=>{
+  const {c,load}=context();
+  load('core/util.js');load('views/fullscreen.js');load('ui/layout.js');load('ui/menus.js');load('views/bar.js');
+  // 1. Bottom bar mode pill fits full 4-char CJK mode names at 1180, 1642, and 2560 without truncation
+  c.pbShuffle=true;c.ssState={enabled:true,listening_stats:true};c.NP={RawPath:'file://a.flac',SubSong:0};c.npTitleStr='Track';c.npArtistStr='Artist';c.fb.PlaybackLength=180;c.fb.Volume=-10;c.drag=null;c.hv=()=>false;c.vol2pos=()=>0.5;c.drawCover=()=>{};c.ssOutputError='';c.ssError='';
+  const drawnLabels=[];
+  c.tL=(gr,text,font,col,x,y,w,h)=>{drawnLabels.push({text,font,x,y,w,h});};
+  c.tR=()=>{};c.tC=()=>{};
+  for(const [w,h] of [[1180,780],[1642,960],[2560,1440]]){
+    c.W=w;c.H=h;c.UISCALE=1;
+    const s=c.ssDesktopBarScale(w,h);c.ssDensity=s;c.M.barH=Math.round(96*s);
+    const widths=c.ssLayoutWidths(w);c.R={barY:h-c.M.barH,barInfoW:widths.info,barToolsW:widths.tools};
+    drawnLabels.length=0;c.HB_CTRL=[];
+    c.drawBar(graphics());
+    const lbl=drawnLabels.find(l=>l.text==='智能随机');
+    assert.ok(lbl,'mode pill renders 智能随机 at '+w+'x'+h);
+    // 4 CJK chars at 12*s need ~48*s; ensure generous >=68*s width so it never truncates to 智能...
+    assert.ok(lbl.w>=Math.round(68*s),'mode pill text width ('+lbl.w+') fits 4 CJK chars at '+w+'x'+h);
+  }
+  // 2. Playback popup menu gives every non-separator row an icon and opens without text-jittering glide timer
+  let scheduledTimers=0;
+  c.window.SetTimeout=()=>{scheduledTimers++;return scheduledTimers;};
+  c.W=1642;c.H=960;c.UISCALE=1;c.R={libraryScales:c.ssLibraryScales(1642,960),barY:840};
+  c.ssOpen=()=>{};c.ssStatsOpen=()=>{};
+  const menuLabels=[];c.tL=(gr,text,font)=>menuLabels.push({text,font});
+  c.ssShowPlaybackModes(1200,800,{x0:1100,y0:820,x1:1260,y1:852});
+  const menuItems=c.ssPopup.levels[0].items.filter(it=>!it.separator);
+  assert.ok(menuItems.every(it=>!!it.icon),'every playback menu row has a matching icon (no blank left indent)');
+  c.ssDrawPopup(graphics());
+  assert.equal(scheduledTimers,0,'popup opens instantaneously with zero glideY text twitching');
+  const smartMenuLbl=menuLabels.find(l=>l.text==='智能随机');
+  assert.ok(smartMenuLbl&&smartMenuLbl.font.Size<=16,'playback menu text stays proportional instead of giant 18px');
 });
 
 console.log(passed+' passed, '+failed+' failed');

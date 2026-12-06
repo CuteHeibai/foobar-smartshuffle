@@ -2,6 +2,7 @@
    viewport bitmap, then copied through its exact bounds without masking headers. */
 var ssViewports={};
 function ssBeginViewport(key,parent,x,y,w,h){
+  x=Math.round(x);y=Math.round(y);
   w=Math.max(1,Math.ceil(w));h=Math.max(1,Math.ceil(h));var entry=ssViewports[key];
   var resizing=typeof ssResizeAnimating==='function'&&ssResizeAnimating();
   if(!entry||entry.h!==h||entry.w<w||(!resizing&&entry.w!==w)){
@@ -44,14 +45,17 @@ function ssDisposeRowRaster(entry){if(entry&&entry.image&&typeof entry.image.Dis
 function ssInvalidateRowRasters(){for(var key in ssRowRasters)ssDisposeRowRaster(ssRowRasters[key]);ssRowRasters=Object.create(null);ssRowRasterCount=0;}
 function ssDrawCachedRow(parent,key,x,y,w,h,draw,enabled){
   if(enabled===false||!ssQuietRows||(typeof ssResizing!=='undefined'&&ssResizing)){draw(parent);return;}
+  x=Math.round(x);y=Math.round(y);
   w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h));key=key+'|'+w+'|'+h;
   var entry=ssRowRasters[key];
   if(!entry){
-    if(ssRowRasterCount>=64)for(var oldest in ssRowRasters){ssDisposeRowRaster(ssRowRasters[oldest]);delete ssRowRasters[oldest];ssRowRasterCount--;break;}
+    if(ssRowRasterCount>=96)for(var oldest in ssRowRasters){ssDisposeRowRaster(ssRowRasters[oldest]);delete ssRowRasters[oldest];ssRowRasterCount--;break;}
     var image=gdi.CreateImage(w,h),gr=image.GetGraphics();
     gr.SetSmoothingMode(2);gr.SetInterpolationMode(5);gr.FillSolidRect(0,0,w,h,COL.base);
-    try{draw(ssTranslatedGraphics(gr,x,y));}finally{image.ReleaseGraphics(gr);}
+    var prevBg=typeof ssPaneTextBg!=='undefined'?ssPaneTextBg:undefined;
+    if(typeof ssPaneTextBg!=='undefined')ssPaneTextBg=COL.base;
+    try{draw(ssTranslatedGraphics(gr,x,y));}finally{if(prevBg!==undefined)ssPaneTextBg=prevBg;image.ReleaseGraphics(gr);}
     entry=ssRowRasters[key]={image:image};ssRowRasterCount++;
   }
-  parent.DrawImage(entry.image,Math.round(x),Math.round(y),w,h,0,0,w,h);
+  parent.DrawImage(entry.image,x,y,w,h,0,0,w,h);
 }

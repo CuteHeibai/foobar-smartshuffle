@@ -1,6 +1,9 @@
 #include "dsp_panel.hpp"
 #include "backup_manager.hpp"
+#include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -939,6 +942,154 @@ static void backup_legacy_stale_relay(bool constrained) {
     }
 }
 
+static std::string sha256_test_input(size_t length) {
+    std::string input(length, '\0');
+    for (size_t i = 0; i < length; ++i) input[i] = static_cast<char>(i % 256);
+    return input;
+}
+
+static void backup_sha256_padding_vectors() {
+    check(bk::sha256(std::string_view{}) ==
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA empty view");
+    check(bk::sha256("abc") ==
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA abc");
+
+    // Reference digests from .NET SHA256 for the byte sequence 00, 01, ..., ff, 00, ...
+    constexpr std::pair<size_t, std::string_view> vectors[] = {
+        {1,   "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"},
+        {55,  "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59"},
+        {56,  "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562"},
+        {57,  "2fe741af801cc238602ac0ec6a7b0c3a8a87c7fc7d7f02a3fe03d1c12eac4d8f"},
+        {63,  "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488"},
+        {64,  "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108"},
+        {65,  "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781"},
+        {119, "da18797ed7c3a777f0847f429724a2d8cd5138e6ed2895c3fa1a6d39d18f7ec6"},
+        {120, "f52b23db1fbb6ded89ef42a23ce0c8922c45f25c50b568a93bf1c075420bbb7c"},
+        {128, "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5"},
+    };
+    for (const auto& [length, expected] : vectors) {
+        const auto input = "!" + sha256_test_input(length);
+        if (bk::sha256(std::string_view(input).substr(1)) != expected)
+            throw std::runtime_error("SHA-256 mismatch at length " + std::to_string(length));
+    }
+}
+
+static void backup_sha256_4mib_throughput() {
+    using clock = std::chrono::steady_clock;
+    constexpr size_t mib = 4;
+    const auto input = sha256_test_input(mib * 1024 * 1024);
+    constexpr std::string_view expected = "2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e";
+    check(bk::sha256(input) == expected, "SHA 4 MiB warm-up digest");
+    std::array<double, 7> milliseconds{};
+    for (auto& elapsed : milliseconds) {
+        const auto start = clock::now();
+        const auto digest = bk::sha256(input);
+        elapsed = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        check(digest == expected, "SHA 4 MiB digest");
+    }
+    std::sort(milliseconds.begin(), milliseconds.end());
+    const auto median = milliseconds[milliseconds.size() / 2];
+    std::cout << "BENCH SHA-256 4 MiB: " << median << " ms, " << mib * 1000.0 / median << " MiB/s\n";
+}
+
+static void backup_merge_personal_10000_events() {
+    using clock = std::chrono::steady_clock;
+    constexpr int pairs = 2500;
+    constexpr int64_t base = 5'000'000'000;
+    constexpr int64_t now = base + 1000;
+    auto local = ss::PersonalStore{}.dump();
+    auto incoming = local;
+    auto expected = local;
+    local["revision"] = 12;
+    incoming["revision"] = 21;
+    expected["revision"] = 22;
+    local["next_event_id"] = incoming["next_event_id"] = 2 * pairs + 1;
+    expected["next_event_id"] = 3 * pairs + 1;
+
+    auto track = [](const std::string& id) {
+        return json{{"id", "file://benchmark/" + id + ".flac"}, {"title", ""}, {"artist", ""},
+                    {"album", ""}, {"duration", 120.0}};
+    };
+    json appended_events = json::array();
+    for (int i = 0; i < pairs; ++i) {
+        const int id = 2 * i + 1;
+        const auto started = base + (i * 13) % 97;
+        auto event = track(std::to_string(i));
+        event.update({{"event_id", id}, {"started_at", started}, {"ended_at", started + 120},
+                      {"outcome", "played"}, {"listened", 80.0}, {"qualified", true}});
+        local["history"].push_back(event);
+        auto duplicate = event;
+        duplicate["event_id"] = id + 1;
+        duplicate["origin_event_id"] = id;
+        duplicate["listened"] = 90.0;
+        incoming["history"].push_back(duplicate);
+        event["listened"] = 90.0;
+        expected["history"].push_back(event);
+
+        auto local_only = event;
+        local_only["id"] = track("local-" + std::to_string(i)).at("id");
+        local_only["event_id"] = id + 1;
+        local["history"].push_back(local_only);
+        expected["history"].push_back(local_only);
+
+        auto incoming_only = event;
+        incoming_only["id"] = track("incoming-" + std::to_string(i)).at("id");
+        incoming["history"].push_back(incoming_only);
+        incoming_only["origin_event_id"] = id;
+        incoming_only["event_id"] = 2 * pairs + 1 + i;
+        appended_events.push_back(std::move(incoming_only));
+    }
+    for (auto& event : appended_events) expected["history"].push_back(std::move(event));
+
+    auto reference_sort = [](json& rows, const char* key) {
+        std::stable_sort(rows.begin(), rows.end(), [key](const json& a, const json& b) {
+            return a.at(key) > b.at(key);
+        });
+    };
+    reference_sort(expected["history"], "started_at");
+
+    for (const auto* key : {"favorites", "later"}) {
+        json appended_members = json::array();
+        for (int i = 0; i < pairs; ++i) {
+            const auto suffix = std::string(key) + "-" + std::to_string(i);
+            auto member = track(suffix);
+            member["added_at"] = base + (i * 13) % 97;
+            member["artist"] = "Local";
+            local[key].push_back(member);
+            if (i % 2 == 0) {
+                auto duplicate = member;
+                duplicate["artist"] = "Incoming";
+                duplicate["album"] = "Filled";
+                duplicate["duration"] = 180.0;
+                incoming[key].push_back(duplicate);
+                member["album"] = "Filled";
+                member["duration"] = 180.0;
+            }
+            expected[key].push_back(std::move(member));
+
+            if (i % 2 == 0) {
+                auto incoming_only = track("incoming-" + suffix);
+                incoming_only["added_at"] = base + (i * 13) % 97;
+                incoming[key].push_back(incoming_only);
+                appended_members.push_back(std::move(incoming_only));
+            }
+        }
+        for (auto& member : appended_members) expected[key].push_back(std::move(member));
+        reference_sort(expected[key], "added_at");
+    }
+
+    check(bk::merge_personal(local, incoming, now, now) == expected, "10k merge warm-up differs from expected");
+    std::array<double, 7> milliseconds{};
+    for (auto& elapsed : milliseconds) {
+        const auto start = clock::now();
+        const auto merged = bk::merge_personal(local, incoming, now, now);
+        elapsed = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        check(merged == expected, "10k merge changed deduplication, metadata or stable ordering");
+    }
+    std::sort(milliseconds.begin(), milliseconds.end());
+    std::cout << "BENCH merge_personal 10,000 input events: " << milliseconds[milliseconds.size() / 2] << " ms\n";
+}
+
 int main() {
     run_test("dsp_tests", dsp_tests);
     run_test("dsp_crossfade_and_validation_edges", dsp_crossfade_and_validation_edges);
@@ -960,6 +1111,9 @@ int main() {
     run_test("backup_legacy_saved_late_recovery", [] { backup_legacy_late_recovery(true); });
     run_test("backup_legacy_stale_relay", [] { backup_legacy_stale_relay(false); });
     run_test("backup_legacy_constrained_relay", [] { backup_legacy_stale_relay(true); });
+    run_test("backup_sha256_padding_vectors", backup_sha256_padding_vectors);
+    run_test("backup_sha256_4mib_throughput", backup_sha256_4mib_throughput);
+    run_test("backup_merge_personal_10000_events", backup_merge_personal_10000_events);
 
     if (g_failed != 0) {
         std::cerr << g_failed << " test(s) failed\n";

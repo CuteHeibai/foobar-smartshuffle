@@ -4,7 +4,9 @@ from contextlib import closing
 import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 
@@ -64,7 +66,31 @@ def restore(backup):
     return root
 
 
-def _install(payload, target, with_eslyric=True, edition="full", restore_mode=None):
+STAMP_RE = re.compile(r"^\d{8}-\d{6}-\d{6}$")
+
+
+def resolve_backup_root(target, backup_root=None):
+    if backup_root is not None:
+        return Path(backup_root).resolve()
+    env_dir = os.environ.get("SMARTSHUFFLE_BACKUP_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).resolve()
+    return Path(target).resolve() / "smartshuffle-backups"
+
+
+def prune_backups(backup_dir, keep=3):
+    if keep <= 0 or not backup_dir.is_dir():
+        return
+    stamped = sorted(
+        (p for p in backup_dir.iterdir() if p.is_dir() and STAMP_RE.match(p.name)),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    for old in stamped[keep:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _install(payload, target, with_eslyric=True, edition="full", restore_mode=None, backup_root=None):
     if edition not in {"full", "core"}:
         raise ValueError("Unknown edition")
     payload, target = Path(payload).resolve(), Path(target).resolve()
@@ -101,7 +127,8 @@ def _install(payload, target, with_eslyric=True, edition="full", restore_mode=No
         if not safe_child(payload, source).exists():
             raise FileNotFoundError(source)
     stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y%m%d-%H%M%S-%f")
-    backup = target / "smartshuffle-backups" / stamp
+    backup_dir = resolve_backup_root(target, backup_root)
+    backup = backup_dir / stamp
     backup.mkdir(parents=True)
     entries = [destination for _, destination in mapping] + ["profile/playlists-v2.0", "profile/smartshuffle/store.json", "profile/smartshuffle/personal.json", "profile/smartshuffle/features.json", "profile/smartshuffle/request.json", "profile/smartshuffle/state.json", "profile/smartshuffle/installation.json"]
     if edition == "full":
@@ -126,7 +153,7 @@ def _install(payload, target, with_eslyric=True, edition="full", restore_mode=No
     def snapshot_ignore(directory, names):
         excluded = {name for name in names if name in ('running', 'nobadshutdown', 'scan-sample.wav')}
         if Path(directory) == profile / 'smartshuffle':
-            excluded.add('updates')
+            excluded.update(('updates', 'runtime'))
         return excluded
     shutil.copytree(profile, backup / "profile-snapshot", ignore=snapshot_ignore)
     copy(Path(__file__), backup / "install.py")
@@ -163,10 +190,12 @@ def _install(payload, target, with_eslyric=True, edition="full", restore_mode=No
     except Exception:
         restore(backup)
         raise
+    if backup_root is not None or os.environ.get("SMARTSHUFFLE_BACKUP_DIR", "").strip():
+        prune_backups(backup_dir, keep=3)
     return backup
 
 
-def install(payload, target, with_eslyric=True, edition="full"):
+def install(payload, target, with_eslyric=True, edition="full", backup_root=None):
     # Upgrade the saved themed branch, then return to an explicitly disabled UI.
     target = Path(target).resolve()
     flag = target / 'profile/smartshuffle/integration-mode.json'
@@ -176,7 +205,8 @@ def install(payload, target, with_eslyric=True, edition="full"):
         switch_mode(target, 'themed')
     try:
         return _install(payload, target, with_eslyric, edition,
-                        restore_mode='original' if restore_original else None)
+                        restore_mode='original' if restore_original else None,
+                        backup_root=backup_root)
     finally:
         if restore_original:
             switch_mode(target, 'original')
@@ -187,10 +217,11 @@ if __name__ == "__main__":
     parser.add_argument("--payload", type=Path)
     parser.add_argument("--target", type=Path)
     parser.add_argument("--restore", type=Path)
+    parser.add_argument("--backup-dir", type=Path, default=None)
     parser.add_argument("--skip-eslyric", action="store_true")
     parser.add_argument("--edition", choices=["full", "core"], default="full")
     args = parser.parse_args()
     if args.restore:
         print(restore(args.restore))
     else:
-        print(install(args.payload, args.target, not args.skip_eslyric, args.edition))
+        print(install(args.payload, args.target, not args.skip_eslyric, args.edition, backup_root=args.backup_dir))

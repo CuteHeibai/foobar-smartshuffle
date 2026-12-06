@@ -25,7 +25,7 @@ function repaintAll(){ if(typeof ssInvalidateRowRasters==='function')ssInvalidat
    10px gutter below it (see the FillSolidRect(r.x,cropY,...) in each), so the remainder lands on
    the player bar. drawBar runs after main in the partial path, so pairing them covers it -- and
    it is far cheaper than the full-window repaint that used to hide this. */
-function repaintMain(scrollOnly){ if(!scrollOnly&&typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();markDirty(); dirtyMain=true; window.RepaintRect(R.main.x,R.main.y,R.main.w,R.main.h); if(!scrollOnly||(view!=='stats'&&view!=='settings'&&view!=='playlist'&&view!=='songs'&&view!=='artist'&&view!=='album'&&view!=='albums'&&view!=='smart_collections'))repaintBar(); }
+function repaintMain(scrollOnly){ if(!scrollOnly&&typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();markDirty(); dirtyMain=true; window.RepaintRect(R.main.x,R.main.y,R.main.w,R.main.h); if(!scrollOnly||(view!=='stats'&&view!=='settings'&&view!=='playlist'&&view!=='songs'&&view!=='artist'&&view!=='album'&&view!=='albums'&&view!=='smart_collections'&&view!=='favorites'&&view!=='history'&&view!=='later'))repaintBar(); }
 function repaintNav(){ markDirty(); dirtyNav=true; window.RepaintRect(R.navLib.x,R.navLib.y,R.navLib.w,R.navLib.h); }
 // drawNav paints both nav cards, so a hover crossing between them must invalidate their union
 function repaintNavAll(){ markDirty(); dirtyNav=true; window.RepaintRect(R.navTop.x,R.navTop.y,R.navTop.w,(R.navLib.y+R.navLib.h)-R.navTop.y); }
@@ -63,7 +63,7 @@ var firstRow=0, hoverKey='', scrollKey='', hoverZoneKey='', mx=-1, my=-1, drag=n
 var firstRowT=0, navScrollT=0, homeScrollT=0, PL_MAXPX=0, scrollTimer=null,scrollLast=Date.now();
 function scrollTick(){
   var now=Date.now(),dt=Math.max(1,Math.min(80,now-scrollLast));scrollLast=now;
-  var alpha=typeof ssReducedMotion!=='undefined'&&ssReducedMotion?1:1-Math.exp(-dt/95),mm=false,nm=false,qm=false;
+  var alpha=typeof ssReducedMotion!=='undefined'&&ssReducedMotion?1:1-Math.exp(-dt/42),mm=false,nm=false,qm=false;
   function step(current,target,zone){var d=target-current;if(Math.abs(d)<.5)return target;if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;return current+d*alpha;}
   firstRow=step(firstRow,firstRowT);homeScroll=step(homeScroll,homeScrollT);songsScroll=step(songsScroll,songsScrollT);
   searchScroll=step(searchScroll,searchScrollT);artScroll=step(artScroll,artScrollT);plScroll=step(plScroll,plScrollT);navScroll=step(navScroll,navScrollT,'nav');
@@ -210,15 +210,17 @@ function ssDrawScaledLibrary(gr,draw,scale,main){
   finally{FONT=fonts;ssDensity=density;M.cpad=padding;M.artSz=art;M.headH=SHEAD=header;}
 }
 function drawLibraryNav(gr){
-  ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawNav);},R.libraryScales&&R.libraryScales.nav,false);
+  ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawNav,COL.black);},R.libraryScales&&R.libraryScales.nav,false);
+}
+function drawScaledQueue(gr){
+  ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawQueue,COL.base);},R.libraryScales&&R.libraryScales.nav,false);
 }
 function drawMainCounted(gr){
   ssMeterCell=null;shimCount=0; gateWaiting=0;
   var scales=R.libraryScales;
-  var scale=scales&&['songs','playlist','artist','album','albums','stats','settings','smart_collections','favorites','history','later'].indexOf(view)>=0?scales.main:1;
-  if(scales&&view==='home'&&W>=1600)scale=scales.main;
+  var scale=scales&&['home','songs','playlist','artist','album','albums','stats','settings','smart_collections','favorites','history','later'].indexOf(view)>=0?scales.main:1;
   if(view==='search'&&typeof ssSearchScale==='function')scale=ssSearchScale(R.main);
-  ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawMain);},scale,view!=='search'); roundTop(gr,R.main.x,R.main.y,R.main.w);
+  ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawMain,COL.base);},scale,view!=='search'); roundTop(gr,R.main.x,R.main.y,R.main.w);
   if(typeof ssDrawPersonalRowActions==='function')ssDrawPersonalRowActions(gr);
   roundBottom(gr,R.main.x,R.main.y,R.main.w,R.main.h);
   shimSettle();
@@ -228,7 +230,7 @@ function drawDesktopBar(gr){
 }
 function ssDrawBase(gr){
   HB_DOTS=[];gr.FillSolidRect(0,0,W,H,COL.black);
-  drawTitleBar(gr);drawMainCounted(gr);drawLibraryNav(gr);ssDrawPaneLabels(gr,drawQueue);drawDesktopBar(gr);ssDrawResizers(gr);
+  drawTitleBar(gr);drawMainCounted(gr);drawLibraryNav(gr);drawScaledQueue(gr);drawDesktopBar(gr);ssDrawResizers(gr);
 }
 function on_paint(gr){
   if(typeof ssMiniPlayerActive==='function'){
@@ -268,14 +270,16 @@ function ssPaintFocusBox(gr,b){
   ssStrokeContinuousRect(gr,b.x0+1,b.y0+1,b.x1-b.x0-2,b.y1-b.y0-2,rSm,rSm,2,COL.green);
 }
 function ssPaintFrame(gr){
+  if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   var hasTrackInfo=typeof ssTrackInfo!=='undefined'&&!!ssTrackInfo;
   if(!hasTrackInfo&&typeof ssPaintSettingsDamage==='function'&&ssPaintSettingsDamage(gr))return true;
+  if(!hasTrackInfo&&typeof ssPaintTransitionDamage==='function'&&ssPaintTransitionDamage(gr))return true;
   if(!hasTrackInfo&&typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
   if(!hasTrackInfo&&ssPaintMeterDamage(gr))return true;
-  if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode&&!hasTrackInfo){
+  if(ssSelectionDirty&&!dirtyAll&&!anyDirty()&&!ssTransDirty&&!(typeof ssFadeStart!=='undefined'&&ssFadeStart)&&ssSceneImage&&!ssModal&&!ssPopup&&!fsMode&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
   }
-  if(ssHoverDirty&&!dirtyAll&&!anyDirty()&&ssSceneImage&&!fsMode&&!ssModal&&!ssPopup&&
+  if(ssHoverDirty&&!dirtyAll&&!anyDirty()&&!ssTransDirty&&!(typeof ssFadeStart!=='undefined'&&ssFadeStart)&&ssSceneImage&&!fsMode&&!ssModal&&!ssPopup&&
      !renameEdit&&!confirmDel&&!dupPrompt&&!rgPrompt&&!sgMenuOpen&&!plSortMenuOpen&&!hasTrackInfo){
     ssPaintInteractions(gr);return;
   }
@@ -286,7 +290,10 @@ function ssPaintFrame(gr){
   if(ssPopupRestore){
     ssPopupRestore=false;
     if(!fsMode&&!ssPopup&&!ssModal&&ssSceneImage){
-      gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);window.SetTimeout(repaintAll,32);return;
+      gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);
+      ssPaintInteractions(gr,true);
+      ssDrawResizers(gr);
+      return;
     }
   }
   if(ssModal){var modalFull=dirtyAll||anyDirty();clearDirty();ssPaintModal(gr,modalFull);return;}
@@ -316,6 +323,7 @@ function ssPaintFrame(gr){
   }
   if(dirtyAll || !anyPartial || modal || stale || !ssSceneImage){ // full paint, or an OS/stale paint we can't scope
     clearDirty();
+    if(!modal&&typeof ssCaptureTransition==='function')ssCaptureTransition();
     var baseGraphics=ssBeginScene();ssDrawBase(baseGraphics);ssEndScene(gr,baseGraphics);ssPaintInteractions(gr,true);
     drawOverlays(gr);
     ssDrawTransitions(gr);ssDrawPopup(gr);
@@ -331,23 +339,27 @@ function ssPaintFrame(gr){
     if(dirtyQueue)regions.push(R.queue);
   }
   if(dirtyBar)regions.push({x:0,y:R.barY,w:W,h:M.barH});
+  if(typeof ssFadeStart!=='undefined'&&ssFadeStart&&typeof ssTransRect!=='undefined'&&ssTransRect)regions.push(ssTransRect);
+  if(typeof ssCaptureTransition==='function')ssCaptureTransition();
   var targetGraphics=gr;gr=ssBeginScene();
   if(dirtyTitle){ dirtyTitle=false; drawTitleBar(gr); }
   if(dirtyMain||dirtyNav||dirtyPanes) HB_DOTS=[];   // these rebuild their hover targets
   if(dirtyPanes){
     dirtyPanes=dirtyMain=dirtyNav=dirtyQueue=dirtySearch=false;
     gr.SetSmoothingMode(3);gr.FillSolidRect(0,R.top.y,W,R.top.bottom-R.top.y,COL.black);gr.SetSmoothingMode(2);
-    drawMainCounted(gr);drawLibraryNav(gr);ssDrawPaneLabels(gr,drawQueue);
+    drawMainCounted(gr);drawLibraryNav(gr);drawScaledQueue(gr);
   }
   if(dirtyMain){ dirtyMain=false; drawMainCounted(gr); }
   if(dirtyNav){ dirtyNav=false; drawLibraryNav(gr); }
-  if(dirtyQueue){ dirtyQueue=false; ssDrawPaneLabels(gr,drawQueue); }
+  if(dirtyQueue){ dirtyQueue=false; drawScaledQueue(gr); }
   if(dirtySearch){
     dirtySearch=false;
     if(view==='search')ssDrawScaledLibrary(gr,function(g){drawSearchBox(g,R.main);},ssSearchScale(R.main),false);
   }
   if(dirtyBar){ dirtyBar=false; drawDesktopBar(gr); }
-  ssEndScene(targetGraphics,gr,regions);gr=targetGraphics;ssPaintInteractions(gr,regions);
+  // When multiple regions or an active transition coalesced in one Win32 paint tick,
+  // blit full ssSceneImage so JSplitter's unioned rcPaint clear can NEVER show black gaps.
+  ssEndScene(targetGraphics,gr,regions.length>1?null:regions);gr=targetGraphics;ssPaintInteractions(gr,regions.length>1?true:regions);
   ssDrawTransitions(gr);
   ssDrawResizers(gr);
 }

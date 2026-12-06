@@ -129,12 +129,15 @@ function drawHome(gr,r){
   var artY=r.y+Math.round(64*s),shelfX=x,shelfW=w;
   gr.FillSolidRect(r.x,r.y,r.w,r.h,COL.base);
   if(showTitle)tL(gr,'唱片室',FONT.title,COL.text,x,ty,Math.max(1,w-(hero?0:bw+16)),titleH);
+  var homeDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   if(split){
     artY+=Math.min(Math.round(38*s),Math.max(0,Math.round((r.h-590*s)*.24)));
     var coverY=artY+Math.round(34*s),metaY=coverY+cover+Math.round(12*s);
     shelfX=x+cover+heroGap;shelfW=right-shelfX;
     tL(gr,'唱片推荐',FONT.sect,COL.text,x,artY,cover,headingH);
     drawRounded(gr,x,coverY,cover,rMd,featured.handle,featured.album);
+    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
+      strokeRound(gr,x,coverY,cover,cover,rMd,1,ssInk(homeDark?28:16));
     tL(gr,featured.album,FONT.sect2,COL.text,x,metaY,cover,Math.round(34*s));
     tL(gr,ssArtistName(featured.artist),FONT.meta,COL.text2,x,metaY+Math.round(36*s),cover,Math.round(23*s));
     ssDrawHomePrimary(gr,x,metaY+Math.round(66*s),cover,Math.max(40,Math.round(42*s)),featured);
@@ -143,6 +146,8 @@ function drawHome(gr,r){
     var tx=x+art+Math.round(32*s),tw=Math.max(1,right-tx);
     var labelY=y+Math.max(0,Math.round((art-116*s)/2));
     drawRounded(gr,x,y,art,rMd,featured.handle,featured.album);
+    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
+      strokeRound(gr,x,y,art,art,rMd,1,ssInk(homeDark?28:16));
     tL(gr,'唱片推荐',FONT.eyebrow,COL.text2,tx,labelY,tw,Math.round(20*s));
     tL(gr,featured.album,FONT.title,COL.text,tx,labelY+Math.round(22*s),tw,Math.round(42*s));
     tL(gr,ssArtistName(featured.artist),FONT.meta,COL.text2,tx,labelY+Math.round(64*s),tw,Math.round(20*s));

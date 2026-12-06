@@ -8,35 +8,74 @@ function ssStartLyricDrag(){
 function ssDrawerDragging(){
   return typeof ssResizing!=='undefined'&&ssResizing&&ssResizing.key==='right'&&!fsMode&&rightTab==='lyrics';
 }
-var ssGridImage=null,ssGridSize=0;
-function ssGradientGrid(size){
-  if(ssGridImage&&ssGridSize===size)return ssGridImage;
+var ssGridImage=null,ssGridSize=0,ssGridRadius=0,ssPrefGlide=null;
+function ssGradientGrid(size,rad){
+  rad=Math.max(4,Math.round(rad||8));
+  if(ssGridImage&&ssGridSize===size&&ssGridRadius===rad)return ssGridImage;
   if(ssGridImage)try{ssGridImage.Dispose();}catch(e){}
-  ssGridSize=size;ssGridImage=gdi.CreateImage(size,size);var g=ssGridImage.GetGraphics();
+  ssGridSize=size;ssGridRadius=rad;ssGridImage=gdi.CreateImage(size,size);var g=ssGridImage.GetGraphics();
+  if(typeof g.SetSmoothingMode==='function')g.SetSmoothingMode(2);
   function mix(a,b,t){return RGB(Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t));}
   var light=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='light';
-  var topLeft=light?[229,220,250]:[77,48,55],bottomLeft=light?[216,229,236]:[66,59,47];
-  var topRight=light?[216,229,236]:[111,56,69],bottomRight=light?[203,237,222]:[94,76,52];
-  for(var y=0;y<size;y+=4){
+  var topLeft=light?[229,224,252]:[62,46,66],bottomLeft=light?[220,234,246]:[46,56,64];
+  var topRight=light?[214,230,252]:[74,50,74],bottomRight=light?[206,240,228]:[44,68,62];
+  // 2px smooth gradient stops (zero visible 4px banding) + continuous rounded mask so corners never poke out.
+  for(var y=0;y<size;y+=2){
     var t=y/Math.max(1,size-1);
-    g.FillGradRect(0,y,size,Math.min(4,size-y),0,mix(topLeft,bottomLeft,t),mix(topRight,bottomRight,t));
+    g.FillGradRect(0,y,size,Math.min(2,size-y),0,mix(topLeft,bottomLeft,t),mix(topRight,bottomRight,t));
   }
-  ssGridImage.ReleaseGraphics(g);return ssGridImage;
+  if(typeof g.DrawLine==='function')for(var j=1;j<=3;j++){
+    var p=Math.round(j*size/4);
+    var line=j===2?ssInk(light?68:72):ssInk(light?26:24);
+    g.DrawLine(p+.5,1,p+.5,size-1,j===2?1.2:1,line);
+    g.DrawLine(1,p+.5,size-1,p+.5,j===2?1.2:1,line);
+  }
+  ssGridImage.ReleaseGraphics(g);
+  if(typeof ssGridImage.ApplyMask==='function'){
+    try{
+      var mk=gdi.CreateImage(size,size),mg=mk.GetGraphics();
+      mg.FillSolidRect(0,0,size,size,RGB(255,255,255));mg.SetSmoothingMode(2);
+      ssFillContinuousRect(mg,0,0,size,size,rad,rad,RGB(0,0,0));
+      mk.ReleaseGraphics(mg);ssGridImage.ApplyMask(mk);
+      if(typeof mk.Dispose==='function')mk.Dispose();
+    }catch(e){}
+  }
+  return ssGridImage;
+}
+function ssGlideDraftTo(tx,ty){
+  var reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
+  if(reduced||!ssModal){ssPrefGlide=null;ssSetDraft(tx,ty);return;}
+  ssPrefGlide={fx:ssDraft.x,fy:ssDraft.y,tx:tx,ty:ty,t0:Date.now(),dur:115};
+  ssSetDraft(tx,ty);
+  if(typeof ssRepaintPreference==='function')ssRepaintPreference();
 }
 function ssDrawGlassBall(gr,gx,gy,size){
   var now=Date.now(),samples=ssTrailSamples(now),previous=null;
-  for(var i=0;i<samples.length;i++){
-    var p=samples[i],a=p.fade,r=2+6*a;
-    var tx=gx+(p.x+1)*size/2,ty=gy+(1-p.y)*size/2;
-    if(previous)gr.DrawLine(previous.x,previous.y,tx,ty,r*2,ssAccent(Math.round(30*a)));
-    gr.FillEllipse(tx-r,ty-r,r*2,r*2,ssAccent(Math.round(34*a)));previous={x:tx,y:ty};
+  var s=(typeof R!=='undefined'&&R&&R.libraryScales)?R.libraryScales.main:1;
+  var dx=ssDraft.x,dy=ssDraft.y;
+  if(ssPrefGlide){
+    var p=(now-ssPrefGlide.t0)/ssPrefGlide.dur;
+    if(p>=1){ssPrefGlide=null;}
+    else{
+      var ease=1-Math.pow(1-p,4);
+      dx=ssPrefGlide.fx+(ssPrefGlide.tx-ssPrefGlide.fx)*ease;
+      dy=ssPrefGlide.fy+(ssPrefGlide.ty-ssPrefGlide.fy)*ease;
+      ssRepaintPreference();
+    }
   }
-  var bx=gx+(ssDraft.x+1)*size/2,by=gy+(1-ssDraft.y)*size/2;
-  gr.FillEllipse(bx-24,by-24,48,48,ssAccent(28));
-  gr.FillEllipse(bx-17,by-17,34,34,ssAccent(100));
-  gr.FillEllipse(bx-13,by-13,26,26,ssAccent(175));
-  gr.DrawEllipse(bx-16,by-16,32,32,1.5,ssAlpha(COL.onAccent,155));
-  gr.FillEllipse(bx-10,by-11,12,7,RGBA(255,255,255,130));
+  for(var i=0;i<samples.length;i++){
+    var pt=samples[i],a=pt.fade,r=(2+5*a)*s;
+    var tx=gx+(pt.x+1)*size/2,ty=gy+(1-pt.y)*size/2;
+    if(previous)gr.DrawLine(previous.x,previous.y,tx,ty,r*2,ssAccent(Math.round(28*a)));
+    gr.FillEllipse(tx-r,ty-r,r*2,r*2,ssAccent(Math.round(32*a)));previous={x:tx,y:ty};
+  }
+  var bx=Math.round(gx+(dx+1)*size/2),by=Math.round(gy+(1-dy)*size/2);
+  var halo=Math.round(22*s),outer=Math.round(14*s),core=Math.round(9*s);
+  gr.FillEllipse(bx-halo,by-halo,halo*2,halo*2,ssAccent(24));
+  gr.FillEllipse(bx-outer,by-outer+2,outer*2,outer*2,RGBA(0,0,0,36));
+  gr.FillEllipse(bx-outer,by-outer,outer*2,outer*2,RGBA(255,255,255,244));
+  gr.FillEllipse(bx-core,by-core,core*2,core*2,ssAccent(232));
+  if(typeof gr.DrawEllipse==='function')gr.DrawEllipse(bx-outer,by-outer,outer*2,outer*2,1,ssAccent(90));
   if(ssTrail.length)ssRepaintPreference();
 }
 function ssDrawerLyricsRect(){
@@ -166,28 +205,34 @@ function ssPreferenceSignalHint(){
   return '未启用收藏/评分联动';
 }
 function ssGeometry(w,h){
+  var s=(typeof R!=='undefined'&&R&&R.libraryScales)?R.libraryScales.main:1;
   var tracks=ssState&&ssState.preview&&ssState.preview.tracks;
   var withPreview=SS_GRID&&ssDragging?SS_GRID.withPreview:!!(tracks&&tracks.length);
-  var mw=Math.min(withPreview?940:540,w-32),mh=Math.min(600,h-32),x=Math.round((w-mw)/2),y=Math.round((h-mh)/2);
-  var left=withPreview?Math.round(mw*.49):0,top=y+(withPreview?104:126),areaH=mh-236;
-  var rightX=x+(withPreview?left+28:24),rightW=x+mw-24-rightX,labelW=Math.ceil(46*UISCALE);
-  var presetY=y+mh-118,gridY=top+32;
-  var size=Math.max(1,Math.min(300,presetY-gridY-36,rightW-labelW*2-12));
-  return {x:x,y:y,w:mw,h:mh,left:left,top:top,areaH:areaH,rightX:rightX,rightW:rightW,labelW:labelW,withPreview:withPreview,presetY:presetY,
-    grid:{x:Math.round(rightX+(rightW-size)/2),y:gridY,size:size,withPreview:withPreview}};
+  var mw=Math.min(Math.round((withPreview?940:540)*s),w-32),mh=Math.min(Math.round(600*s),h-32),x=Math.round((w-mw)/2),y=Math.round((h-mh)/2);
+  var left=withPreview?Math.round(mw*.49):0,top=y+Math.round((withPreview?104:126)*s),areaH=mh-Math.round(236*s);
+  var rightX=x+(withPreview?left+Math.round(28*s):Math.round(24*s)),rightW=x+mw-Math.round(24*s)-rightX,labelW=Math.ceil(48*UISCALE*s);
+  var presetY=y+mh-Math.round(118*s),gridY=top+Math.round(32*s);
+  var size=Math.max(1,Math.min(Math.round(300*s),presetY-gridY-Math.round(36*s),rightW-labelW*2-12));
+  return {x:x,y:y,w:mw,h:mh,s:s,left:left,top:top,areaH:areaH,rightX:rightX,rightW:rightW,labelW:labelW,withPreview:withPreview,presetY:presetY,
+    grid:{x:Math.round(rightX+(rightW-size)/2),y:Math.round(gridY),size:Math.round(size),withPreview:withPreview}};
 }
 function drawPreference(gr,staticOnly){
   if(!ssModal) return;
   SS_HB=[];
-  var m=ssGeometry(W,H), x=m.x,y=m.y,w=m.w,h=m.h, gx=m.grid.x,gy=m.grid.y,size=m.grid.size;
+  var m=ssGeometry(W,H), s=m.s||1, x=m.x,y=m.y,w=m.w,h=m.h, gx=m.grid.x,gy=m.grid.y,size=m.grid.size;
   SS_GRID=m.grid;
-  var rLg=typeof ssRad==='function'?ssRad('lg'):12,rMd=typeof ssRad==='function'?ssRad('md'):8;
-  ssFillContinuousRect(gr,x-4,y+6,w+8,h+6,rLg+4,rLg+4,COL.shadow);
-  ssFillContinuousRect(gr,x,y,w,h,rLg,rLg,COL.popup||COL.base);
-  strokeRound(gr,x,y,w,h,rLg,1,COL.line);
+  var rLg=typeof ssRad==='function'?ssRad('lg',s):12,rMd=typeof ssRad==='function'?ssRad('md',s):8;
+  if(typeof ssDrawPopoverSurface==='function')ssDrawPopoverSurface(gr,x,y,w,h,rLg);
+  else{
+    ssFillContinuousRect(gr,x-4,y+6,w+8,h+6,rLg+4,rLg+4,COL.shadow);
+    ssFillContinuousRect(gr,x,y,w,h,rLg,rLg,COL.popup||COL.base);
+    strokeRound(gr,x,y,w,h,rLg,1,COL.line);
+  }
   var strat=(ssState&&ssState.shuffle_strategy==='free')?'free':'round';
-  var segW=Math.min(184,Math.max(148,Math.floor(w*.34))),segH=30,segX=x+w-24-segW,segY=y+19;
-  tL(gr,'随机偏好',FONT.sect2,COL.text,x+24,y+18,Math.max(80,segX-x-34),34);
+  var sMaxLbl=typeof ssMeasureText==='function'?Math.ceil(Math.max(ssMeasureText(gr,'整轮不重复',FONT.plSub,Math.round(30*s)),ssMeasureText(gr,'自由偏好',FONT.plSub,Math.round(30*s)))):0;
+  var segNeed=sMaxLbl>0?(sMaxLbl+Math.round(20*s))*2+Math.round(8*s):Math.round(196*s);
+  var segW=Math.min(Math.floor(w*.46),Math.max(Math.round(188*s),segNeed)),segH=Math.round(30*s),segX=x+w-Math.round(24*s)-segW,segY=y+Math.round(19*s);
+  tL(gr,'随机偏好',FONT.sect2,COL.text,x+Math.round(24*s),y+Math.round(18*s),Math.max(80,segX-x-Math.round(34*s)),Math.round(34*s));
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var wellBg=typeof ssInk==='function'?ssInk(isDark?20:11):COL.elev,pad=3,rIn=Math.max(3,rMd-pad);
   ssFillContinuousRect(gr,segX,segY,segW,segH,rMd,rMd,wellBg);
@@ -207,55 +252,56 @@ function drawPreference(gr,staticOnly){
   var cd=ssState&&typeof ssState.cooldown==='number'?ssState.cooldown:25;
   var sigHint=ssPreferenceSignalHint();
   var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  '+sigHint):(ssPreferenceLabel()+'  ·  整轮全覆盖  ·  '+sigHint);
-  tL(gr,subHint,FONT.meta,COL.text2,x+24,y+56,w-48,26);
-  var px=x+24,pw=m.left-12, available=Math.max(0,m.areaH-34), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
-  var minRowH=Math.ceil(24*UISCALE),capacity=Math.min(8,Math.floor(available/minRowH));
+  tL(gr,subHint,FONT.meta,COL.text2,x+Math.round(24*s),y+Math.round(56*s),w-Math.round(48*s),Math.round(26*s));
+  var px=x+Math.round(24*s),pw=m.left-Math.round(12*s), available=Math.max(0,m.areaH-Math.round(34*s)), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
+  var minRowH=Math.ceil(24*UISCALE*s),capacity=Math.min(8,Math.floor(available/minRowH));
   var rowH=Math.floor(available/Math.max(1,capacity));
   var count=m.withPreview?Math.min(tracks.length,capacity):0,hasSource=!!(ssState&&ssState.source);
   var pending=!!(ssState&&ssState.preview_pending);
   var notice=pending?'正在生成预览…':hasSource?'暂无可预览的歌曲':'播放歌单后即可生成预览';
   if(m.withPreview){
-    tL(gr,count?'播放顺序预览 · 前 '+count+' 首':'播放顺序预览',FONT.sect,COL.text,px,m.top,pw,28);
+    tL(gr,count?'播放顺序预览 · 前 '+count+' 首':'播放顺序预览',FONT.sect,COL.text,px,m.top,pw,Math.round(28*s));
     if(count){
-      ssFillContinuousRect(gr,px,m.top+34,pw,count*rowH,rMd,rMd,COL.elev);
-      strokeRound(gr,px,m.top+34,pw,count*rowH,rMd,1,COL.line);
+      ssFillContinuousRect(gr,px,m.top+Math.round(34*s),pw,count*rowH,rMd,rMd,COL.elev);
+      strokeRound(gr,px,m.top+Math.round(34*s),pw,count*rowH,rMd,1,COL.line);
     }
   }
-  else tL(gr,notice,FONT.pl,COL.text,px,y+88,w-48,28);
+  else tL(gr,notice,FONT.pl,COL.text,px,y+Math.round(88*s),w-Math.round(48*s),Math.round(28*s));
   if(m.withPreview&&!tracks.length){
     var emptyY=m.top+Math.round(m.areaH*.33);
-    drawIcon(gr,'queue',COL.text2,px,emptyY,pw,36,24);
-    tC(gr,notice,FONT.pl,COL.text2,px+12,emptyY+44,pw-24,30);
+    drawIcon(gr,'queue',COL.text2,px,emptyY,pw,Math.round(36*s),Math.round(24*s));
+    tC(gr,notice,FONT.pl,COL.text2,px+12,emptyY+Math.round(44*s),pw-24,Math.round(30*s));
   }
   for(var i=0;i<count;i++){
-    var ry=m.top+34+i*rowH, tr=tracks[i];
+    var ry=m.top+Math.round(34*s)+i*rowH, tr=tracks[i];
     if(i>0)gr.DrawLine(px+10,ry,px+pw-10,ry,1,COL.line);
-    tL(gr,String(i+1),FONT.rowNum,COL.text3,px+10,ry,26,rowH);
-    var label=(tr.title||'未知曲目')+(tr.artist?' · '+tr.artist:'')+(tr.analyzed===false?' [待分析]':'');
-    tL(gr,label,FONT.qName,COL.text,px+38,ry,pw-48,rowH);
+    tL(gr,String(i+1),FONT.rowNum,COL.text3,px+10,ry,Math.round(26*s),rowH);
+    var label=(tr.title||'未知曲目')+(tr.artist?' · '+tr.artist:'');
+    var unanalyzed=tr.analyzed===false,badgeW=unanalyzed?Math.round(52*s):0;
+    tL(gr,label,FONT.qName,COL.text,px+Math.round(38*s),ry,Math.max(20,pw-Math.round(48*s)-badgeW),rowH);
+    if(unanalyzed){
+      var bh0=Math.round(18*s),by0=ry+Math.round((rowH-bh0)/2),bx0=px+pw-badgeW-Math.round(8*s);
+      ssFillContinuousRect(gr,bx0,by0,badgeW,bh0,Math.round(4*s),Math.round(4*s),COL.hover);
+      tC(gr,'待分析',FONT.plSub,COL.text3,bx0,by0,badgeW,bh0);
+    }
   }
-  tC(gr,'风格跳跃',FONT.pl,COL.text2,m.rightX,m.top,m.rightW,26);
-  gr.DrawImage(ssGradientGrid(size),gx,gy,size,size,0,0,size,size);
-  for(var j=0;j<=4;j++){
-    var p=Math.round(j*size/4);
-    var line=j===2?ssInk(92):ssInk(40);
-    gr.DrawLine(gx+p+.5,gy,gx+p+.5,gy+size,j===2?1.5:1,line);
-    gr.DrawLine(gx,gy+p+.5,gx+size,gy+p+.5,j===2?1.5:1,line);
-  }
+  tC(gr,'风格跳跃',FONT.pl,COL.text2,m.rightX,m.top,m.rightW,Math.round(26*s));
+  gr.DrawImage(ssGradientGrid(size,rMd),gx,gy,size,size,0,0,size,size);
   strokeRound(gr,gx,gy,size,size,rMd,1,COL.line);
-  tC(gr,'极少听',FONT.pl,COL.text2,gx-m.labelW-4,gy+size/2-18,m.labelW,36);
-  tC(gr,'最常听',FONT.pl,COL.text2,gx+size+4,gy+size/2-18,m.labelW,36);
-  tC(gr,'风格相似',FONT.pl,COL.text2,m.rightX,gy+size+5,m.rightW,26);
+  tC(gr,'极少听',FONT.pl,COL.text2,gx-m.labelW-4,Math.round(gy+size/2-18*s),m.labelW,Math.round(36*s));
+  tC(gr,'最常听',FONT.pl,COL.text2,gx+size+4,Math.round(gy+size/2-18*s),m.labelW,Math.round(36*s));
+  tC(gr,'风格相似',FONT.pl,COL.text2,m.rightX,gy+size+Math.round(5*s),m.rightW,Math.round(26*s));
   if(!staticOnly)ssDrawGlassBall(gr,gx,gy,size);
-  var fy=m.presetY,gap=8,btnW=Math.floor((m.rightW-gap*2)/3),bh=36;
+  var fy=m.presetY,gap=Math.round(8*s),btnW=Math.floor((m.rightW-gap*2)/3),bh=Math.round(34*s);
   ssButton(gr,m.rightX,fy,btnW,bh,'均衡','balanced',!ssApplyId,false);
   ssButton(gr,m.rightX+btnW+gap,fy,btnW,bh,'常听优先','familiar',!ssApplyId,false);
   ssButton(gr,m.rightX+(btnW+gap)*2,fy,btnW,bh,'少听探索','explore',!ssApplyId,false);
   var ready=ssReady(), waiting=ssApplyId?'正在应用…':ready?'应用后按此预览顺序播放':count?'正在更新预览…':'';
   var error=ssError||ssMessage||(ssState&&ssState.error)||'';
-  tL(gr,error||waiting,FONT.plSub,error?COL.error:COL.text2,x+24,fy+42,w-304,28);
-  ssButton(gr,x+w-266,fy+46,110,40,'取消','cancel',!ssApplyId,false);
-  ssButton(gr,x+w-144,fy+46,120,40,ssApplyId?'应用中…':'应用','apply',ready,true);
+  var cancelW=Math.round(108*s),applyW=Math.round(118*s),actH=Math.round(38*s);
+  tL(gr,error||waiting,FONT.plSub,error?COL.error:COL.text2,x+Math.round(24*s),fy+Math.round(44*s),Math.max(40,w-cancelW-applyW-Math.round(72*s)),Math.round(28*s));
+  ssButton(gr,x+w-Math.round(24*s)-applyW-Math.round(12*s)-cancelW,fy+Math.round(46*s),cancelW,actH,'取消','cancel',!ssApplyId,false);
+  ssButton(gr,x+w-Math.round(24*s)-applyW,fy+Math.round(46*s),applyW,actH,ssApplyId?'应用中…':'应用','apply',ready,true);
 }
 function ssPointerDown(x,y){
   if(!ssModal) return false;
@@ -282,7 +328,7 @@ function ssPointerUp(x,y){
     if(typeof ssDropModalImage==='function')ssDropModalImage();
     repaintAll();
   }
-  else if(b.act==='familiar') ssSetDraft(.75,0); else if(b.act==='explore') ssSetDraft(-.75,0); else ssSetDraft(0,0);
+  else if(b.act==='familiar') ssGlideDraftTo(.75,0); else if(b.act==='explore') ssGlideDraftTo(-.75,0); else ssGlideDraftTo(0,0);
   return true;
 }
 // Bridge snapshots replace the arrays. Reuse the counts while scrolling the same queue.

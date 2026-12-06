@@ -7,25 +7,59 @@ function ctrlBtn(gr,name,cx,cyc,active,act,rad,isz,enabled){
   drawIcon(gr,name,enabled===false?COL.text3:active?COL.green:(hv(cx-rad,cyc-rad,cx+rad,cyc+rad)?COL.text:COL.text2),cx-rad,cyc-rad,rad*2,rad*2,isz);
   if(enabled!==false)HB_CTRL.push({x0:cx-rad,y0:cyc-rad,x1:cx+rad,y1:cyc+rad,act:act});
 }
-// seek / volume track: filled progress on a dim rail, with a generously padded hitbox
+// seek / volume track: smooth antialiased circular-arc capsule rail on whole pixels
+function ssFillRailBar(gr,x,y,w,h,col){
+  if(w<=0||h<=0||!gr)return;
+  if(h>=2&&w>=h&&typeof ssFillCapsule==='function'&&typeof gr.FillPolygon==='function'){ssFillCapsule(gr,x,y,w,h,col);return;}
+  var rx=Math.min(Math.floor(h/2),Math.floor(w/2));
+  if(rx>=1&&w>=rx*2&&h>=rx*2&&typeof gr.FillRoundRect==='function')gr.FillRoundRect(x,y,w,h,rx,rx,col);
+  else gr.FillSolidRect(x,y,w,h,col);
+}
+function ssFillRightCapRail(gr,x,y,w,h,col){
+  if(w<=0||h<=0||!gr)return;
+  if(h>=2&&w>=h/2&&typeof gr.FillPolygon==='function'){
+    var r=Math.min(w,h/2),steps=Math.max(10,Math.min(24,Math.ceil(r*1.5)));
+    var pts=[x,y],right=x+w,bottom=y+h,i,a,u,v;
+    for(i=0;i<=steps;i++){a=i*Math.PI/(2*steps);u=Math.sin(a);v=1-Math.cos(a);pts.push(right-r*(1-u),y+r*v);}
+    for(i=0;i<=steps;i++){a=i*Math.PI/(2*steps);u=Math.sin(a);v=1-Math.cos(a);pts.push(right-r*v,bottom-r*(1-u));}
+    pts.push(x,bottom);
+    gr.FillPolygon(col,0,pts);
+    return;
+  }
+  ssFillRailBar(gr,x,y,w,h,col);
+}
+function ssDrawCapsuleProgress(gr,x,y,w,th,trackCol,filled,progCol){
+  var rx=Math.round(x),ry=Math.round(y),rw=Math.round(w);
+  if(rw<=0||th<=0)return;
+  if(!(filled>0)){ssFillRailBar(gr,rx,ry,rw,th,trackCol);return;}
+  var fw=Math.min(rw,Math.max(th,Math.round(filled)));
+  if(fw<rw){
+    // Start the unfilled track behind the filled right semicircle so the colored left cap has zero gray halo or seam.
+    var tx=Math.max(rx+1,Math.round(rx+fw-th/2)),tw=rx+rw-tx;
+    if(tw>0)ssFillRightCapRail(gr,tx,ry,tw,th,trackCol);
+  }
+  ssFillRailBar(gr,rx,ry,fw,th,progCol);
+}
 function ssPaintTrackRail(gr,b,hot){
-  var d=b.visual,th=hot?d.th:Math.max(1,Math.round(d.th/2)),y=d.cy-th/2;
-  gr.FillSolidRect(b.x,y,b.w,th,d.track);
-  if(d.filled>0)gr.FillSolidRect(b.x,y,d.filled,th,d.color);
-  if(hot)gr.FillEllipse(b.x+d.filled-d.radius,d.cy-d.radius,d.radius*2,d.radius*2,d.color);
+  var d=b.visual,th=hot?Math.round(d.th):Math.max(2,Math.round(d.th*0.67));
+  if(!hot&&d.th>=6&&th%2===1&&th>4)th-=1;
+  var y=Math.round(d.cy-th/2);
+  if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
+  ssDrawCapsuleProgress(gr,b.x,y,b.w,th,d.track,d.filled,d.color);
+  if(hot)gr.FillEllipse(Math.round(b.x)+d.filled-d.radius,Math.round(d.cy)-d.radius,d.radius*2,d.radius*2,d.color);
 }
 function drawTrackBar(gr,x,y,w,th,trackCol,pos,progCol,bg,key,minY){
-  var cy=y+th/2,r=Math.max(1,Math.round(th*1.1)),filled=Math.max(0,Math.round(w*pos));
+  var cy=y+th/2,r=Math.max(1,Math.round(th*(th>=6?0.92:1.1))),filled=Math.max(0,Math.round(w*pos));
   var b={x0:x,y0:Math.max(y-10,minY===undefined?y-10:minY),x1:x+w,y1:y+10+th,x:x,w:w};
   b.visual={key:key,cy:cy,th:th,radius:r,filled:filled,track:trackCol,color:progCol||COL.text,
     bounds:{x:Math.floor(x-r-1),y:Math.floor(cy-r-1),w:Math.ceil(w+2*r+3),h:Math.ceil(2*r+3)}};
   if(fsMode){
-    // The immersive footer keeps its existing thumb and outline.
-    gr.FillSolidRect(x,y,w,th,trackCol);
-    if(filled>0)gr.FillSolidRect(x,y,filled,th,b.visual.color);
+    // The immersive footer keeps its existing thumb and outline, with smooth capsule ends.
+    var fsTh=Math.round(th);
+    ssDrawCapsuleProgress(gr,x,y,w,fsTh,trackCol,filled,b.visual.color);
     var halo=r+2;
-    gr.FillEllipse(x+filled-halo,cy-halo,2*halo,2*halo,bg===undefined?COL.base:bg);
-    gr.FillEllipse(x+filled-r,cy-r,2*r,2*r,b.visual.color);
+    gr.FillEllipse(Math.round(x)+filled-halo,Math.round(cy)-halo,2*halo,2*halo,bg===undefined?COL.base:bg);
+    gr.FillEllipse(Math.round(x)+filled-r,Math.round(cy)-r,2*r,2*r,b.visual.color);
   }else ssPaintTrackRail(gr,b,(typeof ssQuietRows==='undefined'||!ssQuietRows)&&!!key&&(drag===key||hv(b.x0,b.y0,b.x1,b.y1)));
   return b;
 }
@@ -54,13 +88,13 @@ function ssDrawTransport(gr,by,height,s,layout,trackBg,timeFont){
   var size=(hot?52:48)*s,px=center-size/2,py=cy-size/2;
   ctrlBtn(gr,'prev',center-side,cy,false,'prev',22*s,26*s,enabled);
   var secondary=enabled&&layout.secondaryPlay;
-  var playFill=COL.accentFill||COL.play,playInk=COL.onAccentFill||COL.onPlay;
+  var playFill=hot?(COL.accentFillHover||COL.greenHover||COL.play):(COL.accentFill||COL.play),playInk=COL.onAccentFill||COL.onPlay;
   gr.FillEllipse(px,py,size,size,secondary?(hot?COL.hover:COL.elev):enabled?playFill:COL.elev);
   drawIcon(gr,fb.IsPlaying&&!fb.IsPaused?'pause':'play',secondary?COL.text:enabled?playInk:(COL.onDisabled||COL.text3),px,py,size,size,Math.round(size*.5));
   if(enabled)HB_CTRL.push({x0:px,y0:py,x1:px+size,y1:py+size,act:'play'});
   ctrlBtn(gr,'next',center+side,cy,false,'next',22*s,26*s,enabled);
 
-  var w=layout.seekWidth,x=center-w/2,y=by+Math.round(height*.76),th=4*s,len=Number(fb.PlaybackLength);
+  var w=Math.round(layout.seekWidth),x=Math.round(center-w/2),th=Math.max(6,Math.round(6*s/2)*2),y=by+Math.round(height*.76)-Math.round((th-4*s)/2),len=Number(fb.PlaybackLength);
   HB_SEEK=null;
   var resume=ssResumeTrack();
   if(resume)len=resume.duration;
@@ -69,26 +103,26 @@ function ssDrawTransport(gr,by,height,s,layout,trackBg,timeFont){
       var labelH=Math.round(20*s),labelW=Math.min(360*s,W),labelY=Math.round(py+size+4*s);
       tCE(gr,layout.startLabel,timeFont,secondary?(COL.textSecondary||COL.text2):COL.text,center-labelW/2,labelY,labelW,labelH);
     }
-    if(!layout.hideIdleSeek)gr.FillSolidRect(x,fsMode?y:y+th/4,w,fsMode?th:th/2,COL.seekbg);
+    if(!layout.hideIdleSeek){var idleH=fsMode?th:Math.max(4,Math.round(th*0.67));ssFillRailBar(gr,x,y+(th-idleH)/2,w,idleH,COL.seekbg);}
     return;
   }
-  if(!(len>0)){gr.FillSolidRect(x,fsMode?y:y+th/4,w,fsMode?th:th/2,COL.seekbg);return;}
+  if(!(len>0)){var zeroH=fsMode?th:Math.max(4,Math.round(th*0.67));ssFillRailBar(gr,x,y+(th-zeroH)/2,w,zeroH,COL.seekbg);return;}
   var seconds=resume?resume.seconds:fb.PlaybackTime;
   var pos=drag==='seek'?dragFrac:clamp01(seconds/len);
   HB_SEEK=drawTrackBar(gr,x,y,w,th,COL.seekbg,pos,COL.green,trackBg,'seek',cy+size/2+1);
   var timeColor=layout.timeColor||COL.textSecondary||COL.text2;
-  tR(gr,fmtTime(drag==='seek'?len*dragFrac:seconds),timeFont,timeColor,x-Math.round(54*s),y-Math.round(7*s),Math.round(46*s),Math.round(17*s));
-  tL(gr,fmtTime(len),timeFont,timeColor,x+w+Math.round(10*s),y-Math.round(7*s),Math.round(46*s),Math.round(17*s));
+  tR(gr,fmtTime(drag==='seek'?len*dragFrac:seconds),timeFont,timeColor,x-Math.round(54*s),y-Math.round(6*s),Math.round(46*s),Math.round(17*s));
+  tL(gr,fmtTime(len),timeFont,timeColor,x+w+Math.round(10*s),y-Math.round(6*s),Math.round(46*s),Math.round(17*s));
 }
 function ssFooterToolEnd(s){return W-Math.round(26*s);}
 function ssFooterToolY(by,height){return by+Math.round(height*.46);}
 function ssFooterToolLayout(s,fullscreen){
-  var end=ssFooterToolEnd(s),gap=Math.max(38,Math.round(42*s));
+  var end=ssFooterToolEnd(s),gap=Math.max(38,Math.round((fullscreen?42:40)*s));
   var mini=fullscreen?0:end-gap;
   var queue=(fullscreen?end:mini)-gap,lyrics=queue-gap;
-  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=lyrics-Math.round(28*s)-volW;
-  var output=volX-Math.round(28*s),modeWidth=Math.round((W>=1140?(fullscreen?120:104):38)*s);
-  var modeLeft=output-Math.round(22*s)-modeWidth;
+  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=lyrics-Math.round(26*s)-volW;
+  var output=volX-Math.round(24*s),modeWidth=Math.round((W>=1140?(fullscreen?136:126):38)*s);
+  var modeLeft=output-Math.round(20*s)-modeWidth;
   return {end:end,mini:mini,queue:queue,lyrics:lyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
 }
 function ssPlaybackModeIndicator(){
@@ -102,12 +136,28 @@ function ssPlaybackModeIndicator(){
 function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
   var y=ssFooterToolY(by,height),mode=ssPlaybackModeIndicator();
   var lyricsOn=fullscreen?fsView==='lyrics':typeof ssRightOpen!=='undefined'&&ssRightOpen&&R.queue&&R.queue.w>0&&rightTab==='lyrics';
-  var modeH=Math.round(36*s),modeBox={x0:tools.modeLeft,y0:y-modeH/2,x1:tools.modeLeft+tools.modeWidth,y1:y+modeH/2,act:'playback_mode'};
-  var modeHot=hv(modeBox.x0,modeBox.y0,modeBox.x1,modeBox.y1),iconW=Math.round(34*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  var subCol=COL.textSecondary||COL.text2,accCol=COL.accentText||COL.green;
-  if(modeHot)ssFillContinuousRect(gr,modeBox.x0,modeBox.y0,tools.modeWidth,modeH,rMd,rMd,COL.rowHover);
-  drawIcon(gr,mode.icon,mode.active?accCol:subCol,modeBox.x0,modeBox.y0,iconW,modeH,Math.round(21*s));
-  if(tools.modeWidth>iconW+16)tL(gr,mode.title,tools.modeFont||FONT.plSub,modeHot?COL.text:subCol,modeBox.x0+iconW,modeBox.y0,tools.modeWidth-iconW-4,modeH);
+  var modeH=Math.round(32*s),modeBox={x0:Math.round(tools.modeLeft),y0:Math.round(y-modeH/2),x1:Math.round(tools.modeLeft+tools.modeWidth),y1:Math.round(y-modeH/2)+modeH,act:'playback_mode'};
+  var modeHot=hv(modeBox.x0,modeBox.y0,modeBox.x1,modeBox.y1),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+  var subCol=COL.textSecondary||COL.text2,accCol=COL.accentText||COL.green,barBg=fullscreen?COL.base:COL.black;
+  var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  var modeFill=mode.active
+    ?(typeof blend==='function'?blend(barBg,COL.green,modeHot?(isDark?0.24:0.15):(isDark?0.16:0.09)):(modeHot?(COL.accentTint||COL.rowActive):COL.rowActive))
+    :(modeHot?COL.buttonHover:COL.elev);
+  var modeBorder=mode.active?(typeof ssAccent==='function'?ssAccent(modeHot?110:68):COL.green):COL.line;
+  ssFillContinuousRect(gr,modeBox.x0,modeBox.y0,tools.modeWidth,modeH,rMd,rMd,modeFill);
+  if(typeof strokeRound==='function')strokeRound(gr,modeBox.x0,modeBox.y0,tools.modeWidth,modeH,rMd,1,modeBorder);
+  var showModeLabel=tools.modeWidth>Math.round(52*s);
+  if(showModeLabel){
+    var leftPad=Math.round(9*s),iconSz=Math.round(16*s),iconGap=Math.round(5*s);
+    var chevSz=Math.round(11*s),rightPad=Math.round(8*s);
+    var textX=modeBox.x0+leftPad+iconSz+iconGap;
+    var textW=Math.max(1,modeBox.x1-rightPad-chevSz-Math.round(3*s)-textX);
+    drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0+leftPad,modeBox.y0,iconSz,modeH,iconSz);
+    tL(gr,mode.title,tools.modeFont||FONT.plSub,mode.active?accCol:(modeHot?COL.text:subCol),textX,modeBox.y0,textW,modeH);
+    drawIcon(gr,'chevronUp',mode.active?accCol:subCol,modeBox.x1-rightPad-chevSz,modeBox.y0,chevSz,modeH,chevSz);
+  }else{
+    drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0,modeBox.y0,tools.modeWidth,modeH,Math.round(17*s));
+  }
   HB_CTRL.push(modeBox);
   var hint=ssDrawFooterTool(gr,tools.output,y,s,'output','volume',false,'音频输出');
   hint=ssDrawFooterTool(gr,tools.lyrics,y,s,'lyrics','lyric',lyricsOn,'歌词',tools.panelLabelFont)||hint;
@@ -126,7 +176,8 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
   if(fullscreen&&toggleHint)labelY=Math.floor(HB_CTRL[HB_CTRL.length-1].y0-labelH-5*s);
   if(hint||modeHot)tR(gr,hint||'播放模式 · '+mode.title,FONT.plSub,subCol,tools.modeLeft,labelY,
     tools.end-tools.modeLeft+Math.round(18*s),labelH);
-  HB_VOL=drawTrackBar(gr,tools.volX,y-Math.round(2*s),tools.volW,4*s,COL.seekbg,clamp01(vol2pos(fb.Volume)),
+  var volTh=Math.max(6,Math.round(6*s/2)*2);
+  HB_VOL=drawTrackBar(gr,Math.round(tools.volX),Math.round(y-volTh/2),Math.round(tools.volW),volTh,COL.seekbg,clamp01(vol2pos(fb.Volume)),
     null,fullscreen?COL.base:COL.black,'vol');
   if(ssOutputError||ssError)tL(gr,ssOutputError||ssError,FONT.plSub,COL.error,tools.modeLeft,y+Math.round(20*s),
     Math.max(1,tools.end-tools.modeLeft+Math.round(20*s)),Math.round(20*s));
@@ -175,17 +226,24 @@ function ssDrawFooterTitle(gr,text,font,col,x,y,w,h){
     ssText(g,text,font,col,0,0,textW+2,h,0,false);image.ReleaseGraphics(g);
     m=ssFooterMarquee={track:key,text:text,font:font,w:w,h:h,col:col,bg:COL.black,image:image,
       distance:textW+2-w,speed:24*ssDensity,started:Date.now(),offset:0};
-    ssFooterMarqueeTimer=window.SetInterval(ssFooterMarqueeTick,33);
+    ssFooterMarqueeTimer=window.SetInterval(ssFooterMarqueeTick,16);
   }
   m.offset=ssFooterMarqueeOffset(Date.now());
   gr.DrawImage(m.image,x,y,w,h,m.offset,0,w,h);
 }
 function ssDrawIdleRecord(gr,x,y,size){
-  var rMd=typeof ssRad==='function'?ssRad('md'):8;
+  var rMd=typeof ssRad==='function'?ssRad('md'):8,isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   ssFillContinuousRect(gr,x,y,size,size,rMd,rMd,COL.elev);
-  var d=Math.round(size*.44),ix=Math.round(x+(size-d)/2),iy=Math.round(y+(size-d)/2),dot=Math.max(2,Math.round(size*.07));
-  gr.DrawEllipse(ix,iy,d,d,Math.max(1,Math.round(size*.035)),COL.text3);
-  gr.FillEllipse(Math.round(x+(size-dot)/2),Math.round(y+(size-dot)/2),dot,dot,COL.text3);
+  if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,x,y,size,size,rMd,1,ssInk(isDark?24:14));
+  var d=Math.round(size*.68),ix=Math.round(x+(size-d)/2),iy=Math.round(y+(size-d)/2);
+  var d2=Math.round(size*.48),ix2=Math.round(x+(size-d2)/2),iy2=Math.round(y+(size-d2)/2);
+  var labelD=Math.max(10,Math.round(size*.26)),lx=Math.round(x+(size-labelD)/2),ly=Math.round(y+(size-labelD)/2);
+  var dot=Math.max(3,Math.round(size*.08));
+  gr.FillEllipse(ix,iy,d,d,typeof ssInk==='function'?ssInk(isDark?18:10):COL.hover);
+  gr.DrawEllipse(ix,iy,d,d,1,typeof ssInk==='function'?ssInk(isDark?34:24):COL.line);
+  gr.DrawEllipse(ix2,iy2,d2,d2,1,typeof ssInk==='function'?ssInk(isDark?20:14):COL.line);
+  gr.FillEllipse(lx,ly,labelD,labelD,typeof ssAccent==='function'?ssAccent(isDark?70:46):COL.rowActive);
+  gr.FillEllipse(Math.round(x+(size-dot)/2),Math.round(y+(size-dot)/2),dot,dot,COL.elev);
 }
 function ssDrawFooterTool(gr,x,y,s,act,icon,active,label,labelFont){
   var panel=act==='queue'||act==='lyrics'||act==='fullscreen'||act==='viz'||act==='mini_player';
@@ -233,7 +291,13 @@ function drawBar(gr){
   // left: cover + title/artist
   var compactInfo=R.barInfoW<240*s,cs=Math.round((compactInfo?44:64)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
   var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),rCovSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
-  if(cover)drawCover(gr,cx,cy,cs,rCovSm,cover,'np');else ssDrawIdleRecord(gr,cx,cy,cs);
+  if(cover){
+    drawCover(gr,cx,cy,cs,rCovSm,cover,'np');
+    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function'){
+      var barDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+      strokeRound(gr,cx,cy,cs,cs,rCovSm,1,ssInk(barDark?30:18));
+    }
+  }else ssDrawIdleRecord(gr,cx,cy,cs);
   var tx=cx+cs+14*s;
   var activeTrack=NP||resume;
   var personalSpace=R.barInfoW-tx>=216*s&&activeTrack&&typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()?56*s:0;

@@ -1,5 +1,6 @@
 #include "listening_stats.hpp"
 #include "personal_store.hpp"
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -23,6 +24,20 @@ void test(const char* name, const std::function<void()>& body) {
     catch (const std::exception& e) { ++failed; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
 }
 json item(const PersonalStore& s, const std::string& kind, size_t offset = 0) { return s.page(kind, offset, 1).at("items").at(0); }
+json history_document(int64_t count, int64_t oldest) {
+    auto document = PersonalStore{}.dump();
+    document["next_event_id"] = count + 1;
+    auto& history = document.at("history");
+    history.get_ref<json::array_t&>().reserve(static_cast<size_t>(count));
+    for (auto eventId = count; eventId > 0; --eventId) {
+        auto event = track();
+        const auto started = oldest + eventId - 1;
+        event.update({{"event_id", eventId}, {"started_at", started}, {"ended_at", started},
+            {"listened", 0.0}, {"outcome", "ended"}, {"qualified", false}});
+        history.push_back(std::move(event));
+    }
+    return document;
+}
 }
 int main() {
     test("rankings use inclusive dates, zero samples, and confirmed switches only", [] {
@@ -177,6 +192,84 @@ int main() {
         expect(s.page("history", 0, 100).at("total") == 10000 && item(s, "history", 9999).at("id") == "3", "oldest three trimmed");
         PersonalStore reloaded; reloaded.load(s.dump(), now + 10003); reloaded.begin(track("new"), now + 10004);
         expect(item(reloaded, "history").at("event_id").get<uint64_t>() > 10003 && item(reloaded, "history", 9999).at("id") == "4", "trim reload sequence");
+    });
+    test("monotonic pruning matches full filtering and preserves active playback", [] {
+        constexpr auto cutoff = now - days90;
+        PersonalStore s;
+        s.load(history_document(10000, cutoff - 3), now - 3);
+        expect(s.history().size() == 10000, "fixture fills history at the cutoff");
+        auto expected = s.history();
+        s.begin(track("playing"), now - 3);
+        s.listen(12.5);
+        expected.push_front(s.history().front());
+        expected.resize(10000);
+        expect(s.history() == expected, "cap preserves the first ten thousand records in order");
+
+        auto revision = s.revision();
+        expect(!s.set("favorites", {track("missing")}, false, now), "no-op membership change");
+        expect(s.revision() == revision && s.history() == expected, "no-op set does not prune history");
+        std::erase_if(expected, [&](const json& event) { return event.at("started_at").get<int64_t>() < cutoff; });
+        expect(s.set("favorites", {track("playing")}, true, now), "changed membership prunes history");
+        expect(s.history() == expected && s.history().back().at("started_at") == cutoff,
+            "all records at or after the cutoff are preserved exactly");
+        expect(s.revision() == revision + 1 && s.active() && s.active_seconds() == 12.5,
+            "membership and prune publish together without touching the active sample");
+
+        expect(s.expire(now - 3 + days90) && s.history().size() == 1 && s.active(),
+            "playing event survives at its retention boundary");
+        expect(s.expire(now - 3 + days90 + 1) && s.history().empty() && !s.active(),
+            "playing event expires just beyond its boundary");
+        s.listen(1);
+        s.finish("stopped", now - 3 + days90 + 1);
+        expect(s.history().empty() && s.active_seconds() == 0, "callbacks are safe after eviction");
+    });
+    test("backward clock jumps and out-of-order loads prune expired interior events", [] {
+        constexpr auto cutoff = now - days90;
+        PersonalStore s;
+        s.begin(track("tail"), cutoff);
+        s.finish("ended", cutoff);
+        s.begin(track("expired"), cutoff - 1);
+        s.finish("ended", cutoff - 1);
+        s.begin(track("head"), now - 1);
+        s.listen(5);
+
+        auto expected = s.history();
+        expected.erase(expected.begin() + 1);
+        auto revision = s.revision();
+        expect(s.expire(now), "wall-clock reversal leaves an expired event between valid events");
+        expect(s.history() == expected && s.revision() == revision + 1 && s.active() && s.active_seconds() == 5,
+            "fallback retains insertion order and the active head");
+
+        auto document = history_document(3, cutoff - 1);
+        std::swap(document["history"][1], document["history"][2]);
+        auto& stored = document.at("history");
+        const auto kept = json::array({stored.at(0), stored.at(2)});
+        s.load(document, now);
+        expect(s.dump().at("history") == kept && s.revision() == 1 && !s.active(),
+            "load detects out-of-order timestamps before pruning");
+    });
+    test("ten-thousand-event history keeps mutation latency low", [] {
+        constexpr int cycles = 1000;
+        constexpr auto budget = std::chrono::milliseconds(250);
+        PersonalStore s;
+        s.load(history_document(10000, now - 9999), now);
+        const auto play = track("benchmark");
+        const std::vector<json> batch{play};
+        const auto revision = s.revision();
+        const auto started = std::chrono::steady_clock::now();
+        for (int i = 0; i < cycles; ++i) {
+            const auto timestamp = now + i / 2;
+            s.begin(play, timestamp);
+            s.listen(1);
+            s.finish("ended", timestamp);
+            s.set("favorites", batch, i % 2 == 0, timestamp);
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        std::cout << "BENCH 10000 events, " << cycles << " begin/listen/finish/set cycles: "
+                  << std::chrono::duration<double, std::milli>(elapsed).count() << " ms\n";
+        expect(s.history().size() == 10000 && !s.active() && s.revision() == revision + 3 * cycles,
+            "benchmark completes all mutations while retaining full history");
+        expect(elapsed < budget, "1000 mutation cycles must complete in under 250 ms");
     });
     test("invalid kinds and malformed mutation inputs leave state untouched", [] {
         PersonalStore s; s.set("favorites", {track()}, true, now); auto saved = s.dump();

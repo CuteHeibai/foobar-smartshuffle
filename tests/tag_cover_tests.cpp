@@ -6,8 +6,10 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -38,6 +40,17 @@ void expect_throws(Fn&& fn, const std::string& msg) {
         expect(!std::string(e.what()).empty(), msg + " (empty error message)");
     }
     expect(threw, msg + " (did not throw)");
+}
+
+template <typename Fn>
+void expect_runtime_error(Fn&& fn, std::string_view expected, const std::string& context) {
+    try {
+        fn();
+    } catch (const std::runtime_error& e) {
+        expect(e.what() == expected, context + " (unexpected error: " + e.what() + ")");
+        return;
+    }
+    throw std::runtime_error(context + " (did not throw)");
 }
 
 void test(const char* name, const std::function<void()>& body) {
@@ -322,6 +335,98 @@ int main() {
         buf20.push_back(0x00);
         write_bytes(over20, buf20);
         expect_throws([&] { validate_and_read_cover_image(over20); }, "20MB + 1 rejected");
+    });
+
+    test("cover validation and loading agree on signature boundaries and ignore extensions", [] {
+        TempDir dir;
+        struct Fixture {
+            const char* name;
+            std::vector<uint8_t> bytes;
+            CoverFormat format = CoverFormat::Unknown;
+        };
+        const Fixture fixtures[] = {
+            {"empty.png", {}},
+            {"one.jpg", {0xFF}},
+            {"partial-png.png", {0x89, 'P', 'N'}},
+            {"partial-webp.webp", {'R', 'I', 'F', 'F', 0x12, 0, 0, 0, 'W', 'E', 'B'}},
+            {"jpeg.png", {0xFF, 0xD8, 0xFF}, CoverFormat::Jpeg},
+            {"png.jpg", {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}, CoverFormat::Png},
+            {"webp.png", {'R', 'I', 'F', 'F', 0x12, 0, 0, 0, 'W', 'E', 'B', 'P'}},
+            {"gif.jpg", {'G', 'I', 'F', '8', '9', 'a'}},
+        };
+        for (const auto& fixture : fixtures) {
+            const auto path = dir.path / fixture.name;
+            write_bytes(path, fixture.bytes);
+            if (fixture.format == CoverFormat::Unknown) {
+                const char* error = fixture.bytes.empty()
+                    ? "封面图片文件为空"
+                    : "仅支持有效的 JPG 或 PNG 图片文件";
+                expect_runtime_error([&] { validate_cover_image(path); }, error, fixture.name);
+                expect_runtime_error([&] { validate_and_read_cover_image(path); }, error, fixture.name);
+                continue;
+            }
+            expect(validate_cover_image(path) == fixture.format, fixture.name);
+            const auto loaded = validate_and_read_cover_image(path);
+            expect(loaded.format == fixture.format && loaded.bytes == fixture.bytes, fixture.name);
+        }
+    });
+
+#ifdef _WIN32
+    test("cover validation reads only the header even when the rest of the file is locked", [] {
+        TempDir dir;
+        const auto path = dir.path / "locked-body.jpg";
+        write_bytes(path, {0xFF, 0xD8, 0xFF});
+        fs::resize_file(path, kMaxCoverBytes);
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        expect(file != INVALID_HANDLE_VALUE, "open fixture for byte-range lock");
+        const std::unique_ptr<void, decltype(&CloseHandle)> close_file(file, CloseHandle);
+        OVERLAPPED lock{};
+        lock.Offset = 16;
+        expect(LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0, static_cast<DWORD>(kMaxCoverBytes - lock.Offset), 0, &lock) != 0, "lock bytes after header");
+        expect_runtime_error([&] { validate_and_read_cover_image(path); }, "读取封面图片文件失败", "full read hits lock");
+        expect(validate_cover_image(path) == CoverFormat::Jpeg, "header is readable");
+    });
+#endif
+
+    test("oversized cover is rejected by size before reading its image bytes", [] {
+        TempDir dir;
+        const auto path = dir.path / "oversize.jpg";
+        write_bytes(path, {0xFF, 0xD8, 0xFF});
+        fs::resize_file(path, kMaxCoverBytes + 1);
+#ifdef _WIN32
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, 0,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        expect(file != INVALID_HANDLE_VALUE, "open fixture without read sharing");
+        const std::unique_ptr<void, decltype(&CloseHandle)> close_file(file, CloseHandle);
+#endif
+        constexpr auto error = "封面图片大小不能超过 20 MB";
+        expect_runtime_error([&] { validate_cover_image(path); }, error, "validate oversized cover");
+        expect_runtime_error([&] { validate_and_read_cover_image(path); }, error, "load oversized cover");
+    });
+
+    test("non-ASCII tags survive JSON roundtrip, aliases, and raw byte limits", [] {
+        const std::string title = "夜曲🎵\nCafe\xCC\x81";
+        const auto tags = json::parse(json{
+            {"\tTiTlE ", " \n夜曲🎵\r\nCafe\xCC\x81\x7F\t "},
+            {"title", title},
+            {" __album__\tArtist_ ", "　宇多田ヒカル "}
+        }.dump());
+        const auto normalized = validate_and_normalize_tags(tags);
+        expect(normalized.fields.size() == 2 && normalized.fields.at("TITLE") == title,
+            "combining marks and emoji survive cleanup and duplicate aliases");
+        expect(normalized.fields.at("ALBUM ARTIST") == "　宇多田ヒカル ", "non-ASCII spaces are preserved");
+        expect(validate_and_normalize_tags(json::parse(json(normalized.fields).dump())).fields == normalized.fields,
+            "all normalized bytes survive JSON roundtrip");
+
+        const std::string max_title = std::string(kMaxTagValueBytes - 4, 'x') + "🎵";
+        expect(validate_and_normalize_tags(json{{"title", max_title}}).fields.at("TITLE") == max_title,
+            "multibyte value at the byte limit is preserved");
+        expect_runtime_error([&] { validate_and_normalize_tags(json{{"title", max_title + " "}}); },
+            "标签值长度超出限制", "raw bytes before trimming determine the limit");
+        expect_runtime_error([] { validate_and_normalize_tags(json{{"ＴＩＴＬＥ", "夜曲"}}); },
+            "不支持编辑标签字段：ＴＩＴＬＥ", "non-ASCII keys are not ASCII aliases");
     });
 
     test("invalidate_covers_manifest removes both track_id and native_path keys while preserving unrelated entries", [] {

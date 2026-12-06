@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +25,7 @@
 #include <set>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 
 namespace native_ss::backup {
 namespace fs = std::filesystem;
@@ -32,8 +34,8 @@ inline constexpr std::array<const char*,4> names{"personal.json","store.json","a
 inline constexpr size_t file_limit = 64ull*1024*1024, bundle_limit = 4*file_limit+4096;
 inline std::mutex transaction_mutex;
 
-// FIPS 180-4, SHA-256. Assemble the last padded block without copying the input.
-inline std::string sha256(std::string_view input) {
+// FIPS 180-4, SHA-256 compression for one complete block.
+inline void compress_block(std::array<uint32_t,8>& h,const uint8_t block[64]) {
     static constexpr uint32_t k[64]={
         0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
         0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -43,33 +45,42 @@ inline std::string sha256(std::string_view input) {
         0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
         0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
         0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
-    std::array<uint32_t,8> h{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-    uint64_t bits=uint64_t(input.size())*8;
-    size_t padded=(input.size()+9+63)/64*64;
-    for(size_t block=0;block<padded;block+=64){
-        uint32_t w[64]{};
-        for(size_t i=0;i<64;++i){
-            auto pos=block+i;
-            uint8_t b=0;
-            if(pos<input.size()) b=uint8_t(input[pos]);
-            else if(pos==input.size()) b=0x80;
-            else if(pos>=padded-8) b=uint8_t(bits>>(8*(padded-1-pos)));
-            w[i/4]=(w[i/4]<<8)|b;
-        }
-        for(int i=16;i<64;++i){
-            auto x=w[i-15],y=w[i-2];
-            w[i]=w[i-16]+(std::rotr(x,7)^std::rotr(x,18)^(x>>3))+w[i-7]+(std::rotr(y,17)^std::rotr(y,19)^(y>>10));
-        }
-        auto [a,b,c,d,e,f,g,last]=h;
-        for(int i=0;i<64;++i){
-            auto t=last+(std::rotr(e,6)^std::rotr(e,11)^std::rotr(e,25))+((e&f)^(~e&g))+k[i]+w[i];
-            auto u=(std::rotr(a,2)^std::rotr(a,13)^std::rotr(a,22))+((a&b)^(a&c)^(b&c));
-            last=g; g=f; f=e; e=d+t; d=c; c=b; b=a; a=t+u;
-        }
-        std::array<uint32_t,8> delta{a,b,c,d,e,f,g,last};
-        for(size_t i=0;i<8;++i) h[i]+=delta[i];
+    uint32_t w[64];
+    for(size_t i=0;i<16;++i){
+        const auto* word=block+4*i;
+        w[i]=(uint32_t(word[0])<<24)|(uint32_t(word[1])<<16)|(uint32_t(word[2])<<8)|uint32_t(word[3]);
     }
+    for(int i=16;i<64;++i){
+        auto x=w[i-15],y=w[i-2];
+        w[i]=w[i-16]+(std::rotr(x,7)^std::rotr(x,18)^(x>>3))+w[i-7]+(std::rotr(y,17)^std::rotr(y,19)^(y>>10));
+    }
+    auto [a,b,c,d,e,f,g,last]=h;
+    for(int i=0;i<64;++i){
+        auto t=last+(std::rotr(e,6)^std::rotr(e,11)^std::rotr(e,25))+((e&f)^(~e&g))+k[i]+w[i];
+        auto u=(std::rotr(a,2)^std::rotr(a,13)^std::rotr(a,22))+((a&b)^(a&c)^(b&c));
+        last=g; g=f; f=e; e=d+t; d=c; c=b; b=a; a=t+u;
+    }
+    std::array<uint32_t,8> delta{a,b,c,d,e,f,g,last};
+    for(size_t i=0;i<8;++i) h[i]+=delta[i];
+}
+inline std::string sha256(std::string_view input) {
+    std::array<uint32_t,8> h{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    const auto* bytes=reinterpret_cast<const uint8_t*>(input.data());
+    const size_t remaining=input.size()%64;
+    const size_t full_bytes=input.size()-remaining;
+    for(size_t offset=0;offset<full_bytes;offset+=64) compress_block(h,bytes+offset);
+
+    alignas(8) uint8_t tail[128]{};
+    if(remaining!=0) std::memcpy(tail,bytes+full_bytes,remaining);
+    tail[remaining]=0x80;
+    const size_t tail_size=remaining<56 ? 64 : 128;
+    const uint64_t bits=uint64_t(input.size())*8;
+    for(size_t i=0;i<8;++i) tail[tail_size-1-i]=uint8_t(bits>>(8*i));
+    compress_block(h,tail);
+    if(tail_size==128) compress_block(h,tail+64);
+
     std::string output;
+    output.reserve(64);
     for(auto v:h) for(int shift=28;shift>=0;shift-=4) output+="0123456789abcdef"[(v>>shift)&15];
     return output;
 }
@@ -228,6 +239,19 @@ inline int64_t stamp_seconds(const std::string& s) {
     auto date=year(n(0,4))/month(n(5,2))/day(n(8,2));
     return duration_cast<seconds>(sys_days(date).time_since_epoch()).count()+3600*n(11,2)+60*n(14,2)+n(17,2);
 }
+inline void sort_rows_by_timestamp(json& rows,const char* key) {
+    std::vector<std::pair<int64_t,size_t>> order;
+    order.reserve(rows.size());
+    for(size_t i=0;i<rows.size();++i) order.emplace_back(rows[i].at(key).get<int64_t>(),i);
+    std::sort(order.begin(),order.end(),[](const auto& a,const auto& b){
+        if(a.first!=b.first) return a.first>b.first;
+        return a.second<b.second;
+    });
+    auto sorted=json::array();
+    sorted.get_ref<json::array_t&>().reserve(order.size());
+    for(const auto& entry:order) sorted.push_back(std::move(rows[entry.second]));
+    rows=std::move(sorted);
+}
 inline json merge_personal(json local,const json& incoming,int64_t now,int64_t exported) {
     // Normalize live events at the snapshot's own time so importing it again
     // tomorrow still recognizes the same interrupted listening event.
@@ -236,10 +260,12 @@ inline json merge_personal(json local,const json& incoming,int64_t now,int64_t e
     local=left.dump(); auto source=right.dump();
     for(auto key:{"favorites","later"}){
         auto& rows=local.at(key);
-        std::map<std::string,size_t> index;
-        for(size_t i=0;i<rows.size();++i) index[rows[i].at("id").get<std::string>()]=i;
-        for(const auto& item:source.at(key)){
-            auto [it,fresh]=index.emplace(item.at("id").get<std::string>(),rows.size());
+        const auto& incoming_rows=source.at(key);
+        std::unordered_map<std::string,size_t> index;
+        index.reserve(rows.size()+incoming_rows.size());
+        for(size_t i=0;i<rows.size();++i) index.try_emplace(rows[i].at("id").get_ref<const std::string&>(),i);
+        for(const auto& item:incoming_rows){
+            auto [it,fresh]=index.try_emplace(item.at("id").get_ref<const std::string&>(),rows.size());
             if(fresh) { rows.push_back(item); continue; }
             auto& kept=rows[it->second];
             json other=item;
@@ -247,7 +273,7 @@ inline json merge_personal(json local,const json& incoming,int64_t now,int64_t e
             for(auto field:{"artist","album","title"}) if(kept[field]=="") kept[field]=other[field];
             if(other["duration"]>kept["duration"]) kept["duration"]=other["duration"];
         }
-        std::stable_sort(rows.begin(),rows.end(),[](const json& a,const json& b){return a.at("added_at")>b.at("added_at");});
+        sort_rows_by_timestamp(rows,"added_at");
     }
     auto& history=local.at("history");
     // Modern plays carry their UUID through every profile. For old files keep
@@ -335,7 +361,7 @@ inline json merge_personal(json local,const json& incoming,int64_t now,int64_t e
             event["event_id"]=next++; history.push_back(std::move(event));
         }
     }
-    std::stable_sort(history.begin(),history.end(),[](const json& a,const json& b){return a.at("started_at")>b.at("started_at");});
+    sort_rows_by_timestamp(history,"started_at");
     local["next_event_id"]=next;
     auto revision=(std::max)(left.revision(),right.revision());
     require(revision<UINT64_MAX,"个人资料版本已耗尽"); local["revision"]=revision+1;

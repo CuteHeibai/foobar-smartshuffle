@@ -4,9 +4,11 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -217,7 +219,14 @@ void large_round_no_replacement() {
 }
 void free_mode_cooldown_and_preference_sampling() {
     CHECK(ss::cooldown_size(0) == 0 && ss::cooldown_size(1) == 0 && ss::cooldown_size(2) == 1);
-    CHECK(ss::cooldown_size(10) == 5 && ss::cooldown_size(20) == 10 && ss::cooldown_size(30) == 15 && ss::cooldown_size(44) == 22 && ss::cooldown_size(50) == 25 && ss::cooldown_size(500) == 25);
+    CHECK(ss::cooldown_size(10) == 5 && ss::cooldown_size(20) == 10 && ss::cooldown_size(30) == 15 && ss::cooldown_size(44) == 22 && ss::cooldown_size(50) == 25);
+    CHECK(ss::cooldown_size(100) == 40 && ss::cooldown_size(150) == 55 && ss::cooldown_size(200) == 70);
+    CHECK(ss::cooldown_size(300) == 100 && ss::cooldown_size(400) == 120 && ss::cooldown_size(500) == 120);
+    CHECK(ss::cooldown_size(std::numeric_limits<std::size_t>::max()) == 120);
+    for (std::size_t total = 2; total <= 500; ++total) {
+        CHECK(ss::cooldown_size(total) >= ss::cooldown_size(total - 1));
+        CHECK(ss::cooldown_size(total) <= total / 2);
+    }
     std::vector<ss::Track> tracks;
     for (int i = 0; i < 40; ++i) tracks.push_back(track("t" + std::to_string(i), i == 0 ? 500 : 1));
     // Verify strict cooldown window of 20 (40 / 2): no track repeats within 20 positions
@@ -239,6 +248,78 @@ void free_mode_cooldown_and_preference_sampling() {
     CHECK(r.remaining == (std::vector<std::string>{"t2", "t0"}));
     CHECK(r.seen == (std::vector<std::string>{"t1", "t0"}));
     CHECK(r.last == "t0");
+}
+void free_history_retains_recovery_window() {
+    for (const auto& [limit, keep] : {std::pair{20, 64}, std::pair{70, 156}}) {
+        ss::Round r;
+        for (int i = 0; i <= keep; ++i) ss::consume_free(r, std::to_string(i), limit);
+        CHECK(r.seen.size() == static_cast<std::size_t>(keep));
+        CHECK(r.seen.front() == "1");
+        CHECK(r.seen.back() == std::to_string(keep));
+    }
+}
+void free_mode_diversity_and_favorite_bias() {
+    constexpr int plays = 100;
+    constexpr uint64_t seeds = 64;
+    bool cooldown_held = true, enough_unique = true, repeat_limit_held = true, favorites_preferred = true;
+    for (const auto& [size, cooldown, min_unique, max_hits] :
+         {std::tuple{100, 40, 72, 3}, std::tuple{200, 70, 82, 2}}) {
+        std::vector<ss::Track> tracks;
+        std::set<std::string> favorites;
+        for (int i = 0; i < size; ++i) {
+            const bool favorite = i % 10 == 0;
+            auto item = track("t" + std::to_string(i), favorite ? 100 : i % 4,
+                              {}, "genre " + std::to_string(i % 5));
+            item.is_favorite = favorite;
+            if (favorite) favorites.insert(item.id);
+            tracks.push_back(std::move(item));
+        }
+        for (bool rolling : {false, true}) {
+            int total_unique = 0, favorite_plays = 0, peak_hits = 0, min_gap = plays;
+            for (uint64_t seed = 1; seed <= seeds; ++seed) {
+                std::vector<std::string> seq;
+                const ss::Point pref{0.85, -0.4};
+                if (rolling) {
+                    ss::Round r;
+                    r.remaining = ss::order_free(tracks, pref, seed, {}, {}, 20);
+                    for (int play = 0; play < plays; ++play) {
+                        seq.push_back(r.remaining.front());
+                        ss::consume_free(r, seq.back(), ss::cooldown_size(tracks.size()));
+                        auto history = r.seen;
+                        history.insert(history.end(), r.remaining.begin(), r.remaining.end());
+                        auto next = ss::order_free(tracks, pref, seed * plays + play, history, {}, 1);
+                        r.remaining.push_back(next.front());
+                    }
+                } else {
+                    seq = ss::order_free(tracks, pref, seed, {}, {}, plays);
+                }
+                CHECK(seq.size() == plays);
+                std::map<std::string, int> hits, last_play;
+                for (int play = 0; play < plays; ++play) {
+                    const auto& id = seq[play];
+                    if (auto last = last_play.find(id); last != last_play.end())
+                        min_gap = std::min(min_gap, play - last->second);
+                    last_play[id] = play;
+                    peak_hits = std::max(peak_hits, ++hits[id]);
+                    if (favorites.count(id)) ++favorite_plays;
+                }
+                total_unique += static_cast<int>(hits.size());
+            }
+            const double mean_unique = static_cast<double>(total_unique) / seeds;
+            const double favorite_share = static_cast<double>(favorite_plays) / (seeds * plays);
+            std::cout << "Free shuffle " << size << (rolling ? " rolling" : " batch")
+                      << ": mean unique=" << mean_unique << ", peak hits=" << peak_hits
+                      << ", min repeat gap=" << min_gap << ", favorite share=" << favorite_share * 100 << "%\n";
+            cooldown_held &= min_gap > cooldown;
+            enough_unique &= mean_unique >= min_unique;
+            repeat_limit_held &= peak_hits <= max_hits;
+            favorites_preferred &= favorite_share > 0.10;
+        }
+    }
+    CHECK(cooldown_held);
+    CHECK(enough_unique);
+    CHECK(repeat_limit_held);
+    CHECK(favorites_preferred);
 }
 void cross_round_boundary_cooldown() {
     std::vector<ss::Track> tracks;
@@ -542,6 +623,8 @@ int main() {
         {"JSON restart/corruption", json_restart_and_corruption},
         {"large permutations", large_round_no_replacement},
         {"free mode cooldown & preference sampling", free_mode_cooldown_and_preference_sampling},
+        {"free history retention", free_history_retains_recovery_window},
+        {"free mode diversity & favorite bias", free_mode_diversity_and_favorite_bias},
         {"cross-round boundary cooldown", cross_round_boundary_cooldown},
         {"artist spread anti-clumping", artist_spread_reduces_clumping},
         {"similar tracks radio ranking & fallback", similar_tracks_radio_ranking_fallback_and_artist_spread},

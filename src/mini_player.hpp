@@ -29,6 +29,8 @@ State<Placement> transition(const State<Placement>& current, const Placement& li
 #pragma comment(lib, "gdi32.lib")
 #endif
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <system_error>
 #include "json.hpp"
 
@@ -56,21 +58,31 @@ inline UINT window_dpi(HWND hwnd) {
     return dpi > 0 ? dpi : 96;
 }
 
+namespace detail {
+struct CompactBounds { int x, y, width, height; };
+struct CompactAxis { int origin, size; };
+
+inline CompactAxis compact_axis(LONG anchor, LONG first, LONG last, int logical_size, UINT dpi) {
+    constexpr int base_dpi = 96;
+    const auto scaled = (int64_t{logical_size} * (dpi ? dpi : base_dpi) + base_dpi / 2) / base_dpi;
+    const auto available = (std::max)(int64_t{0}, int64_t{last} - first);
+    const auto size = (std::min)({scaled, available, int64_t{(std::numeric_limits<int>::max)()}});
+    const auto origin = std::clamp(int64_t{anchor}, int64_t{first}, first + available - size);
+    return {static_cast<int>(origin), static_cast<int>(size)};
+}
+
+inline CompactBounds compact_bounds(const RECT& live, const RECT& work, UINT dpi) {
+    const auto horizontal = compact_axis(live.left, work.left, work.right, 380, dpi);
+    const auto vertical = compact_axis(live.top, work.top, work.bottom, 104, dpi);
+    return {horizontal.origin, vertical.origin, horizontal.size, vertical.size};
+}
+}
+
 // Apply geometry only on entry. Pin changes and restoration preserve the live rectangle.
 inline void apply(HWND hwnd, bool compact, bool pin) {
     int x = 0, y = 0, width = 0, height = 0;
     UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     if (compact) {
-        MONITORINFO monitor{sizeof(monitor)};
-        check_window_call(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor), "GetMonitorInfo");
-        RECT live{};
-        check_window_call(GetWindowRect(hwnd, &live), "GetWindowRect");
-        const RECT work = monitor.rcWork;
-        const UINT dpi = window_dpi(hwnd);
-        width = (std::min)(LONG(MulDiv(380, dpi, 96)), work.right - work.left);
-        height = (std::min)(LONG(MulDiv(104, dpi, 96)), work.bottom - work.top);
-        x = std::clamp(live.left, work.left, work.right - width);
-        y = std::clamp(live.top, work.top, work.bottom - height);
         if (IsZoomed(hwnd) || IsIconic(hwnd)) {
             WINDOWPLACEMENT normal{sizeof(normal)};
             check_window_call(GetWindowPlacement(hwnd, &normal), "GetWindowPlacement");
@@ -78,6 +90,16 @@ inline void apply(HWND hwnd, bool compact, bool pin) {
             normal.showCmd = IsWindowVisible(hwnd) ? SW_SHOWNOACTIVATE : SW_HIDE;
             check_window_call(SetWindowPlacement(hwnd, &normal), "SetWindowPlacement");
         }
+        // Measure in screen coordinates after restoring the window and its DPI.
+        MONITORINFO monitor{sizeof(monitor)};
+        check_window_call(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor), "GetMonitorInfo");
+        RECT live{};
+        check_window_call(GetWindowRect(hwnd, &live), "GetWindowRect");
+        const auto bounds = detail::compact_bounds(live, monitor.rcWork, window_dpi(hwnd));
+        x = bounds.x;
+        y = bounds.y;
+        width = bounds.width;
+        height = bounds.height;
     } else flags |= SWP_NOMOVE | SWP_NOSIZE;
     check_window_call(SetWindowPos(hwnd, pin ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, width, height, flags), "SetWindowPos");
 }

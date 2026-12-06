@@ -19,6 +19,7 @@
 #include "dsp_panel.hpp"
 #include "backup_manager.hpp"
 #include "mini_player.hpp"
+#include "async_writer.hpp"
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -85,16 +86,7 @@ json readjson(const fs::path& p,bool required=false){
     return json::parse(s);
 }
 void writejson(const fs::path& p,const json& j){
-    auto tmp=p;tmp+=L".tmp";
-    std::ofstream f(tmp,std::ios::binary|std::ios::trunc);
-    auto s=j.dump(-1,' ',false,json::error_handler_t::replace);
-    f.write(s.data(),s.size());
-    f.close();
-    if(!f)throw std::runtime_error("无法写入随机偏好状态 "+narrow(tmp.wstring()));
-    if(!MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
-        const auto code=GetLastError();
-        throw std::runtime_error("无法提交随机偏好状态 "+narrow(p.wstring())+" (Win32 "+std::to_string(code)+")");
-    }
+    native_ss::io::write_atomic_bytes(p,j.dump(-1,' ',false,json::error_handler_t::replace));
 }
 #include "localization.hpp"
 int64_t epoch(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
@@ -155,6 +147,7 @@ struct Preview {uint64_t seed=0,revision=0;std::string token,source;ss::Point po
 class Engine:public play_callback_impl_base,public playlist_callback_impl_base {
 public:
     fs::path root;
+    native_ss::io::AsyncWriter asyncWriter;
     ss::PersonalStore personal;
     native_ss::mini_player::Controller miniPlayer;
     std::shared_ptr<std::atomic_bool> alive=std::make_shared<std::atomic_bool>(true);
@@ -214,6 +207,9 @@ public:
     std::set<std::string> temporarySources;
     std::map<std::string,std::vector<int64_t>> recent;
     json cache=json::object(),response=json::object();
+    bool featuresDirty=false;
+    Clock::time_point lastFeaturesFlush=Clock::now();
+    std::string lastStatePayload;
     std::vector<ss::Track> tracks;
     std::map<std::string,metadb_handle_ptr> handles;
     std::optional<Preview> preview;
@@ -279,7 +275,7 @@ public:
     Clock::time_point clock=Clock::now(),lastScan=Clock::now()-std::chrono::seconds(30),lastPublish=Clock::now();
     Engine():play_callback_impl_base(flag_on_playback_starting|flag_on_playback_new_track|flag_on_playback_stop|flag_on_playback_seek|flag_on_playback_pause),playlist_callback_impl_base(playlist_callback::flag_on_items_added|playlist_callback::flag_on_items_removed|playlist_callback::flag_on_items_reordered|playlist_callback::flag_on_playlist_renamed|playlist_callback::flag_on_playlists_removed|playlist_callback::flag_on_playback_order_changed){
         root=local_path(core_api::get_profile_path())/L"smartshuffle";fs::create_directories(root);
-        // A failed rollback aborts construction before any worker or profile writer starts.
+        // A failed rollback aborts construction before any profile writes are queued.
         native_ss::backup::recover_interrupted_restore(root);
         try{if(fs::exists(root/L"store.json"))load_store(readjson(root/L"store.json",true));}
         catch(const std::exception& e){storeReady=false;error=std::string("恢复轮次失败，已保留原文件：")+e.what();}
@@ -327,7 +323,23 @@ public:
         coverAbort.abort();
         if(miniPlayer.enabled())try{miniPlayer.apply(core_api::get_main_window(),false,{});}
         catch(const std::exception& e){console::print(e.what());}
-        save_session();quitting=true;accrue();close_personal("interrupted");save_personal(true);native_ss::set_personal_library_handler({});native_ss::set_listening_stats_handler({});native_ss::close_native_dialogs();native_ss::set_dialog_handlers({},{});native_ss::set_layout_reset_handler({});remove_owned_queue();lyrics.reset();metadata.reset();scanner.reset();save();}
+        save_session();quitting=true;accrue();close_personal("interrupted");save_personal(true);
+        native_ss::set_personal_library_handler({});
+        native_ss::set_listening_stats_handler({});
+        native_ss::close_native_dialogs();
+        native_ss::set_dialog_handlers({},{});
+        native_ss::set_layout_reset_handler({});
+        remove_owned_queue();
+        lyrics.reset();
+        metadata.reset();
+        scanner->stop();
+        try{collect_scan_results();flush_features();}
+        catch(const std::exception& e){console::print(e.what());}
+        scanner.reset();
+        asyncWriter.flush_all();
+        try{save(true);}
+        catch(const std::exception& e){console::print(e.what());}
+    }
     json personal_track(const metadb_handle_ptr& h){
         file_info_impl info;std::string title,artist,album;double length=0;
         if(h->get_info(info)){
@@ -599,7 +611,20 @@ public:
             {"temporary_sources",temporarySources},{"layout_reset",uiLayoutReset},{"recent",recent},
             {"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance}};
     }
-    void save(bool strict=false){if(profileBlocked||!storeReady)return;try{writejson(root/L"store.json",store_document());}catch(const std::exception& e){error=e.what();if(strict)throw;}}
+    void save(bool strict=false){
+        if(profileBlocked||!storeReady)return;
+        try{
+            const auto path=root/L"store.json";
+            if(strict){
+                asyncWriter.flush(path);
+                writejson(path,store_document());
+                asyncWriter.clear_error(path);
+            }else{
+                auto payload=store_document().dump(-1,' ',false,json::error_handler_t::replace);
+                asyncWriter.enqueue(path,std::move(payload));
+            }
+        }catch(const std::exception& e){error=e.what();changed=true;if(strict)throw;}
+    }
     json dialog_state(){
         json j={{"component",SS_VERSION},{"revision",revision},{"preview_pending",previewDirty||previewWork.valid()},{"shuffle_strategy",shuffleStrategy},{"preference_signals",{{"favorites",sigFavorites},{"listening",sigListening}}},{"cooldown",ss::cooldown_size(tracks.size())},{"point",source.empty()?ss::Point{}:round().preference},{"update",updater->status()}};
         j["preview"]=preview?json{{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)}}:json(nullptr);return j;
@@ -615,6 +640,11 @@ public:
     json snapshot(){
         auto j=bridge_snapshot();
         j.update({{"pid",GetCurrentProcessId()},{"component",SS_VERSION},{"revision",revision},{"enabled",enabled},{"shuffle_strategy",shuffleStrategy},{"preference_signals",{{"favorites",sigFavorites},{"listening",sigListening}}},{"cooldown",ss::cooldown_size(tracks.size())},{"source",source},{"source_name",source_name()},{"ui_open",uiOpen},{"error",error},{"managed_playlist",Managed}});
+        if(error.empty()){
+            auto writeError=asyncWriter.last_error(root/L"store.json");
+            if(writeError.empty())writeError=asyncWriter.last_error(root/L"features.json");
+            j["error"]=std::move(writeError);
+        }
         j["radio"]=(source_name()==Radio&&!radioSeedTitle.empty())?json{{"id",radioSeedId},{"title",radioSeedTitle},{"artist",radioSeedArtist}}:json(nullptr);
         j["smart_collection"]=(source_name()==SmartCollection&&!smartCollectionTitle.empty())?json{{"id",smartCollectionId},{"title",smartCollectionTitle}}:json(nullptr);
         {
@@ -676,7 +706,14 @@ public:
     }
     void publish(){
         if(dispatchBusy){changed=true;return;}
-        try{writejson(root/L"state.json",snapshot());}catch(const std::exception& e){
+        try{
+            auto payload=snapshot().dump(-1,' ',false,json::error_handler_t::replace);
+            if(!lastStatePayload.empty()&&payload==lastStatePayload){
+                changed=false;lastPublish=Clock::now();return;
+            }
+            native_ss::io::write_atomic_bytes(root/L"state.json",payload);
+            lastStatePayload=std::move(payload);
+        }catch(const std::exception& e){
             console::print((std::string("Smart Shuffle: ")+e.what()).c_str());
             changed=true;return;
         }
@@ -1345,6 +1382,7 @@ public:
     }
 
     void reload_after_restore(){
+        lastStatePayload.clear();
         personalDirty=true;personalError.clear();
         metadb_handle_ptr playing;
         if(playback_control::get()->get_now_playing(playing)){
@@ -1372,6 +1410,7 @@ public:
         require_readable_profile();
         accrue();personalDirty=true;save_personal(true);
         if(personalDirty)throw std::runtime_error(personalError);
+        asyncWriter.flush_all();
         save(true);
     }
     void quiesce_metadata(){
@@ -1477,15 +1516,30 @@ public:
         if(dispatchBusy)throw std::runtime_error("请先完成当前操作");
         const auto op=req.value("op",std::string("state"));response={{"ok",true}};
         if(req.value("version",0)!=1)throw std::runtime_error("不支持的接口版本");
-        if(req.contains("theme_version")){themeVersion=req.at("theme_version").get<std::string>();themeWindow=req.value("theme_window",uint64_t(0));themeUIWizard=req.value("ui_wizard",false);hoverFocus.set_surface(reinterpret_cast<HWND>(static_cast<uintptr_t>(themeWindow)));darken_frame();}
         if(req.contains("theme_version")){
-            reader.attach(reinterpret_cast<HWND>(static_cast<uintptr_t>(themeWindow)));
+            const auto previousWindow = themeWindow;
+            themeVersion = req.at("theme_version").get<std::string>();
+            themeWindow = req.value("theme_window", uint64_t(0));
+            themeUIWizard = req.value("ui_wizard", false);
+            const auto panel = reinterpret_cast<HWND>(static_cast<uintptr_t>(themeWindow));
+            hoverFocus.set_surface(panel);
+            // A state handshake can reinitialize chrome for the same window.
+            if (themeWindow != previousWindow || op == "state") darken_frame();
+            reader.attach(panel);
             readerAction=nullptr;
         }
         if(!readerAction.is_null()&&req.contains("theme_accessibility_ack")&&req.at("theme_accessibility_ack")==readerAction.at("serial"))
             readerAction=nullptr;
         if(req.contains("theme_accessibility"))reader.update(req.at("theme_accessibility"));
-        if(req.contains("theme_chrome_ready")){themeChromeReady=req.at("theme_chrome_ready").get<bool>();if(!nativeAppearanceSynced)apply_native_appearance();darken_frame();}
+        if(req.contains("theme_chrome_ready")){
+            const bool ready = req.at("theme_chrome_ready").get<bool>();
+            const bool readinessChanged = themeChromeReady != ready;
+            themeChromeReady = ready;
+            const bool needsAppearanceSync = ready && !nativeAppearanceSynced;
+            if (needsAppearanceSync) apply_native_appearance();
+            if (readinessChanged || op == "state" || (needsAppearanceSync && nativeAppearanceSynced))
+                darken_frame();
+        }
         if(req.contains("theme_color")){
             auto mode=req.at("theme_color").get<std::string>();
             if(mode=="light"||mode=="dark")themeRenderedAppearance=mode;
@@ -1569,6 +1623,7 @@ public:
                 try{
                     response=native_ss::backup::import_backup(root,path,mode,epoch(),[&]{
                         quiesce_metadata();
+                        asyncWriter.flush_all();
                         finish_personal_write(true);
                         if(mode=="overwrite")return json::object();
                         require_readable_profile();
@@ -1624,7 +1679,12 @@ public:
                 changed=true;
             }
         }
-        else if(op=="scan_retry"){for(auto it=cache.begin();it!=cache.end();){if(!it.value().contains("features"))it=cache.erase(it);else ++it;}lastScan=Clock::now()-std::chrono::seconds(30);writejson(root/L"features.json",cache);changed=true;}
+        else if(op=="scan_retry"){
+            for(auto it=cache.begin();it!=cache.end();){if(!it.value().contains("features"))it=cache.erase(it);else ++it;}
+            lastScan=Clock::now()-std::chrono::seconds(30);
+            featuresDirty=true;changed=true;
+            flush_features();
+        }
         else if(op=="restart"){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());if(!source.empty()){next_round();if(!nowId.empty()){if(free_mode()){ss::consume_free(round(),nowId,ss::cooldown_size(tracks.size()));topup_free(false);}else ss::consume(round(),nowId);}invalidate();rebuild();}}
         else if(op=="enable"){enabled=req.value("enabled",true);if(enabled){if(source.empty())select_source(playlist_manager::get()->get_active_playlist());rebuild();}else remove_owned_queue();invalidate();}
         else if(op=="playback_mode")set_mode(req.value("mode",std::string("smart"))=="smart",req.value("order",size_t(0)));
@@ -2155,6 +2215,32 @@ public:
         else throw std::runtime_error("未知的随机偏好操作");
         changed=true;
     }
+    void collect_scan_results(){
+        auto done=scanner->results();
+        if(done.empty())return;
+        for(auto& r:done){
+            if(r.error.empty()){
+                for(auto& t:tracks)if(t.id==r.id)t.features=r.features;
+                cache[r.fingerprint]={{"features",std::move(r.features)}};
+            }else cache[r.fingerprint]={{"error",r.error},{"retry_after",epoch()+3600}};
+        }
+        ++scanRevision;
+        featuresDirty=true;changed=true;
+    }
+    void enqueue_features(Clock::time_point now){
+        auto payload=cache.dump(-1,' ',false,json::error_handler_t::replace);
+        asyncWriter.enqueue(root/L"features.json",std::move(payload));
+        featuresDirty=false;lastFeaturesFlush=now;
+    }
+    void flush_features(){
+        const auto path=root/L"features.json";
+        if(!featuresDirty)asyncWriter.flush(path);
+        if(featuresDirty||!asyncWriter.last_error(path).empty()){
+            enqueue_features(Clock::now());
+            asyncWriter.flush(path);
+        }
+        if(auto failure=asyncWriter.last_error(path);!failure.empty())throw std::runtime_error(failure);
+    }
     void queue_scans(){
         if(!fs::exists(root/L"runtime"/L"smartshuffle-analyzer"/L"smartshuffle-analyzer.exe"))return;
         auto enqueue=[&](metadb_handle_ptr h,bool priority){auto fp=fingerprint(h);if(!fp.empty()&&(!cache.contains(fp)||(!cache[fp].contains("features")&&cache[fp].value("retry_after",int64_t(0))<=epoch())))scanner->enqueue({idof(h),fp,h},priority);};
@@ -2212,11 +2298,16 @@ public:
             if(dirty){dirty=false;if(index_of_source()==~size_t(0)){source.clear();tracks.clear();handles.clear();enabled=false;remove_owned_queue();}else{refresh();rebuild();}invalidate();}
         }
 
-        auto done=scanner->results();if(!done.empty()){
-            for(auto& r:done){if(r.error.empty())cache[r.fingerprint]={{"features",r.features}};else cache[r.fingerprint]={{"error",r.error},{"retry_after",epoch()+3600}};for(auto& t:tracks)if(t.id==r.id&&r.error.empty())t.features=r.features;}
-            ++scanRevision;writejson(root/L"features.json",cache);changed=true;
+        collect_scan_results();
+        const bool featuresDue=now-lastFeaturesFlush>=std::chrono::seconds(10);
+        if(featuresDirty&&(scanner->pending()==0||featuresDue))enqueue_features(now);
+        if(now-lastScan>std::chrono::seconds(10)){
+            if(now-lastFeaturesFlush>=std::chrono::seconds(10)&&
+                !asyncWriter.last_error(root/L"features.json").empty())enqueue_features(now);
+            const auto pending=scanner->pending();
+            queue_scans();lastScan=now;
+            if(scanner->pending()!=pending)changed=true;
         }
-        if(now-lastScan>std::chrono::seconds(10)){queue_scans();lastScan=now;changed=true;}
         // Native queue is reserved for the user's inserts; our bridge entry is removed
         // whenever a user entry appears, preserving that user's queue priority.
         pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);externalQueue.clear();bool own=false,bridgeUsed=false;

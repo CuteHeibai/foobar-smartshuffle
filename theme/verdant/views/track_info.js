@@ -32,6 +32,7 @@ function ssFormatDuration(sec){
   return m+':'+(s<10?'0':'')+s;
 }
 function ssTrackInfoScale(){
+  if(typeof R!=='undefined'&&R&&R.libraryScales&&R.libraryScales.main>0)return R.libraryScales.main;
   return typeof ssDensity==='number'&&ssDensity>0?ssDensity:1;
 }
 function ssTrackInfoIsDark(){

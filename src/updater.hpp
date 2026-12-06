@@ -6,33 +6,148 @@
 #include <winhttp.h>
 #include "update_policy.hpp"
 #include "update_download.hpp"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <chrono>
+#include <memory>
+#include <mutex>
+#include <utility>
 #pragma comment(lib,"winhttp.lib")
 namespace native_ss {
-inline nlohmann::json github_releases(){
-    struct Handle {HINTERNET h;~Handle(){if(h)WinHttpCloseHandle(h);}operator HINTERNET()const{return h;}};
-    Handle session{WinHttpOpen(L"foo_smartshuffle-update/1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
-    if(!session.h)throw std::runtime_error("无法初始化更新连接");WinHttpSetTimeouts(session,3000,3000,3000,3000);
-    Handle connect{WinHttpConnect(session,L"api.github.com",INTERNET_DEFAULT_HTTPS_PORT,0)};
+struct CheckCancel {
+    UpdateProgress progress;
+    std::mutex mu;
+    HINTERNET session=nullptr;
+    bool sessionHasConnection=false;
+
+    bool cancelled()const{return progress.cancel.load();}
+
+    // Call with mu held.
+    void close_session(){
+        if(auto handle=std::exchange(session,nullptr))WinHttpCloseHandle(handle);
+    }
+
+    void cancel(){
+        progress.cancel=true;
+        std::lock_guard lock(mu);
+        // The worker closes a pending async request before its connection and session.
+        if(!sessionHasConnection)close_session();
+    }
+};
+
+inline nlohmann::json github_releases(std::shared_ptr<CheckCancel> cancel=std::make_shared<CheckCancel>()){
+    using nlohmann::json;
+    if(cancel->cancelled())return json::array();
+
+    struct Handle {
+        HINTERNET h=nullptr;
+        CheckCancel* owner=nullptr;
+
+        ~Handle(){
+            if(owner){
+                std::lock_guard lock(owner->mu);
+                owner->sessionHasConnection=false;
+                owner->close_session();
+            }else if(h){
+                WinHttpCloseHandle(h);
+            }
+        }
+    };
+    Handle session{WinHttpOpen(L"foo_smartshuffle-update/1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,WINHTTP_FLAG_ASYNC)};
+    Handle connect;
+    {
+        std::lock_guard lock(cancel->mu);
+        if(cancel->cancelled()||cancel->session)return json::array();
+        if(!session.h)throw std::runtime_error("无法初始化更新连接");
+        cancel->session=session.h;
+        session.owner=cancel.get();
+        WinHttpSetTimeouts(session.h,3000,3000,3000,3000);
+        connect.h=WinHttpConnect(session.h,L"api.github.com",INTERNET_DEFAULT_HTTPS_PORT,0);
+        cancel->sessionHasConnection=connect.h!=nullptr;
+    }
+    if(cancel->cancelled())return json::array();
     if(!connect.h)throw std::runtime_error("无法连接 GitHub");
-    Handle request{WinHttpOpenRequest(connect,L"GET",L"/repos/CuteHeibai/foobar-smartshuffle/releases?per_page=100",nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE)};
-    if(!request.h)throw std::runtime_error("无法创建更新请求");
+
+    AsyncUpdateRequest request(WinHttpOpenRequest(connect.h,L"GET",L"/repos/CuteHeibai/foobar-smartshuffle/releases?per_page=100",
+        nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE));
     const wchar_t* headers=L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
-    if(!WinHttpSendRequest(request,headers,-1,nullptr,0,0,0)||!WinHttpReceiveResponse(request,nullptr))throw std::runtime_error("更新检查连接失败，请稍后重试");
-    DWORD status=0,size=sizeof(status);if(!WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&size,nullptr))throw std::runtime_error("无法读取更新响应");
-    if(status==403||status==429)throw std::runtime_error("GitHub 请求受限，请稍后重试");if(status!=200)throw std::runtime_error("GitHub 更新服务暂不可用");
-    std::string body;char buffer[16384];auto begin=std::chrono::steady_clock::now();
-    for(;;){DWORD read=0;if(!WinHttpReadData(request,buffer,sizeof(buffer),&read))throw std::runtime_error("更新信息读取失败");if(!read)break;body.append(buffer,read);
-        if(body.size()>2*1024*1024||std::chrono::steady_clock::now()-begin>std::chrono::seconds(12))throw std::runtime_error("更新响应过大或超时");}
-    auto result=nlohmann::json::parse(body);if(!result.is_array())throw std::runtime_error("更新信息格式无效");return result;
+    if(!WinHttpAddRequestHeaders(request.get(),headers,DWORD(-1),WINHTTP_ADDREQ_FLAG_ADD))
+        throw std::runtime_error("无法创建更新请求");
+    if(cancel->cancelled())return json::array();
+    auto progress=std::shared_ptr<UpdateProgress>(cancel,&cancel->progress);
+    try{request.send(progress);}
+    catch(const std::runtime_error&){
+        if(cancel->cancelled())return json::array();
+        throw std::runtime_error("更新检查连接失败，请稍后重试");
+    }
+
+    DWORD status=0,size=sizeof(status);
+    if(!WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&size,nullptr))
+        throw std::runtime_error("无法读取更新响应");
+    if(status==403||status==429)throw std::runtime_error("GitHub 请求受限，请稍后重试");
+    if(status!=200)throw std::runtime_error("GitHub 更新服务暂不可用");
+
+    std::string body;
+    const auto begin=std::chrono::steady_clock::now();
+    while(!cancel->cancelled()){
+        DWORD read=0;
+        try{read=request.read(progress);}
+        catch(const std::runtime_error&){
+            if(cancel->cancelled())return json::array();
+            throw std::runtime_error("更新信息读取失败");
+        }
+        if(!read)break;
+        body.append(request.buffer.data(),read);
+        if(body.size()>2*1024*1024||std::chrono::steady_clock::now()-begin>std::chrono::seconds(12))
+            throw std::runtime_error("更新响应过大或超时");
+    }
+    if(cancel->cancelled())return json::array();
+    auto result=json::parse(body);
+    if(!result.is_array())throw std::runtime_error("更新信息格式无效");
+    return result;
+}
+
+inline void cleanup_stale_update_jobs(const std::filesystem::path& updates_dir,
+    const std::filesystem::path& active_job,std::chrono::seconds max_age=std::chrono::hours(24*7)){
+    namespace fs=std::filesystem;
+    if(updates_dir.empty())return;
+    std::error_code error;
+    auto directory=fs::absolute(updates_dir,error).lexically_normal();
+    if(error)return;
+    directory.make_preferred();
+
+    // Check each ancestor before looking inside it, including Windows junctions.
+    auto current=directory.root_path();
+    for(const auto& part:directory.relative_path()){
+        if(part.empty())continue;
+        current/=part;
+        const auto attrs=GetFileAttributesW(current.c_str());
+        if(attrs==INVALID_FILE_ATTRIBUTES||!(attrs&FILE_ATTRIBUTE_DIRECTORY)||(attrs&FILE_ATTRIBUTE_REPARSE_POINT))return;
+    }
+
+    fs::path active;
+    if(!active_job.empty()){
+        active=fs::absolute(active_job,error).lexically_normal();
+        if(error)return;
+        active.make_preferred();
+        if(!active.has_filename())active=active.parent_path();
+    }
+    const auto cutoff=fs::file_time_type::clock::now()-max_age;
+    for(fs::directory_iterator it(directory,error),end;!error&&it!=end;it.increment(error)){
+        const auto& path=it->path();
+        if(!active.empty()&&CompareStringOrdinal(path.c_str(),-1,active.c_str(),-1,TRUE)==CSTR_EQUAL)continue;
+        const auto attrs=GetFileAttributesW(path.c_str());
+        if(attrs==INVALID_FILE_ATTRIBUTES||!(attrs&FILE_ATTRIBUTE_DIRECTORY)||(attrs&FILE_ATTRIBUTE_REPARSE_POINT))continue;
+        std::error_code jobError;
+        const auto modified=it->last_write_time(jobError);
+        if(!jobError&&modified<cutoff)fs::remove_all(path,jobError);
+    }
 }
 class Updater {
     using json=nlohmann::json;
     std::filesystem::path settings_,root_,fallback_,job_;std::string current_,edition_;std::future<json> work_,download_;bool automatic_=true;
-    json state_;std::shared_ptr<UpdateProgress> progress_;uint64_t reportedBytes_=0;HANDLE helper_=nullptr;
+    json state_;std::shared_ptr<CheckCancel> checkCancel_;std::shared_ptr<UpdateProgress> progress_;uint64_t reportedBytes_=0;HANDLE helper_=nullptr;
     static json read(const std::filesystem::path& path){try{std::ifstream in(path);if(in){auto result=json::parse(in);if(result.is_object())return result;}}catch(...){}return json::object();}
     static std::string result_error(const json& result){auto error=result.value("error",json{});return error.is_string()?error.get<std::string>():std::string("更新未完成，请重试");}
     static void no_links(const std::filesystem::path& path){std::filesystem::path current;for(auto& part:std::filesystem::absolute(path)){current/=part;auto attrs=GetFileAttributesW(current.c_str());if(attrs!=INVALID_FILE_ATTRIBUTES&&(attrs&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("更新目录包含链接，请检查安装路径");}}
@@ -49,13 +164,21 @@ public:
     Updater(std::filesystem::path root,std::string version,std::string edition,std::filesystem::path fallback={}):settings_(root/L"updates.json"),root_(std::move(root)),fallback_(std::move(fallback)),current_(std::move(version)),edition_(std::move(edition)){
         try{std::ifstream in(settings_);json j;in>>j;automatic_=j.value("automatic",true);}catch(...){}
         state_={{"checking",false},{"available",false},{"automatic",automatic_},{"current",current_},{"edition",edition_},{"error",""},{"phase","idle"},{"in_app",true},{"last_result",read(root_/L"update-result.json")}};
+        cleanup_stale_update_jobs(root_/L"updates",job_);
         if(automatic_)check();
     }
-    ~Updater(){if(progress_)progress_->cancel=true;if(download_.valid())download_.wait();if(helper_)CloseHandle(helper_);}
+    ~Updater(){
+        if(checkCancel_)checkCancel_->cancel();
+        if(progress_)progress_->cancel=true;
+        if(work_.valid())work_.wait();
+        if(download_.valid())download_.wait();
+        if(helper_)CloseHandle(helper_);
+    }
     json status()const{auto result=state_;if(progress_)result["downloaded"]=progress_->bytes.load();return result;}
     void automatic(bool enabled){automatic_=enabled;state_["automatic"]=enabled;auto temp=settings_;temp+=L".tmp";{std::ofstream out(temp);out<<json{{"automatic",enabled}}.dump();if(!out)throw std::runtime_error("无法保存更新设置");}if(!MoveFileExW(temp.c_str(),settings_.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("无法保存更新设置");}
-    void check(){if(work_.valid()||busy())return;state_["checking"]=true;state_["error"]="";auto current=current_,edition=edition_;work_=std::async(std::launch::async,[current,edition]{
-        try{return json{{"release",select_release(github_releases(),current,edition)},{"error",""}};}catch(const std::exception& e){return json{{"release",nullptr},{"error",e.what()}};}});}
+    void check(){if(work_.valid()||busy())return;state_["checking"]=true;state_["error"]="";auto current=current_,edition=edition_;
+        checkCancel_=std::make_shared<CheckCancel>();work_=std::async(std::launch::async,[current,edition,cancel=checkCancel_]{
+        try{return json{{"release",select_release(github_releases(cancel),current,edition)},{"error",""}};}catch(const std::exception& e){return json{{"release",nullptr},{"error",e.what()}};}});}
     void begin_update(){
         if(busy())return;
         try{
@@ -66,7 +189,7 @@ public:
             if(helpers.empty())throw std::runtime_error("未安装内置更新助手，请先安装更新补丁");
             const wchar_t* files[]={L"update_apply.py",L"update-and-restart.ps1",L"install.py",L"switch_mode.py",L"profile_style.py"};
             for(auto file:files){no_links(helpers/file);if(!std::filesystem::is_regular_file(helpers/file))throw std::runtime_error("未安装内置更新助手，请先安装更新补丁");}
-            auto updates=root_/L"updates";no_links(updates);std::filesystem::create_directories(updates);job_=updates/(std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+            auto updates=root_/L"updates";no_links(updates);cleanup_stale_update_jobs(updates,job_);std::filesystem::create_directories(updates);job_=updates/(std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
             if(!std::filesystem::create_directory(job_))throw std::runtime_error("无法创建独立更新任务");std::filesystem::create_directory(job_/L"helper");
             for(auto file:files)std::filesystem::copy_file(helpers/file,job_/L"helper"/file);
             std::ofstream job(job_/L"job.json",std::ios::binary);job<<json{{"version",1},{"target",update_utf8(target)},{"pid",GetCurrentProcessId()},{"current",current_},{"edition",edition_},{"release",release}}.dump();job.close();if(!job)throw std::runtime_error("无法保存更新任务");

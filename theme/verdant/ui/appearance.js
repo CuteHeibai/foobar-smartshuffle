@@ -7,6 +7,9 @@ function ssApplyAppearance(mode){
   if(ssStarted)ssSend('state',{theme_color:mode});
   if(typeof UIWizard!=='undefined'&&UIWizard)try{UIWizard.DarkMode=mode==='dark';}catch(e){}
   ssDropModalImage();ssDropSceneImage();
+  if(typeof ssClearPaneLabelCaches==='function')ssClearPaneLabelCaches();
+  if(typeof ssDropFsBlur==='function')ssDropFsBlur();
+  if(typeof ssDropMiniBlur==='function')ssDropMiniBlur();
   if(typeof CORN!=='undefined')CORN=null;
   plCardCache={};artCardCache={};artCardN=0;skelImgs={};
   if(ssGridImage)try{ssGridImage.Dispose();}catch(e){}ssGridImage=null;ssGridSize=0;

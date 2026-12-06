@@ -138,14 +138,18 @@ function ssDrawLibraryRowSurface(gr,layout,y,h,hot,alternate){
 }
 function ssDrawLabeledAction(gr,x,y,w,h,label,icon,act,font,primary){
   font=font||FONT.pl;
-  var size=Math.min(w,h),gap=Math.round(10*ssDensity);
-  var width=Math.min(w,size+gap+Math.ceil(ssMeasureText(gr,label,font,h))+4);
-  var hot=hv(x,y,x+width,y+h),cy=y+(h-size)/2;
+  var s=typeof ssDensity==='number'?ssDensity:1,size=Math.min(w,h),gap=Math.round(10*s),rPad=Math.round(16*s);
+  var width=Math.min(w,size+gap+Math.ceil(ssMeasureText(gr,label,font,h))+rPad);
+  var hot=hv(x,y,x+width,y+h),cy=y+(h-size)/2,rad=Math.round(h/2);
+  if(gr&&typeof gr.FillPolygon==='function'&&typeof ssFillContinuousRect==='function'){
+    ssFillContinuousRect(gr,x,y,width,h,rad,rad,hot?COL.buttonHover:COL.elev);
+    if(typeof strokeRound==='function')strokeRound(gr,x,y,width,h,rad,1,COL.line);
+  }
   var fill=hot?COL.hover:COL.elev,glyph=hot?(COL.accentText||COL.green):COL.text;
   if(primary){fill=hot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.play);glyph=COL.onAccentFill||COL.onAccent;}
   gr.FillEllipse(x,cy,size,size,fill);
   drawIcon(gr,icon,glyph,x,cy,size,size,Math.round(size*.50));
-  tL(gr,label,font,COL.text,x+size+gap,y,width-size-gap,h);
+  tL(gr,label,font,COL.text,x+size+gap,y,Math.max(1,width-size-gap-Math.round(8*s)),h);
   return {x0:x,y0:y,x1:x+width,y1:y+h,act:act};
 }
 function ssDrawSettingsButton(gr,x,y,maxWidth,h){
@@ -205,12 +209,30 @@ function ssDrawAlbumLabels(gr,title,detail,x,y,w,s,titleLines){
   ssDrawFixedLabel(gr,detail,FONT.plSub,COL.text2,x,top+(titleLines||2)*text.title+text.gap,w,text.detail);
 }
 function drawLibraryAlbumCard(gr,x,y,w,album,clipTop,clipBot,clipLeft,clipRight){
-  var h=w+ssAlbumLabelHeight(ssDensity,1),top=Math.max(y,clipTop),bottom=Math.min(y+h,clipBot);
+  var s=ssDensity,h=w+ssAlbumLabelHeight(s,1),top=Math.max(y,clipTop),bottom=Math.min(y+h,clipBot);
   var left=Math.max(x,clipLeft),right=Math.min(x+w,clipRight);
   if(bottom<=top||right<=left)return;
-  var rMd=typeof ssRad==='function'?ssRad('md'):Math.round(8*ssDensity);
-  if(hv(left,top,right,bottom))ssFillContinuousRect(gr,x,y,w,h,rMd,rMd,COL.cardHover);
+  var rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rLg=typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s);
+  var hot=hv(left,top,right,bottom),isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  if(hot){
+    var hp=Math.round(6*s);
+    ssFillContinuousRect(gr,x-hp,y-hp,w+hp*2,h+hp*2,rLg,rLg,COL.cardHover);
+  }
+  if(typeof RGBA==='function'){
+    ssFillContinuousRect(gr,x,y+3,w,w,rMd,rMd,RGBA(0,0,0,isDark?36:18));
+    ssFillContinuousRect(gr,x,y+1,w,w,rMd,rMd,RGBA(0,0,0,isDark?20:10));
+  }
   drawRounded(gr,x,y,w,rMd,album.handle,album.album);
-  ssDrawAlbumLabels(gr,album.album,ssArtistName(album.artist),x,y+w,w,ssDensity,1);
+  if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
+    strokeRound(gr,x,y,w,w,rMd,1,ssInk(isDark?28:14));
+  if(hot&&w>=Math.round(96*s)&&typeof gr.FillEllipse==='function'){
+    var pSz=Math.round(32*s),px=x+w-pSz-Math.round(8*s),py=y+w-pSz-Math.round(8*s);
+    if(px>=left&&px+pSz<=right&&py>=top&&py+pSz<=bottom){
+      if(typeof RGBA==='function')gr.FillEllipse(px,py+2,pSz,pSz,RGBA(0,0,0,50));
+      gr.FillEllipse(px,py,pSz,pSz,COL.accentFill||COL.green);
+      drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,px+1,py,pSz,pSz,Math.round(pSz*.46));
+    }
+  }
+  ssDrawAlbumLabels(gr,album.album,ssArtistName(album.artist),x,y+w,w,s,1);
   HB_CARD.push({x0:left,y0:top,x1:right,y1:bottom,paintX:x,paintY:y,kind:'album',id:album.id});
 }

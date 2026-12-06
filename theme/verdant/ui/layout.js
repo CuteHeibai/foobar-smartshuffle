@@ -12,7 +12,8 @@ function ssSetRightPane(tab,open){
   window.SetProperty('SmartShuffle: right pane open',ssRightOpen);
   window.SetProperty('SmartShuffle: right pane tab',tab);
   if(tab==='lyrics'&&ssRightOpen){loadLyrics();lySnap=true;}else stopLyAnim();
-  ssHideLyrics();layout();ssDropModalImage();ssDropSceneImage();ssSyncLyricPanel();ssReportLayout();repaintAll();
+  if(!(tab==='lyrics'&&ssRightOpen))ssHideLyrics();
+  layout();ssDropModalImage();ssDropSceneImage();ssSyncLyricPanel();ssReportLayout();repaintAll();
 }
 function ssCompactWindowRequested(){
   return typeof ssMiniPlayerActive==='function'&&!!((ssState&&ssState.mini_player&&ssState.mini_player.enabled)||
@@ -91,12 +92,16 @@ for(var key in SS_WIDTH_KEYS){
   try{ssWidthReference[key]=Number(window.GetProperty(SS_WIDTH_KEYS[key]+' window',window.GetProperty('SmartShuffle: last content width',0)));if(ssWidths[key]&&ssWidthReference[key]>0&&!window.GetProperty(SS_WIDTH_KEYS[key]+' window',0))window.SetProperty(SS_WIDTH_KEYS[key]+' window',ssWidthReference[key]);}catch(e){}
 }
 function ssLibraryScales(w,h){
-  var scale=Math.max(1,Math.round(Math.min(w/1180,h/780)*40)/40);
+  var dpi=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
+  var lw=w/dpi,lh=h/dpi;
+  var scale=Math.max(1,Math.round(Math.min(lw/1180,lh/780)*40)/40);
   return {nav:Math.min(scale,1.18),main:Math.min(scale,1.25)};
 }
 function ssLibraryPadding(w){return w<1050?16:24;}
 function ssDesktopBarScale(w,h){
-  return Math.max(1,Math.min(1.35,Math.round(Math.min(w/1180,h/780)*40)/40));
+  var dpi=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
+  var lw=w/dpi,lh=h/dpi;
+  return Math.max(1,Math.min(1.35,Math.round(Math.min(lw/1180,lh/780)*40)/40));
 }
 var ssCompactNavKey='SmartShuffle: compact library width';
 var ssCompactNavWidth=window.GetProperty?Number(window.GetProperty(ssCompactNavKey,0))||0:0;

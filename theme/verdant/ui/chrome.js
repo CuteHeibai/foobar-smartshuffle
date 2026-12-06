@@ -120,7 +120,10 @@ function ssPaintControlDamage(gr){
   var damage=ssControlDamage;ssControlDamage=null;
   if(!ssSceneImage||fsMode||ssPopup||ssModal||renameEdit||confirmDel||rgPrompt||dupPrompt||plSortMenuOpen||sgMenuOpen)return false;
   var combined=Object.keys(damage).length>1||dirtyAll||anyDirty()||ssSelectionDirty||ssHoverDirty||ssHoverFrame||ssInteractionDamage.length||
-               (typeof ssMeterDirty!=='undefined'&&ssMeterDirty);
+               (typeof ssMeterDirty!=='undefined'&&ssMeterDirty)||
+               (typeof ssTransDirty!=='undefined'&&ssTransDirty)||
+               (typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
+               (typeof ssSettingsDamage!=='undefined'&&ssSettingsDamage&&ssSettingsDamage.length);
   for(var key in damage){
     var r=damage[key];
     if(!combined)combined=ssInteractionPainted.some(function(p){
@@ -131,15 +134,21 @@ function ssPaintControlDamage(gr){
     for(key in damage)ssQueueInteractionDamage(damage[key]);
     ssHoverDirty=true;return false;
   }
+  if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   for(key in damage){ssRestoreControl(gr,damage[key]);delete ssPaintedControls[key];}
   ssPaintHotControls(gr,damage);return true;
 }
 function ssPaintScrollRail(gr,b,state){
   if(!state)return;
   var d=b.visual,wide=state===2?d.hot:d.thin,offset=Math.floor((d.span-wide)/2);
-  var color=ssInk(state===2?d.on:d.off);
-  if(d.horizontal)gr.FillSolidRect(d.start,d.cross+offset,b.thumbW,wide,color);
-  else gr.FillSolidRect(d.cross+offset,d.start,wide,b.thumbH,color);
+  var color=ssInk(state===2?d.on:d.off),rad=Math.max(1,Math.floor(wide/2));
+  if(d.horizontal){
+    if(typeof gr.FillRoundRect==='function'&&b.thumbW>=rad*2&&wide>=rad*2)gr.FillRoundRect(d.start,d.cross+offset,b.thumbW,wide,rad,rad,color);
+    else gr.FillSolidRect(d.start,d.cross+offset,b.thumbW,wide,color);
+  }else{
+    if(typeof gr.FillRoundRect==='function'&&wide>=rad*2&&b.thumbH>=rad*2)gr.FillRoundRect(d.cross+offset,d.start,wide,b.thumbH,rad,rad,color);
+    else gr.FillSolidRect(d.cross+offset,d.start,wide,b.thumbH,color);
+  }
 }
 function ssRegisterScroll(gr,b,show,key,cross,start,span,on,off,horizontal){
   var thin=Math.max(1,Math.round(2*ssDensity)),hot=Math.max(thin+1,Math.round(4*ssDensity));
@@ -341,8 +350,9 @@ function drawTitleBar(gr){
     var setX=W-rightPad-btnW,appX=setX-btnGap-btnW;
     var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
     if(canMini){
-      var miniX=appX-btnGap-btnW;
-      drawIcon(gr,'compress',hv(miniX,0,miniX+btnW,TBH)?COL.text:COL.text2,miniX,itemY,btnW,itemH,isz);
+      var miniX=appX-btnGap-btnW,miniHot=hv(miniX,itemY,miniX+btnW,itemY+itemH);
+      if(miniHot)ssFillContinuousRect(gr,miniX,itemY,btnW,itemH,rTitle,rTitle,COL.rowHover);
+      drawIcon(gr,'compress',miniHot?COL.text:COL.text2,miniX,itemY,btnW,itemH,isz);
       HB_TOP_ACTIONS.push({x0:miniX,y0:0,x1:miniX+btnW,y1:TBH,act:'mini',label:'迷你播放器'});
     }
     var appHot=hv(appX,itemY,appX+btnW,itemY+itemH);
@@ -364,36 +374,56 @@ function drawTitleBar(gr){
   applyCaption();
 }
 
-/* ---- Header dropdowns: a pill that opens a floating menu. Shared by the playlist sort-by and
-   the All Songs group-by; items are [label,value] pairs and the menu is drawn last so it
-   floats over the track list. ---- */
+/* ---- Header dropdowns: a cohesive macOS pill + floating popover menu. Shared by playlist sort-by
+   and All Songs group-by; items are [label,value] pairs and the menu floats over the track list. ---- */
+function ssDrawPopoverSurface(gr,x,y,w,h,radius){
+  x=Math.round(x);y=Math.round(y);w=Math.round(w);h=Math.round(h);
+  var r=radius||(typeof ssRad==='function'?ssRad('lg'):12);
+  var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
+  var density=Math.min(48,(COL.shadow>>>24)||24);
+  for(var spread=4;spread>0;spread--){
+    var alpha=Math.max(1,Math.round((5-spread)*density/40));
+    ssFillContinuousRect(gr,x-spread,y+2-spread,w+2*spread,h+2*spread,r+spread,r+spread,ssAlpha(COL.shadow,alpha));
+  }
+  ssFillContinuousRect(gr,x,y,w,h,r,r,COL.popup);
+  if(typeof strokeRound==='function')strokeRound(gr,x,y,w,h,r,1,isDark?COL.submenuLine:COL.line);
+  if(typeof strokeRound==='function'&&typeof RGBA==='function'&&isDark)
+    strokeRound(gr,x+1,y+1,w-2,h-2,Math.max(2,r-1),1,RGBA(255,255,255,14));
+}
 function drawDropPill(gr,x,y,w,h,label,open){
-  var rMd=typeof ssRad==='function'?ssRad('md'):8;
-  if(open||hv(x,y,x+w,y+h)) ssFillContinuousRect(gr,x,y,w,h,rMd,rMd,COL.rowHover);
-  tL(gr,label,FONT.pl,COL.text,x+8,y,w-40,h);
-  drawIcon(gr,'chevron',COL.text2,x+w-24,y+(h-18)/2,18,18,16);
+  var s=typeof ssDensity==='number'?ssDensity:1;
+  var rMd=typeof ssRad==='function'?ssRad('md',s):8;
+  var hot=open||hv(x,y,x+w,y+h);
+  ssFillContinuousRect(gr,x,y,w,h,rMd,rMd,open?COL.rowActive:(hot?COL.buttonHover:COL.elev));
+  if(typeof strokeRound==='function')strokeRound(gr,x,y,w,h,rMd,1,open?COL.green:COL.line);
+  tL(gr,label,FONT.pl,open?COL.green:COL.text,x+Math.round(12*s),y,Math.max(1,w-Math.round(36*s)),h);
+  drawIcon(gr,open?'chevronUp':'chevronDown',open?COL.green:COL.text2,x+w-Math.round(24*s),y+Math.round((h-16*s)/2),Math.round(16*s),Math.round(16*s),Math.round(14*s));
   return {x0:x,y0:y,x1:x+w,y1:y+h};
 }
 function drawDropMenu(gr,anchor,items,cur,minW){
   var out=[];
   if(!anchor) return out;
-  var bw=Math.max(minW,anchor.x1-anchor.x0), ih=40, bx=anchor.x1-bw, iy=anchor.y1+6, bh=items.length*ih+10;
-  var rMd=typeof ssRad==='function'?ssRad('md'):8, rSm=typeof ssRad==='function'?ssRad('sm'):4;
-  ssFillContinuousRect(gr,bx+2,iy+4,bw,bh,rMd,rMd,COL.shadow);
-  ssFillContinuousRect(gr,bx,iy,bw,bh,rMd,rMd,COL.popupAlt);
-  strokeRound(gr,bx,iy,bw,bh,rMd,1,COL.line);
+  var s=typeof ssDensity==='number'?ssDensity:1;
+  var bw=Math.round(Math.max(minW*s,anchor.x1-anchor.x0)), ih=Math.round(34*s), pad=Math.round(6*s);
+  var bx=Math.round(anchor.x1-bw), iy=Math.round(anchor.y1+6*s), bh=items.length*ih+pad*2;
+  var rSm=typeof ssRad==='function'?ssRad('sm',s):6;
+  ssDrawPopoverSurface(gr,bx,iy,bw,bh,typeof ssRad==='function'?ssRad('lg',s):12);
+  var icoSz=Math.round(15*s);
   for(var i=0;i<items.length;i++){
-    var ry=iy+5+i*ih;
-    if(hv(bx,ry,bx+bw,ry+ih)) ssFillContinuousRect(gr,bx+4,ry,bw-8,ih,rSm,rSm,ssInk(20));
-    tL(gr,items[i][0],FONT.pl,(items[i][1]===cur)?COL.green:COL.text,bx+18,ry,bw-30,ih);
+    var ry=iy+pad+i*ih, selected=items[i][1]===cur, hot=hv(bx,ry,bx+bw,ry+ih);
+    if(selected||hot) ssFillContinuousRect(gr,bx+5,ry+1,bw-10,ih-2,rSm,rSm,selected?COL.rowActive:COL.rowHover);
+    tL(gr,items[i][0],FONT.pl,selected?COL.green:COL.text,bx+Math.round(14*s),ry,Math.max(1,bw-Math.round(42*s)),ih);
+    if(selected) drawIcon(gr,'check',COL.green,bx+bw-Math.round(26*s),ry,icoSz,ih,icoSz);
     out.push({x0:bx,y0:ry,x1:bx+bw,y1:ry+ih,v:items[i][1]});
   }
   return out;
 }
 
 function drawSortDirBtn(gr,x,y,w,h){
-  ssFillContinuousRect(gr,x,y,w,h,h/2,h/2,hv(x,y,x+w,y+h)?COL.buttonHover:COL.pill);
-  drawIcon(gr,plSortDir==='asc'?'sortAsc':'sortDesc',COL.text,x,y,w,h,18);
+  var s=typeof ssDensity==='number'?ssDensity:1, hot=hv(x,y,x+w,y+h);
+  ssFillContinuousRect(gr,x,y,w,h,h/2,h/2,hot?COL.buttonHover:COL.pill);
+  if(typeof strokeRound==='function')strokeRound(gr,x,y,w,h,h/2,1,COL.line);
+  drawIcon(gr,plSortDir==='asc'?'sortAsc':'sortDesc',hot?COL.text:COL.text2,x,y,w,h,Math.round(17*s));
   HB_PLSORTDIR={x0:x,y0:y,x1:x+w,y1:y+h};
 }
 function drawSortMenu(gr){ PL_SORT_HB=plSortMenuOpen?drawDropMenu(gr,HB_PLSORT,PL_SORTS,plSort,180):[]; }

@@ -34,6 +34,7 @@ public:
         std::unordered_set<uint64_t> event_ids;
         Ids play_uuids;
         bool recovered = false;
+        auto previous_started_at = (std::numeric_limits<int64_t>::max)();
         for (const auto& source : document.at("history")) {
             auto event = normalized_track(source);
             for (const auto* key : {"event_id", "started_at", "ended_at", "listened", "outcome", "qualified"})
@@ -42,6 +43,8 @@ public:
             if (!event_id || event_id >= fresh.next_event_id_ || !event_ids.insert(event_id).second)
                 invalid("invalid or duplicate event id");
             auto started = timestamp(source.at("started_at"));
+            if (started > previous_started_at) fresh.monotonic_history_ = false;
+            previous_started_at = started;
             if (source.contains("play_uuid")) {
                 if (!source.at("play_uuid").is_string()) invalid("invalid play UUID");
                 const auto& uuid = source.at("play_uuid").get_ref<const std::string&>();
@@ -86,21 +89,38 @@ public:
     }
     uint64_t revision() const { return revision_; }
     json summary(const std::string& nowId) const {
-        return {{"revision", revision_}, {"history_count", history_.size()}, {"favorites_count", favorites_.size()},
-            {"later_count", later_.size()}, {"now_favorite", favorite_ids_.contains(nowId)}, {"now_later", later_ids_.contains(nowId)}};
+        auto result = json::object();
+        result.emplace("revision", revision_);
+        result.emplace("history_count", history_.size());
+        result.emplace("favorites_count", favorites_.size());
+        result.emplace("later_count", later_.size());
+        result.emplace("now_favorite", favorite_ids_.contains(nowId));
+        result.emplace("now_later", later_ids_.contains(nowId));
+        return result;
     }
     json page(const std::string& kind, size_t offset, size_t limit) const {
-        json items = json::array();
-        limit = (std::min)(limit, size_t(100));
-        size_t total;
-        if (kind == "history") { total = history_.size(); append_page(history_, offset, limit, items); }
-        else { const auto& collection = members(kind); total = collection.size(); append_page(collection, offset, limit, items); }
-        return {{"kind", kind}, {"offset", offset}, {"total", total}, {"revision", revision_}, {"items", std::move(items)}};
+        const auto& collection = kind == "history" ? history_ : members(kind);
+        auto items = json::array();
+        append_page(collection, offset, (std::min)(limit, size_t(100)), items);
+        auto result = json::object();
+        result.emplace("kind", kind);
+        result.emplace("offset", offset);
+        result.emplace("total", collection.size());
+        result.emplace("revision", revision_);
+        result.emplace("items", std::move(items));
+        return result;
     }
     json flags(const std::vector<std::string>& ids) const {
         if (ids.size() > 256) invalid("personal flags accepts at most 256 tracks");
-        json result = json::array();
-        for (const auto& id : ids) result.push_back({{"id", id}, {"favorite", favorite_ids_.contains(id)}, {"later", later_ids_.contains(id)}});
+        auto result = json::array();
+        result.get_ref<json::array_t&>().reserve(ids.size());
+        for (const auto& id : ids) {
+            auto entry = json::object();
+            entry.emplace("id", id);
+            entry.emplace("favorite", favorite_ids_.contains(id));
+            entry.emplace("later", later_ids_.contains(id));
+            result.push_back(std::move(entry));
+        }
         return result;
     }
 
@@ -108,23 +128,34 @@ public:
     // explicit true preserves the existing metadata, added_at and order.
     bool set(const std::string& kind, const std::vector<json>& tracks, bool value, int64_t now) {
         auto& collection = members(kind); auto& ids = member_ids(kind); valid_time(now);
-        std::vector<json> normalized; std::unordered_set<std::string> seen;
+        std::vector<json> normalized;
+        Ids seen;
+        normalized.reserve(tracks.size());
+        seen.reserve(tracks.size());
         for (const auto& source : tracks) {
-            auto entry = normalized_track(source); auto id = entry.at("id").get<std::string>();
+            auto entry = normalized_track(source);
+            const auto& id = entry.at("id").get_ref<const std::string&>();
             if (seen.insert(id).second) normalized.push_back(std::move(entry));
         }
         bool changed = false;
-        for (const auto& entry : normalized) if (ids.contains(entry.at("id").get<std::string>()) != value) { changed = true; break; }
+        for (const auto& entry : normalized) {
+            if (ids.contains(entry.at("id").get_ref<const std::string&>()) != value) {
+                changed = true;
+                break;
+            }
+        }
         if (!changed) return false;
         bump();
         if (value) {
             for (auto& entry : normalized) {
-                auto id = entry.at("id").get<std::string>();
+                const auto& id = entry.at("id").get_ref<const std::string&>();
                 if (ids.insert(id).second) { entry["added_at"] = now; collection.push_front(std::move(entry)); }
             }
         } else {
-            for (const auto& entry : normalized) ids.erase(entry.at("id").get<std::string>());
-            std::erase_if(collection, [&](const json& entry) { return !ids.contains(entry.at("id").get<std::string>()); });
+            for (const auto& entry : normalized) ids.erase(entry.at("id").get_ref<const std::string&>());
+            std::erase_if(collection, [&](const json& entry) {
+                return !ids.contains(entry.at("id").get_ref<const std::string&>());
+            });
         }
         prune(now);
         return true;
@@ -139,7 +170,10 @@ public:
         bump();
         event.update({{"event_id", next_event_id_++}, {"started_at", now}, {"ended_at", nullptr},
             {"listened", 0.0}, {"outcome", "playing"}, {"qualified", false}});
+        const bool monotonic = monotonic_history_ &&
+            (history_.empty() || now >= history_.front().at("started_at").get<int64_t>());
         history_.push_front(std::move(event)); active_ = true;
+        monotonic_history_ = monotonic;
         prune(now);
     }
     // Caller supplies actual unpaused elapsed time, never playback position.
@@ -173,6 +207,7 @@ private:
     Ids favorite_ids_, later_ids_;
     uint64_t revision_ = 0, next_event_id_ = 1;
     bool active_ = false;
+    bool monotonic_history_ = true;
     // RFC 4122 version 4, stored as 32 lowercase hexadecimal digits.
     static std::string new_play_uuid() {
         static thread_local std::random_device random;
@@ -226,7 +261,7 @@ private:
             auto entry = normalized_track(record);
             if (!record.contains("added_at")) invalid("missing added_at");
             entry["added_at"] = timestamp(record.at("added_at"));
-            if (!ids.insert(entry.at("id").get<std::string>()).second) invalid("duplicate personal member");
+            if (!ids.insert(entry.at("id").get_ref<const std::string&>()).second) invalid("duplicate personal member");
             collection.push_back(std::move(entry));
         }
     }
@@ -253,6 +288,7 @@ private:
     static void append_page(const Collection& collection, size_t offset, size_t limit, json& result) {
         if (offset >= collection.size()) return;
         auto count = (std::min)(limit, collection.size() - offset);
+        result.get_ref<json::array_t&>().reserve(count);
         for (size_t i = 0; i < count; ++i) result.push_back(collection[offset + i]);
     }
     void bump() {
@@ -261,12 +297,22 @@ private:
     }
     bool prune(int64_t now) {
         constexpr int64_t retention = 90LL * 24 * 60 * 60;
+        constexpr size_t max_events = 10000;
         const auto cutoff = now > retention ? now - retention : 0;
-        auto previous = history_.size();
-        // Collection order is insertion order, independent of wall-clock jumps.
-        std::erase_if(history_, [&](const json& event) { return event.at("started_at").get<int64_t>() < cutoff; });
-        if (history_.size() > 10000) history_.resize(10000);
-        if (active_ && (history_.empty() || history_.front().at("outcome") != "playing")) active_ = false;
+        const auto previous = history_.size();
+        const auto expired = [&](const json& event) { return event.at("started_at").get<int64_t>() < cutoff; };
+        if (monotonic_history_) {
+            while (!history_.empty() && (history_.size() > max_events || expired(history_.back()))) {
+                history_.pop_back();
+            }
+        } else {
+            // Clock jumps can leave expired events anywhere in insertion order.
+            std::erase_if(history_, expired);
+            if (history_.size() > max_events) history_.resize(max_events);
+            if (history_.size() < 2) monotonic_history_ = true;
+        }
+        if (active_ && (history_.empty() || history_.front().at("outcome").get_ref<const std::string&>() != "playing"))
+            active_ = false;
         return previous != history_.size();
     }
 };
