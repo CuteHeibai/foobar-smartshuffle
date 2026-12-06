@@ -1967,7 +1967,7 @@ public:
                         if(rem.empty())next_round();
                     }
                 }
-                invalidate();rebuild();
+                invalidate();save(true);rebuild();
             }
             response["shuffle_strategy"]=shuffleStrategy;
         }
@@ -1994,11 +1994,11 @@ public:
                         }
                     }
                 }
-                invalidate();rebuild();
+                invalidate();save(true);rebuild();
             }
             response["preference_signals"]={{"favorites",sigFavorites},{"listening",sigListening}};
         }
-        else if(op=="scan_pause"){scanPaused=req.value("paused",!scanPaused);scanner->pause(scanPaused);if(!scanPaused)lastScan=Clock::now()-std::chrono::seconds(30);save();}
+        else if(op=="scan_pause"){scanPaused=req.value("paused",!scanPaused);scanner->pause(scanPaused);if(!scanPaused)lastScan=Clock::now()-std::chrono::seconds(30);save(true);}
         else if(op=="playlist_reorder"){
             auto pm=playlist_manager_v5::get();auto expected=req.at("expected").get<std::vector<std::string>>();
             if(expected.size()!=pm->get_playlist_count())throw std::runtime_error("歌单列表已变化");
