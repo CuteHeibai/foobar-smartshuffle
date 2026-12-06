@@ -10,6 +10,10 @@ function ssApplyAppearance(mode){
   if(typeof ssClearPaneLabelCaches==='function')ssClearPaneLabelCaches();
   if(typeof ssDropFsBlur==='function')ssDropFsBlur();
   if(typeof ssDropMiniBlur==='function')ssDropMiniBlur();
+  if(typeof ssStopFooterMarquee==='function')ssStopFooterMarquee();
+  if(typeof ssDropClosingPopup==='function')ssDropClosingPopup();
+  if(typeof ssBtnReset==='function')ssBtnReset();
+  if(typeof artFadeMap!=='undefined')artFadeMap={};
   if(typeof CORN!=='undefined')CORN=null;
   plCardCache={};artCardCache={};artCardN=0;skelImgs={};
   if(ssGridImage)try{ssGridImage.Dispose();}catch(e){}ssGridImage=null;ssGridSize=0;

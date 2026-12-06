@@ -96,6 +96,7 @@ function ssPersonalVisible(ids,prefetch){
 }
 function ssPersonalFetchFlags(){
   ssPersonalFlagTimer=0;if(!ssPersonalEnabled()||ssPersonalFlagFlight)return;
+  if((typeof ssMiniWaiting!=='undefined'&&ssMiniWaiting)||(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()))return;
   var ids=ssPersonalWantedIDs.filter(function(id){return !ssPersonalFlags[id];});if(!ids.length)return;
   var id=ssSend('personal_flags',{tracks:ids});ssPersonalFlagFlight=id;ssPersonalRequests[id]={flags:true,revision:ssPersonalRevision,tracks:ids};
 }

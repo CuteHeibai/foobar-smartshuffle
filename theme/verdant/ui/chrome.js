@@ -328,10 +328,10 @@ function roundBottom(gr,x,y,w,h){
 /* ---- modal dialogs: dim backdrop + drop-shadowed rounded panel, and a capsule button ---- */
 function modalPanel(gr,cw,ch,cy){
   gr.FillSolidRect(0,0,W,H,COL.modalScrim||COL.scrim);
-  var cx=Math.round((W-cw)/2),rLg=typeof ssRad==='function'?ssRad('lg'):12;
-  ssFillContinuousRect(gr,cx-4,cy+6,cw+8,ch+6,rLg+4,rLg+4,COL.shadow);
-  ssFillContinuousRect(gr,cx,cy,cw,ch,rLg,rLg,COL.popup||COL.base);
-  if(typeof strokeRound==='function')strokeRound(gr,cx,cy,cw,ch,rLg,1,COL.line);
+  var cx=Math.round((W-cw)/2),rXl=typeof ssRad==='function'?ssRad('xl'):16;
+  ssFillContinuousRect(gr,cx-4,cy+6,cw+8,ch+6,rXl+4,rXl+4,COL.shadow);
+  ssFillContinuousRect(gr,cx,cy,cw,ch,rXl,rXl,COL.popup||COL.base);
+  if(typeof strokeRound==='function')strokeRound(gr,cx,cy,cw,ch,rXl,1,COL.line);
   return cx;
 }
 function dlgBtn(gr,x,y,w,h,label,col,hcol,txt){

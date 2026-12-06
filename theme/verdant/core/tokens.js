@@ -20,6 +20,7 @@ function ssPalette(mode){
     text:RGB(29,29,31),text2:RGB(90,90,95),text3:RGB(118,118,123),
     textSecondary:RGB(82,82,88),textMuted:RGB(108,108,114),
     green:RGB(10,110,240),greenC:RGB(10,110,240),greenHover:RGB(0,92,214),
+    playingAccent:RGB(10,110,240),lyricAccent:RGB(10,110,240),buttonAccent:RGB(10,110,240),
     accentFill:RGB(10,110,240),accentFillHover:RGB(0,92,214),accentFillPress:RGB(0,76,184),onAccentFill:RGB(255,255,255),
     accentText:RGB(10,110,240),accentTint:RGBA(10,110,240,20),onDisabled:RGB(122,124,132),
     rowHover:RGBA(16,17,19,10),rowActive:RGBA(10,110,240,18),line:RGB(228,230,234),seekbg:RGB(219,222,227),
@@ -36,6 +37,7 @@ function ssPalette(mode){
     text:RGB(245,245,247),text2:RGB(174,174,178),text3:RGB(142,142,147),
     textSecondary:RGB(216,218,224),textMuted:RGB(182,186,194),
     green:RGB(64,156,255),greenC:RGB(64,156,255),greenHover:RGB(100,180,255),
+    playingAccent:RGB(64,156,255),lyricAccent:RGB(152,210,255),buttonAccent:RGB(10,104,228),
     accentFill:RGB(10,104,228),accentFillHover:RGB(14,112,236),accentFillPress:RGB(6,84,196),onAccentFill:RGB(255,255,255),
     accentText:RGB(152,210,255),accentTint:RGBA(64,156,255,34),onDisabled:RGB(182,186,196),
     rowHover:RGBA(255,255,255,14),rowActive:RGBA(64,156,255,26),
@@ -50,7 +52,8 @@ function ssPalette(mode){
 }
 var COL=ssPalette(SS_APPEARANCE);
 var M = { pad:8, gap:10, navW:240, queueW:300, barH:96, navTopH:82, rowH:50, cardTextH:52, radius:6, cpad:24, headH:280, artSz:200 };
-var SS_RAD={sm:4,md:8,lg:12};
+var SS_RAD={sm:4,md:8,lg:12,xl:16};
+M.rad=SS_RAD;
 function ssRad(tier,scale){
   var base=SS_RAD[tier]||M.radius;
   var s=scale===undefined?(typeof ssDensity==='number'?ssDensity:1):scale;
@@ -145,7 +148,8 @@ function lineH(gr,f){
 var fitY=0, fitH=0;
 function fitV(gr,f,y,h){fitY=y;fitH=h;}
 function ssFitFont(gr,font,height,text,width){
-  var limit=Math.max(1,Math.floor(height)),fitWidth=width!==undefined,floor=ssFontFloor(font.Name);
+  var limit=Math.max(1,Math.floor(height)),fitWidth=width!==undefined;
+  var floor=fitWidth?Math.min(ssFontFloor(font.Name),8):ssFontFloor(font.Name);
   if((font.Size||floor)>=floor&&lineH(gr,font)<=limit+2&&(!fitWidth||gr.CalcTextWidth(text,font)<=width))return font;
   var key=fitWidth?String(text)+'|'+Math.floor(width):'';
   for(var i=0;i<SS_FIT_FONTS.length;i++){var c=SS_FIT_FONTS[i];if(c.base===font&&c.height===limit&&c.key===key)return c.font;}
@@ -467,13 +471,17 @@ function ssAssetSvg(name,color){
 }
 // keyed on the numeric colour (alpha stripped -- drawIcon applies that at blit time), so a hit
 // costs one concat instead of unpacking the channels into a string on every icon of every frame
-function iconImg(name,size,col){
-  var key=name+'|'+size+'|'+(col&0xffffff);
+function iconImg(name,size,col,variant){
+  var v=variant||'';
+  var key=(v?v+':':'')+name+'|'+size+'|'+(col&0xffffff);
   if(svgCache.hasOwnProperty(key)) return svgCache[key];
   var color='#'+(col&0xffffff).toString(16).padStart(6,'0');
-  var xml=SS_SVG_FILES.hasOwnProperty(name)?ssAssetSvg(name,color):
-    STROKE_ICONS.hasOwnProperty(name)?"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='"+size+"' height='"+size+"' fill='none' stroke='"+color+"' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'>"+STROKE_ICONS[name]+"</svg>":
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='"+size+"' height='"+size+"'><g fill='"+color+"'>"+ICONS[name]+"</g></svg>";
+  var strokeXml=STROKE_ICONS.hasOwnProperty(name)?"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='"+size+"' height='"+size+"' fill='none' stroke='"+color+"' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>"+STROKE_ICONS[name]+"</svg>":'';
+  var fillXml=ICONS.hasOwnProperty(name)?"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='"+size+"' height='"+size+"'><g fill='"+color+"'>"+ICONS[name]+"</g></svg>":'';
+  var xml='';
+  if(v==='stroke')xml=strokeXml||(SS_SVG_FILES.hasOwnProperty(name)?ssAssetSvg(name,color):'')||fillXml;
+  else if(v==='filled')xml=fillXml||(SS_SVG_FILES.hasOwnProperty(name)?ssAssetSvg(name,color):'')||strokeXml;
+  else xml=(SS_SVG_FILES.hasOwnProperty(name)?ssAssetSvg(name,color):'')||strokeXml||fillXml;
   var bmp=null; try{ if(xml)bmp=gdi.LoadSVG(xml,size); }catch(e){ bmp=null; }
   svgCache[key]=bmp; return bmp;
 }

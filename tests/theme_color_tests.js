@@ -129,4 +129,21 @@ test('fullscreen title uses bold Segoe UI while metadata stays regular at deskto
 test('dark record-room palette retains readable text and accent actions',()=>{
  const {c}=harness('dark');for(const name of ['text','text2','text3','green'])assert.ok(contrast(c.COL[name],c.COL.base)>=4.5,name);assert.ok(contrast(c.COL.onAccent,c.COL.green)>=4.5);
 });
+test('split semantic accent tokens, 4-tier radii (4/8/12/16), and explicit 1.75 stroke/filled icon variants',()=>{
+ for(const mode of ['light','dark']){
+  const {c}=harness(mode);
+  assert.ok(contrast(c.COL.playingAccent,c.COL.base)>=4.5,mode+' playingAccent contrast');
+  assert.ok(contrast(c.COL.lyricAccent,c.COL.base)>=4.5,mode+' lyricAccent contrast');
+  assert.ok(contrast(c.COL.onAccentFill,c.COL.buttonAccent)>=4.5,mode+' buttonAccent contrast');
+  assert.deepEqual({sm:c.SS_RAD.sm,md:c.SS_RAD.md,lg:c.SS_RAD.lg,xl:c.SS_RAD.xl},{sm:4,md:8,lg:12,xl:16});
+  assert.equal(c.ssRad('xl',1),16);
+ }
+ const {c}=harness('dark');
+ const svgs=[];
+ c.gdi.LoadSVG=(xml,size)=>{svgs.push({xml,size});return {Width:size,Height:size};};
+ c.iconImg('home',20,c.COL.text,'stroke');
+ c.iconImg('home',20,c.COL.text,'filled');
+ assert.match(svgs[0].xml,/stroke-width='1\.75'/,'stroke variant uses 1.75 stroke-width');
+ assert.match(svgs[1].xml,/<g fill=/,'filled variant uses filled ICONS path');
+});
 console.log(passed+' appearance regression checks passed');
