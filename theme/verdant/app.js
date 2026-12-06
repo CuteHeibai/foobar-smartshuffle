@@ -7,8 +7,8 @@ var W=window.Width>=400?window.Width:Number(window.GetProperty('SmartShuffle: la
 // Repaint scope flags. dirtyAll (sticky) forces a full paint; partial flags accumulate.
 // A full window.Repaint() MUST set dirtyAll (use repaintAll) so a paint serviced while a
 // partial flag is pending can't blank the rest of the window.
-var dirtyAll=true, dirtyBar=false, dirtyQueue=false, dirtySearch=false, dirtyMain=false, dirtyNav=false, dirtyTitle=false, dirtyViz=false,dirtyPanes=false;
-function clearDirty(){ dirtyAll=dirtyBar=dirtyQueue=dirtySearch=dirtyMain=dirtyNav=dirtyTitle=dirtyViz=dirtyPanes=false; }
+var dirtyAll=true, dirtyBar=false, dirtyQueue=false, dirtySearch=false, dirtyMain=false, dirtyNav=false, dirtyTitle=false, dirtyViz=false, dirtyFsLyrics=false, dirtyPanes=false;
+function clearDirty(){ dirtyAll=dirtyBar=dirtyQueue=dirtySearch=dirtyMain=dirtyNav=dirtyTitle=dirtyViz=dirtyFsLyrics=dirtyPanes=false; }
 /* When the oldest pending partial flag was raised. A RepaintRect is serviced within a frame or two,
    so a flag still pending long after it went up means its paint was DEFERRED -- the window was
    minimised, and a minimised window gets no WM_PAINT. The paint that finally arrives on restore is
@@ -18,7 +18,7 @@ function clearDirty(){ dirtyAll=dirtyBar=dirtyQueue=dirtySearch=dirtyMain=dirtyN
    leaving for the taskbar raises one even when paused. Every partial setter calls markDirty() FIRST,
    so the clock records the oldest flag rather than being reset by each new one. */
 var dirtySince=0, DIRTY_STALE_MS=250;
-function anyDirty(){ return dirtyBar||dirtyQueue||dirtySearch||dirtyMain||dirtyNav||dirtyTitle||dirtyViz||dirtyPanes; }
+function anyDirty(){ return dirtyBar||dirtyQueue||dirtySearch||dirtyMain||dirtyNav||dirtyTitle||dirtyViz||dirtyFsLyrics||dirtyPanes; }
 function markDirty(){ if(!anyDirty()) dirtySince=Date.now(); }
 function repaintAll(){ if(typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();dirtyAll=true; window.Repaint(); }
 /* Main's views draw the row/card straddling their crop line at full height and mask only the
@@ -38,6 +38,12 @@ function repaintViz(){
   var r=ssFsVizRect(W,H);
   if(!r.h)return;
   markDirty();dirtyViz=true;window.RepaintRect(r.x,r.y,r.w,r.h);
+}
+function ssRepaintFsLyrics(){
+  if(!fsMode||fsView!=='lyrics'||typeof ssFsLyricsRect!=='function'||typeof ssFsStageBottom!=='function')return false;
+  var r=ssFsLyricsRect(W,H,ssFsStageBottom(W,H));
+  if(!r||!(r.w>0&&r.h>0))return false;
+  markDirty();dirtyFsLyrics=true;window.RepaintRect(r.x,r.y,r.w,r.h,false);return true;
 }
 function repaintTitle(){ markDirty(); dirtyTitle=true; window.RepaintRect(0,0,W,TBH); }
 /* A hover only changes one panel's appearance, so repaint that panel rather than the whole
@@ -329,9 +335,15 @@ function ssPaintFrame(gr){
        frame flagged ONLY by the viz repaints just that band. Any other flag (or a paint we did not
        ask for) still takes the full path, so nothing can be left stale behind the bars. */
     var vizOnly=dirtyViz && !stale && fsView==='viz' && !dirtyAll && !dirtyBar && !dirtyMain
-                && !dirtyNav && !dirtyQueue && !dirtySearch && !dirtyTitle;
+                && !dirtyNav && !dirtyQueue && !dirtySearch && !dirtyTitle && !dirtyFsLyrics;
+    var lyricsOnly=dirtyFsLyrics && !stale && fsView==='lyrics' && !dirtyAll && !dirtyBar && !dirtyMain
+                && !dirtyNav && !dirtyQueue && !dirtySearch && !dirtyTitle && !dirtyViz;
     clearDirty();
     if(vizOnly){ drawVizBand(gr); return; }
+    if(lyricsOnly){
+      var lr=ssFsLyricsRect(W,H,ssFsStageBottom(W,H));
+      if(lr&&lr.w>0&&lr.h>0){ ssPaintFsBg(gr,lr.x,lr.y,lr.w,lr.h); drawFsLyricsStage(gr,lr); return; }
+    }
     HB_DOTS=[]; drawFullscreen(gr); return;
   }
   var anyPartial=dirtyBar||dirtyQueue||dirtySearch||dirtyMain||dirtyNav||dirtyTitle||dirtyPanes;

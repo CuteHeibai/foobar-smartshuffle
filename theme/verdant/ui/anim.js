@@ -192,14 +192,7 @@ function ssAnimRepaintEntry(zone,rect){
   else if(zone==='bar'){if(typeof repaintBar==='function')repaintBar();}
   else if(zone==='pref'){if(typeof ssRepaintPreference==='function')ssRepaintPreference();}
   else if(zone==='fs_lyrics'){
-    if(typeof fsMode!=='undefined'&&fsMode&&typeof ssFsLyricsRect==='function'&&typeof ssFsStageBottom==='function'){
-      var r=ssFsLyricsRect(W,H,ssFsStageBottom(W,H));
-      if(r&&r.w>0&&r.h>0){
-        if(typeof ssFsLyricsDirty!=='undefined')ssFsLyricsDirty=true;
-        window.RepaintRect(Math.floor(r.x),Math.floor(r.y),Math.ceil(r.w),Math.ceil(r.h),false);
-        return;
-      }
-    }
+    if(typeof ssRepaintFsLyrics==='function'&&ssRepaintFsLyrics())return;
     if(typeof repaintAll==='function')repaintAll();
   }
   else if(zone==='all'){if(typeof repaintAll==='function')repaintAll();}

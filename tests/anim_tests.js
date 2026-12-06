@@ -119,4 +119,15 @@ test('rect-scoped animation repaints only its exact rectangle', () => {
   assert.strictEqual(h.repaints.bar, 0);
 });
 
+test('fs_lyrics zone repaints only fullscreen lyrics rect instead of repaintAll', () => {
+  const h = makeHarness();
+  let fsLyricRepaints = 0;
+  h.c.fsMode = true;
+  h.c.ssRepaintFsLyrics = () => { fsLyricRepaints++; return true; };
+  h.c.ssAnimEase('lyrics:highlight', 1, 180, { from: 0, zone: 'fs_lyrics' });
+  h.step(16);
+  assert.strictEqual(fsLyricRepaints, 1);
+  assert.strictEqual(h.repaints.all, 0);
+});
+
 console.log(`${passed} animation layer checks passed`);

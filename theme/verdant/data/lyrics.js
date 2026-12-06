@@ -4,7 +4,7 @@
 
 /* ------------------------- lyrics (.lrc / .txt beside the track) ------------------------- */
 var lyricsFor=null, lyrics=null; // {lines:[{t,text}],synced} | 'none'
-var lyScroll=0, lyTarget=0, lyCur=0, lyTimer=null, lySnap=true, lyLay={lyr:null,w:-1};   // pixel roll: lines wrap
+var lyScroll=0, lyTarget=0, lyCur=0, lyPrevCur=-1, lyLineFade=1, lyTimer=null, lySnap=true, lyLay={lyr:null,w:-1};   // pixel roll: lines wrap
 var lyStScroll=0, lyStMax=0;   // unsynced lyrics: wheel-driven offset + its clamp, both in pixels
 function currentLyricLine(){
   if(!lyrics || lyrics==='none' || !lyrics.synced) return 0;
@@ -31,24 +31,38 @@ function lyLayout(gr,maxW,font){
 // rolling synced lyrics (queue tab + fullscreen). align: 'c' centred / 'l' left
 function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol){
   var viewMid=Math.round((top+bot)/2), L=lyLayout(gr,w,font), subLh=L.subLh, li,s;
-  lyCur=currentLyricLine();
+  var nextCur=currentLyricLine();
+  if(nextCur!==lyCur){
+    if(!lySnap){
+      lyPrevCur=lyCur;
+      if(typeof ssAnimEase==='function'){
+        lyLineFade=ssAnimEase('lyrics:highlight',1,180,{from:0,zone:fsMode?'fs_lyrics':'queue',onUpdate:function(v){lyLineFade=v;}});
+      }else lyLineFade=1;
+    }else{lyPrevCur=-1;lyLineFade=1;}
+    lyCur=nextCur;
+  }
+  var animFade=typeof ssAnimHas==='function'&&ssAnimHas('lyrics:highlight')?ssAnimGet('lyrics:highlight',lyLineFade):1;
   lyTarget=L.cen[lyCur]||0;
-  if(lySnap||(typeof ssReducedMotion!=='undefined'&&ssReducedMotion)){ lyScroll=lyTarget; lySnap=false; } else if(Math.abs(lyTarget-lyScroll)>0.5) startLyAnim();
+  var animOff=typeof ssAnimEnabled==='function'?!ssAnimEnabled():(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  if(lySnap||animOff){ lyScroll=lyTarget; lySnap=false; lyLineFade=1; lyPrevCur=-1; } else if(Math.abs(lyTarget-lyScroll)>0.5) startLyAnim();
+  var halfSpan=Math.max(1,viewMid-top);
   for(li=0;li<lyrics.lines.length;li++){
     var bcY=viewMid+(L.cen[li]-lyScroll);
     if(bcY<top-L.blockH[li] || bcY>bot+L.blockH[li]) continue;
-    var isCur=(li===lyCur), dist=Math.abs(bcY-viewMid), a=clamp01(1-dist/(viewMid-top));
-    var col=isCur?curCol:contextCol===undefined?ssInk(Math.round(24+120*a)):ssAlpha(contextCol,Math.round(148+107*a));
+    var dist=Math.abs(bcY-viewMid), prox=clamp01(1-dist/halfSpan), smoothProx=prox*prox*(3-2*prox);
+    var hi=(li===lyCur)?animFade:(li===lyPrevCur&&animFade<1?(1-animFade):0);
+    var baseAlpha=contextCol===undefined?Math.round(32+140*smoothProx):Math.round(118+110*smoothProx);
+    var dimCol=contextCol===undefined?ssInk(baseAlpha):ssAlpha(contextCol,baseAlpha);
+    var col=hi>=0.99?curCol:(hi<=0.01?dimCol:(typeof blend==='function'?ssAlpha(blend(dimCol,curCol,hi),Math.round(baseAlpha+(255-baseAlpha)*hi)):curCol));
+    var lineFont=font;
+    if(hi>0.25&&typeof ssFsFont==='function'&&font&&font.Size){
+      lineFont=ssFsFont(font,1+0.07*hi);
+    }
     var parts=L.subs[li], bTop=Math.round(bcY-L.blockH[li]/2);
-    /* The cull above keeps a block while its CENTRE is near the view, which let its top edge sit a
-       whole block height above `top` -- over the tab strip in the queue pane, over the mini header
-       in fullscreen. There is no clip API, so each sub-line is drawn only when it fits entirely
-       inside the view, exactly as the unsynced block does. The rolling fade already takes lines to
-       near-invisible at the edges, so the cut lands where there is almost nothing to see. */
     for(s=0;s<parts.length;s++){
       var sy=bTop+s*subLh;
       if(sy<top || sy+subLh>bot) continue;
-      if(align==='l') tL(gr,parts[s],font,col,x,sy,w,subLh); else tC(gr,parts[s],font,col,x,sy,w,subLh);
+      if(align==='l') tL(gr,parts[s],lineFont,col,x,sy,w,subLh); else tC(gr,parts[s],lineFont,col,x,sy,w,subLh);
     }
   }
 }
@@ -145,7 +159,7 @@ function parseLyrics(text){
 function loadLyrics(){
   var key=NP?NP.Path:null;
   if(key===lyricsFor) return;
-  lyricsFor=key; lyrics='none'; lyScroll=0; lyTarget=0; lySnap=true; lyLay={lyr:null,w:-1};
+  lyricsFor=key; lyrics='none'; lyScroll=0; lyTarget=0; lyCur=0; lyPrevCur=-1; lyLineFade=1; lySnap=true; lyLay={lyr:null,w:-1};
 
   lyStScroll=0; lyStMax=0;   // a new track's lyrics start at the top
   if(!key) return;
