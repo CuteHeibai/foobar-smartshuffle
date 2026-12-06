@@ -8,7 +8,11 @@ function ssStartLyricDrag(){
 function ssDrawerDragging(){
   return typeof ssResizing!=='undefined'&&ssResizing&&ssResizing.key==='right'&&!fsMode&&rightTab==='lyrics';
 }
-var ssGridImage=null,ssGridSize=0,ssGridRadius=0,ssPrefGlide=null;
+var ssGridImage=null,ssGridSize=0,ssGridRadius=0,ssPrefGlide=null,ssBallVis=null;
+function ssCancelBallSpring(){
+  if(typeof ssAnimCancel==='function'){ssAnimCancel('pref:ballX');ssAnimCancel('pref:ballY');}
+  ssPrefGlide=null;ssBallVis=null;
+}
 function ssGradientGrid(size,rad){
   rad=Math.max(4,Math.round(rad||8));
   if(ssGridImage&&ssGridSize===size&&ssGridRadius===rad)return ssGridImage;
@@ -43,17 +47,39 @@ function ssGradientGrid(size,rad){
   return ssGridImage;
 }
 function ssGlideDraftTo(tx,ty){
-  var reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
-  if(reduced||!ssModal){ssPrefGlide=null;ssSetDraft(tx,ty);return;}
-  ssPrefGlide={fx:ssDraft.x,fy:ssDraft.y,tx:tx,ty:ty,t0:Date.now(),dur:115};
+  var animOn=typeof ssAnimEnabled==='function'?ssAnimEnabled():!(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  var startX=(ssBallVis&&ssBallVis.active)?ssBallVis.x:ssDraft.x;
+  var startY=(ssBallVis&&ssBallVis.active)?ssBallVis.y:ssDraft.y;
+  // Always update ssDraft & schedule preview debounce immediately (never delayed by spring motion).
   ssSetDraft(tx,ty);
+  if(!animOn||!ssModal){ssCancelBallSpring();return;}
+  if(typeof ssAnimSpring==='function'){
+    ssPrefGlide=null;
+    ssBallVis={x:startX,y:startY,active:true};
+    var checkDone=function(){
+      if(ssBallVis&&!ssAnimHas('pref:ballX')&&!ssAnimHas('pref:ballY'))ssBallVis.active=false;
+    };
+    ssAnimSpring('pref:ballX',tx,{from:startX,omega:22,epsilon:0.002,zone:'pref',
+      onUpdate:function(v){if(ssBallVis)ssBallVis.x=v;},
+      onDone:function(){if(ssBallVis)ssBallVis.x=tx;checkDone();}
+    });
+    ssAnimSpring('pref:ballY',ty,{from:startY,omega:22,epsilon:0.002,zone:'pref',
+      onUpdate:function(v){if(ssBallVis)ssBallVis.y=v;},
+      onDone:function(){if(ssBallVis)ssBallVis.y=ty;checkDone();}
+    });
+    return;
+  }
+  ssPrefGlide={fx:startX,fy:startY,tx:tx,ty:ty,t0:Date.now(),dur:115};
   if(typeof ssRepaintPreference==='function')ssRepaintPreference();
 }
 function ssDrawGlassBall(gr,gx,gy,size){
   var now=Date.now(),samples=ssTrailSamples(now),previous=null;
   var s=(typeof R!=='undefined'&&R&&R.libraryScales)?R.libraryScales.main:1;
+  if(typeof ssDragging!=='undefined'&&ssDragging&&(ssBallVis||ssPrefGlide))ssCancelBallSpring();
   var dx=ssDraft.x,dy=ssDraft.y;
-  if(ssPrefGlide){
+  if(ssBallVis&&ssBallVis.active){
+    dx=ssBallVis.x;dy=ssBallVis.y;
+  }else if(ssPrefGlide){
     var p=(now-ssPrefGlide.t0)/ssPrefGlide.dur;
     if(p>=1){ssPrefGlide=null;}
     else{

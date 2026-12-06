@@ -528,4 +528,48 @@ test('fullscreen enter sequences ToggleMaximize before 350ms shared-element cove
   assert.strictEqual(h.activeIntervals, 0, 'spring stops cleanly when settled');
 });
 
+test('preference modal pops in over 250ms and glass ball springs without delaying ssDraft', () => {
+  const h = makeHarness();
+  h.c.W = 1200; h.c.H = 800; h.c.fsMode = false; h.c.ssModal = true; h.c.ssDragging = false;
+  h.c.COL = { modalScrim: 0x99000000 };
+  h.c.ssAlpha = (c, a) => ((a & 255) << 24) | (c & 0xFFFFFF);
+  h.c.ssDraft = { x: 0, y: 0 };
+  let draftCalls = 0, prefRepaints = 0;
+  h.c.ssSetDraft = (x, y) => { draftCalls++; h.c.ssDraft = { x, y }; };
+  h.c.window.SetTimeout = (fn) => { prefRepaints++; fn(); return 1; };
+  h.c.window.ClearTimeout = () => {};
+  h.c.gdi = { CreateImage: (w, ht) => ({ Width: w, Height: ht, GetGraphics: () => ({ SetSmoothingMode() {}, SetInterpolationMode() {}, FillSolidRect() {}, DrawImage() {} }), ReleaseGraphics() {}, Dispose() {} }) };
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8'), h.c, { filename: 'motion.js' });
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'views/preference.js'), 'utf8'), h.c, { filename: 'preference.js' });
+  h.c.ssSceneImage = { Width: 1200, Height: 800 }; h.c.ssSceneW = 1200; h.c.ssSceneH = 800;
+  h.c.ssPreferenceLabel = () => '平衡';
+  h.c.ssReady = () => true;
+  h.c.ssState = {}; h.c.ssApplyId = ''; h.c.ssError = ''; h.c.ssMessage = '';
+  h.c.drawPreference = () => {};
+  h.c.ssGeometry = () => ({ x: 300, y: 150, w: 600, h: 500, grid: { x: 340, y: 200, size: 260 } });
+  const draws = [];
+  const gr = { FillSolidRect() {}, DrawImage(im, dx, dy, dw, dh, sx, sy, sw, sh, ang, alpha) { draws.push({ dx, dy, dw, dh, sw, sh, alpha }); } };
+  h.c.ssPaintModal(gr, false);
+  assert.strictEqual(h.c.ssModalOpenT, 0, 'modal open starts at 0');
+  for (let i = 0; i < 6; i++) h.step(20); // 120ms into 250ms pop-in
+  draws.length = 0;
+  h.c.ssPaintModal(gr, false);
+  const panelDraw = draws.find(d => d.sw === 600);
+  assert.ok(panelDraw && panelDraw.dw < 600 && panelDraw.alpha > 0 && panelDraw.alpha < 255, 'modal panel pops in with scale and alpha');
+  for (let i = 0; i < 10; i++) h.step(20); // past 250ms
+  assert.strictEqual(h.c.ssModalOpenT, 1);
+  // Glass ball spring on click/keyboard updates ssDraft IMMEDIATELY while animating visually
+  h.c.ssGlideDraftTo(0.8, -0.6);
+  assert.strictEqual(draftCalls, 1, 'ssSetDraft runs immediately (0 delay to preview debounce)');
+  assert.deepStrictEqual(h.c.ssDraft, { x: 0.8, y: -0.6 });
+  assert.ok(h.c.ssBallVis && h.c.ssBallVis.active && h.c.ssBallVis.x === 0, 'visual ball starts from previous coordinate');
+  for (let i = 0; i < 5; i++) h.step(16);
+  assert.ok(h.c.ssBallVis.x > 0.2 && h.c.ssBallVis.x < 0.79, 'visual ball springs smoothly toward target');
+  for (let i = 0; i < 30; i++) h.step(16);
+  assert.strictEqual(h.c.ssBallVis.active, false);
+  assert.strictEqual(h.c.ssBallVis.x, 0.8);
+  assert.strictEqual(h.c.ssBallVis.y, -0.6);
+  assert.strictEqual(h.activeIntervals, 0);
+});
+
 console.log(`${passed} animation layer checks passed`);

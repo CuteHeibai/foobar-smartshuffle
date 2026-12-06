@@ -1,6 +1,6 @@
 ﻿/* Frame-coalesced interaction; modal background is painted once, never per pointer event. */
 var ssFrame=0,ssModalImage=null,ssModalImageW=0,ssModalImageH=0,ssTrail=[],ssSceneKey='',ssFadeStart=0,ssFadeZone='main';
-var ssTransImg=null,ssTransRect=null,ssTransDirty=false,ssModalOpenAt=0,ssModalFadeTimer=0;
+var ssTransImg=null,ssTransRect=null,ssTransDirty=false,ssModalOpenAt=0,ssModalFadeTimer=0,ssModalOpenT=1;
 var ssPopupImage=null,ssPopupImageOwned=false,ssSceneImage=null,ssSceneW=0,ssSceneH=0,ssPopupRestore=false;
 var ssPreferenceFrame=0,ssPreferenceFrameAt=0,ssPreferenceImage=null,ssPreferenceKey='',ssPreferencePartial=false;
 function ssDropTransition(){
@@ -60,7 +60,10 @@ function ssPaintClosingPopup(gr){
   if(alpha>2&&gr&&typeof gr.DrawImage==='function')gr.DrawImage(c.img,dx,dy,dw,dh,0,0,r.w,r.h,0,alpha);
   return true;
 }
-function ssDropModalImage(){if(ssModalImage){try{ssModalImage.Dispose();}catch(e){}}ssModalImage=null;if(ssPreferenceImage)try{ssPreferenceImage.Dispose();}catch(e){}ssPreferenceImage=null;ssPreferenceKey='';ssTrail=[];if(ssPreferenceFrame)window.ClearTimeout(ssPreferenceFrame);ssPreferenceFrame=0;ssPreferencePartial=false;if(ssModalFadeTimer){try{window.ClearTimeout(ssModalFadeTimer);}catch(e){}ssModalFadeTimer=0;}ssModalOpenAt=0;}
+function ssDropModalImage(){
+  if(typeof ssAnimCancel==='function'){ssAnimCancel('modal:open');ssAnimCancel('pref:ballX');ssAnimCancel('pref:ballY');}
+  if(ssModalImage){try{ssModalImage.Dispose();}catch(e){}}ssModalImage=null;if(ssPreferenceImage)try{ssPreferenceImage.Dispose();}catch(e){}ssPreferenceImage=null;ssPreferenceKey='';ssTrail=[];if(ssPreferenceFrame)window.ClearTimeout(ssPreferenceFrame);ssPreferenceFrame=0;ssPreferencePartial=false;if(ssModalFadeTimer){try{window.ClearTimeout(ssModalFadeTimer);}catch(e){}ssModalFadeTimer=0;}ssModalOpenAt=0;ssModalOpenT=1;
+}
 function ssRepaintPreference(){
   if(ssPreferenceFrame) return;
   ssPreferenceFrame=window.SetTimeout(function(){
@@ -96,11 +99,20 @@ function ssPreferenceCacheKey(){
   return JSON.stringify([W,H,withPreview,typeof SS_APPEARANCE==='undefined'?'dark':SS_APPEARANCE,ssPreferenceLabel(),state.shuffle_strategy,state.preference_signals,ssApplyId,ssError,ssMessage,state.error,state.source,state.preview_pending,ssReady(),state.preview&&state.preview.tracks,hot]);
 }
 function ssPaintModal(gr,forceFull){
-  var reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
-  if(!ssModalOpenAt)ssModalOpenAt=Date.now();
+  var animOn=typeof ssAnimEnabled==='function'?ssAnimEnabled():!(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  var firstOpen=!ssModalOpenAt;
+  if(firstOpen){
+    ssModalOpenAt=Date.now();
+    if(animOn&&!fsMode&&ssSceneImage&&ssSceneW===W&&ssSceneH===H&&typeof ssAnimEase==='function'){
+      ssModalOpenT=0;
+      ssAnimEase('modal:open',1,250,{from:0,zone:'all',onUpdate:function(v){ssModalOpenT=v;},onDone:function(){ssModalOpenT=1;}});
+    }else ssModalOpenT=1;
+  }
   if(!fsMode&&(!ssModalImage||ssModalImageW!==W||ssModalImageH!==H)){
-    var openAt=ssModalOpenAt;
-    ssDropModalImage();ssModalOpenAt=openAt;
+    var openAt=ssModalOpenAt,openT=ssModalOpenT;
+    if(ssModalImage){try{ssModalImage.Dispose();}catch(e){}}ssModalImage=null;
+    if(ssPreferenceImage){try{ssPreferenceImage.Dispose();}catch(e){}}ssPreferenceImage=null;
+    ssPreferenceKey='';ssModalOpenAt=openAt;ssModalOpenT=openT;
     ssModalImage=gdi.CreateImage(Math.max(1,W),Math.max(1,H));ssModalImageW=W;ssModalImageH=H;
     var background=ssModalImage.GetGraphics();
     ssDrawOverlayBackdrop(background);
@@ -121,18 +133,32 @@ function ssPaintModal(gr,forceFull){
     ssDrawOverlayBackdrop(gr);
     if(fsView!=='lyrics'||!ssLyricVisible)gr.FillSolidRect(0,0,W,H,COL.modalScrim);
   }
-  var elapsed=Math.max(0,Date.now()-ssModalOpenAt),fadeDur=95;
-  var entering=!reduced&&!fsMode&&elapsed<fadeDur&&ssSceneImage&&ssSceneW===W&&ssSceneH===H;
+  var useAnim=typeof ssAnimEase==='function';
+  var elapsed=Math.max(0,Date.now()-ssModalOpenAt),fadeDur=250;
+  var p=useAnim?ssModalOpenT:Math.min(1,elapsed/fadeDur);
+  var entering=animOn&&!fsMode&&p<1&&ssSceneImage&&ssSceneW===W&&ssSceneH===H;
   if(entering){
-    var p=1-Math.pow(1-elapsed/fadeDur,4),alpha=Math.max(96,Math.min(255,Math.round(96+159*p)));
+    var ease=useAnim?p:(1-Math.pow(1-p,4));
     gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);
-    gr.DrawImage(ssPreferenceImage,0,0,W,H,0,0,W,H,0,alpha);
-    if(!ssModalFadeTimer)ssModalFadeTimer=window.SetTimeout(function(){ssModalFadeTimer=0;if(ssModal)repaintAll();},8);
+    if(typeof ssAlpha==='function'&&COL.modalScrim){
+      var scrimA=Math.round(((COL.modalScrim>>>24)||160)*ease);
+      if(scrimA>0)gr.FillSolidRect(0,0,W,H,ssAlpha(COL.modalScrim,scrimA));
+    }
+    var panelAlpha=Math.max(0,Math.min(255,Math.round(255*ease)));
+    if(typeof ssGeometry==='function'){
+      var pr=ssGeometry(W,H),sc=0.96+0.04*ease;
+      var dw=Math.max(1,Math.round(pr.w*sc)),dh=Math.max(1,Math.round(pr.h*sc));
+      var dx=Math.round(pr.x+(pr.w-dw)/2),dy=Math.round(pr.y+(pr.h-dh)/2);
+      if(panelAlpha>2)gr.DrawImage(ssPreferenceImage,dx,dy,dw,dh,pr.x,pr.y,pr.w,pr.h,0,panelAlpha);
+    }else if(panelAlpha>2){
+      gr.DrawImage(ssPreferenceImage,0,0,W,H,0,0,W,H,0,panelAlpha);
+    }
+    if(!useAnim&&!ssModalFadeTimer)ssModalFadeTimer=window.SetTimeout(function(){ssModalFadeTimer=0;if(ssModal)repaintAll();},8);
   }else if(!fresh&&!forceFull&&ssPreferencePartial&&Date.now()-ssPreferenceFrameAt<80&&typeof ssGeometry==='function'){
     var r=ssGeometry(W,H),x=Math.max(0,r.x-2),y=Math.max(0,r.y-2),w=Math.min(W-x,r.w+4),h=Math.min(H-y,r.h+4);gr.DrawImage(ssPreferenceImage,x,y,w,h,x,y,w,h);
   }else gr.DrawImage(ssPreferenceImage,0,0,W,H,0,0,W,H);
   ssPreferencePartial=false;
-  if(typeof ssDrawGlassBall==='function'&&typeof ssGeometry==='function'){var grid=ssGeometry(W,H).grid;ssDrawGlassBall(gr,grid.x,grid.y,grid.size);}
+  if(!entering&&typeof ssDrawGlassBall==='function'&&typeof ssGeometry==='function'){var grid=ssGeometry(W,H).grid;ssDrawGlassBall(gr,grid.x,grid.y,grid.size);}
 }
 function ssSceneTransitionKey(){
   var active=typeof plman!=='undefined'?plman.ActivePlaylist:-1;
