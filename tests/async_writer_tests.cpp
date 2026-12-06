@@ -139,6 +139,20 @@ void destructor_drain(const fs::path& root) {
     }
     check(read(path) == "committed at shutdown", "Destructor must drain queued writes");
 }
+
+void non_writethrough_commit(const fs::path& root) {
+    const auto direct = root / L"state-direct.json";
+    write_atomic_bytes(direct, "{\"ok\":true}", false);
+    check(read(direct) == "{\"ok\":true}", "Non-writethrough atomic write must commit bytes");
+
+    const auto asyncPath = root / L"state-async.json";
+    AsyncWriter writer;
+    writer.enqueue(asyncPath, "{\"rev\":1}", false);
+    writer.enqueue(asyncPath, "{\"rev\":2}", false);
+    writer.flush(asyncPath);
+    check(writer.last_error(asyncPath).empty(), "Non-writethrough async write must succeed");
+    check(read(asyncPath) == "{\"rev\":2}", "Non-writethrough async write must commit latest state");
+}
 }
 
 int main() {
@@ -150,12 +164,13 @@ int main() {
             {"in-flight barrier", in_flight_barrier},
             {"error capture and recovery", error_and_recovery},
             {"destructor drain", destructor_drain},
+            {"non-writethrough commit", non_writethrough_commit},
         };
         for (const auto& test : tests) {
             test.run(directory.path);
             std::cout << "PASS " << test.name << '\n';
         }
-        std::cout << "5/5 async writer tests passed\n";
+        std::cout << "6/6 async writer tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

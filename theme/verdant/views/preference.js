@@ -334,12 +334,16 @@ function ssPointerUp(x,y){
 // Bridge snapshots replace the arrays. Reuse the counts while scrolling the same queue.
 var ssQueueCountCache=null;
 function ssQueueSongCounts(priority,following){
-  if(ssQueueCountCache&&ssQueueCountCache.priority===priority&&ssQueueCountCache.following===following)return ssQueueCountCache;
+  var trunc=!!(ssState&&(typeof pbShuffle!=='undefined'&&pbShuffle?ssState.remaining_truncated:ssState.native_next_truncated));
+  var exactAuto=trunc&&ssState?Number(pbShuffle?ssState.remaining_count:ssState.native_next_count):0;
+  if(ssQueueCountCache&&ssQueueCountCache.priority===priority&&ssQueueCountCache.following===following&&ssQueueCountCache.exactAuto===exactAuto)return ssQueueCountCache;
   var manualIds=new Set(priority.map(function(row){return row.id;}));
   var followingIds=new Set(following.map(function(row){return row.id;}));
   var total=manualIds.size;
   for(var id of followingIds)if(!manualIds.has(id))total++;
-  ssQueueCountCache={priority:priority,following:following,manual:manualIds.size,automatic:followingIds.size,total:total};
+  var automatic=followingIds.size;
+  if(trunc&&exactAuto>automatic){total+=(exactAuto-automatic);automatic=exactAuto;}
+  ssQueueCountCache={priority:priority,following:following,exactAuto:exactAuto,manual:manualIds.size,automatic:automatic,total:total};
   return ssQueueCountCache;
 }
 var HB_QUEUE_HDR=[];

@@ -16,7 +16,7 @@
 #include <utility>
 
 namespace native_ss::io {
-inline void write_atomic_bytes(const std::filesystem::path& path, const std::string& bytes) {
+inline void write_atomic_bytes(const std::filesystem::path& path, const std::string& bytes, bool writeThrough = true) {
     auto tmp = path;
     tmp += L".tmp";
     const auto utf8_path = [](const std::filesystem::path& p) {
@@ -28,7 +28,8 @@ inline void write_atomic_bytes(const std::filesystem::path& path, const std::str
         file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         file.close();
         if (!file) throw std::runtime_error("无法写入随机偏好状态 " + utf8_path(tmp));
-        if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD flags = MOVEFILE_REPLACE_EXISTING | (writeThrough ? MOVEFILE_WRITE_THROUGH : 0);
+        if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
             const auto code = GetLastError();
             throw std::runtime_error("无法提交随机偏好状态 " + utf8_path(path) +
                 " (Win32 " + std::to_string(code) + ")");
@@ -43,7 +44,7 @@ class AsyncWriter {
 public:
     using Write = std::function<void(const std::filesystem::path&, const std::string&)>;
 
-    explicit AsyncWriter(Write write = write_atomic_bytes)
+    explicit AsyncWriter(Write write = {})
         : write_(std::move(write)), worker_([this] { run(); }) {}
 
     ~AsyncWriter() {
@@ -55,13 +56,14 @@ public:
         worker_.join();
     }
 
-    void enqueue(const std::filesystem::path& path, std::string payload) {
+    void enqueue(const std::filesystem::path& path, std::string payload, bool writeThrough = true) {
         {
             std::lock_guard lock(mutex_);
             const auto entry = paths_.try_emplace(path).first;
             auto& state = entry->second;
             if (!state.queued) ready_.push_back(entry);
             state.queued = std::move(payload);
+            state.writeThrough = writeThrough;
             ++state.generation;
         }
         workReady_.notify_one();
@@ -109,6 +111,7 @@ private:
     struct PathState {
         uint64_t generation = 0, finished = 0;
         std::optional<std::string> queued;
+        bool writeThrough = true;
         std::string error;
     };
     using Paths = std::map<std::filesystem::path, PathState>;
@@ -123,13 +126,17 @@ private:
             auto& [path, state] = *ready_.front();
             ready_.pop_front();
             auto payload = std::move(*state.queued);
+            const bool writeThrough = state.writeThrough;
             state.queued.reset();
             const auto generation = state.generation;
             writing_ = true;
             lock.unlock();
 
             std::string error;
-            try { write_(path, payload); }
+            try {
+                if (write_) write_(path, payload);
+                else write_atomic_bytes(path, payload, writeThrough);
+            }
             catch (const std::exception& e) { error = e.what(); }
             catch (...) { error = "后台文件写入失败"; }
 

@@ -90,17 +90,74 @@ void writejson(const fs::path& p,const json& j){
 }
 #include "localization.hpp"
 int64_t epoch(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();}
+struct FingerprintCacheEntry {
+    uint64_t size = 0;
+    uint64_t mtime = 0;
+    bool isCue = false;
+    std::string fp;
+    std::vector<std::pair<std::string, fs::path>> cueFiles;
+};
+bool stat_file(const fs::path& f, uint64_t& outSize, uint64_t& outMtime) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &data)) return false;
+    ULARGE_INTEGER sz{}, mt{};
+    sz.LowPart = data.nFileSizeLow; sz.HighPart = data.nFileSizeHigh;
+    mt.LowPart = data.ftLastWriteTime.dwLowDateTime; mt.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    outSize = sz.QuadPart; outMtime = mt.QuadPart;
+    return true;
+}
+std::unordered_map<std::string, FingerprintCacheEntry>& fp_cache() {
+    static std::unordered_map<std::string, FingerprintCacheEntry> instance;
+    return instance;
+}
 std::string fingerprint(const metadb_handle_ptr& h){try{
-    auto p=local_path(h->get_path());auto stamp=[](const fs::path& f){return std::to_string(fs::file_size(f))+"|"+std::to_string(fs::last_write_time(f).time_since_epoch().count());};
-    auto result=idof(h)+"|"+stamp(p)+"|v1";auto ext=p.extension().wstring();for(auto& c:ext)c=towlower(c);
-    if(ext==L".cue"){
-        std::ifstream cue(p);std::string line;
-        while(std::getline(cue,line)){
-            auto first=line.find_first_not_of(" \t");if(first==std::string::npos)continue;auto prefix=line.substr(first,4);for(auto& c:prefix)c=char(toupper(static_cast<unsigned char>(c)));if(prefix!="FILE")continue;
-            auto a=line.find('"',first+4),b=a==std::string::npos?a:line.find('"',a+1);if(a==std::string::npos||b==std::string::npos)continue;
-            auto name=line.substr(a+1,b-a-1);auto file=p.parent_path()/wide(name);if(fs::exists(file))result+="|"+name+"|"+stamp(file);
+    const auto id = idof(h);
+    const auto p = local_path(h->get_path());
+    uint64_t fsize = 0, fmtime = 0;
+    if (!stat_file(p, fsize, fmtime)) return {};
+    auto& table = fp_cache();
+    if (table.size() > 100000) table.clear();
+    auto it = table.find(id);
+    if (it != table.end() && it->second.size == fsize && it->second.mtime == fmtime) {
+        if (!it->second.isCue) return it->second.fp;
+        std::string result = it->second.fp;
+        for (const auto& [name, file] : it->second.cueFiles) {
+            uint64_t cs = 0, cm = 0;
+            if (stat_file(file, cs, cm))
+                result += "|" + name + "|" + std::to_string(cs) + "|" + std::to_string(cm);
+        }
+        return result;
+    }
+    auto stamp = [](const fs::path& f) {
+        return std::to_string(fs::file_size(f)) + "|" + std::to_string(fs::last_write_time(f).time_since_epoch().count());
+    };
+    const auto baseFp = id + "|" + stamp(p) + "|v1";
+    auto ext = p.extension().wstring();
+    for (auto& c : ext) c = towlower(c);
+    FingerprintCacheEntry entry;
+    entry.size = fsize;
+    entry.mtime = fmtime;
+    entry.isCue = (ext == L".cue");
+    entry.fp = baseFp;
+    std::string result = baseFp;
+    if (entry.isCue) {
+        std::ifstream cue(p); std::string line;
+        while (std::getline(cue, line)) {
+            auto first = line.find_first_not_of(" \t"); if (first == std::string::npos) continue;
+            auto prefix = line.substr(first, 4);
+            for (auto& c : prefix) c = char(toupper(static_cast<unsigned char>(c)));
+            if (prefix != "FILE") continue;
+            auto a = line.find('"', first + 4), b = a == std::string::npos ? a : line.find('"', a + 1);
+            if (a == std::string::npos || b == std::string::npos) continue;
+            auto name = line.substr(a + 1, b - a - 1);
+            auto file = p.parent_path() / wide(name);
+            entry.cueFiles.emplace_back(name, file);
+            uint64_t cs = 0, cm = 0;
+            if (stat_file(file, cs, cm))
+                result += "|" + name + "|" + std::to_string(cs) + "|" + std::to_string(cm);
         }
     }
+    table[id] = std::move(entry);
     return result;
 }catch(...){return {};}}
 uint64_t seed(){static std::mt19937_64 r(std::random_device{}());return r();}
@@ -211,6 +268,9 @@ public:
     Clock::time_point lastFeaturesFlush=Clock::now();
     std::string lastStatePayload;
     std::vector<ss::Track> tracks;
+    std::unordered_map<std::string,size_t> trackIndex;
+    std::vector<std::string> trackFingerprints;
+    size_t scanCompleted=0,scanFailed=0,stateQueueLimit=50;
     std::map<std::string,metadb_handle_ptr> handles;
     std::optional<Preview> preview;
     std::future<Preview> previewWork;bool previewDirty=false,autoApply=false;
@@ -316,7 +376,7 @@ public:
             }
             changed=true;publish();
         });
-        publish();
+        publish(true);
     }
     ~Engine(){
         alive->store(false);
@@ -480,8 +540,28 @@ public:
     }
     const ss::Track* track_by_id(const std::string& id) const {
         if(id.empty())return nullptr;
-        for(const auto& t:tracks)if(t.id==id)return &t;
-        return nullptr;
+        auto it=trackIndex.find(id);
+        return (it!=trackIndex.end()&&it->second<tracks.size())?&tracks[it->second]:nullptr;
+    }
+    void rebuild_track_index(){
+        trackIndex.clear();
+        trackIndex.reserve(tracks.size());
+        for(size_t i=0;i<tracks.size();++i)trackIndex[tracks[i].id]=i;
+    }
+    void recompute_scan_counts(){
+        scanCompleted=0;scanFailed=0;
+        for(const auto& fp:trackFingerprints){
+            if(fp.empty())continue;
+            auto it=cache.find(fp);
+            if(it!=cache.end()){
+                if(it->contains("features"))++scanCompleted;
+                else ++scanFailed;
+            }
+        }
+    }
+    void clear_tracks_state(){
+        tracks.clear();handles.clear();trackIndex.clear();trackFingerprints.clear();
+        scanCompleted=0;scanFailed=0;
     }
     void topup_free(bool reset=false){
         if(!free_mode()||source.empty()||tracks.empty())return;
@@ -520,21 +600,32 @@ public:
         const auto signals=(sigListening&&personalReady)?ss::track_listening_signals(personal.history()):std::map<std::string,ss::TrackListeningSignal>{};
         for(auto& t:tracks)inject_signals(t,sigListening&&personalReady?&signals:nullptr);
     }
-    ss::Track describe(metadb_handle_ptr h,const std::map<std::string,ss::TrackListeningSignal>* signals=nullptr){
+    ss::Track describe(metadb_handle_ptr h,const std::map<std::string,ss::TrackListeningSignal>* signals=nullptr,std::string* outFp=nullptr){
         ss::Track t;t.id=idof(h);file_info_impl info;
         if(h->get_info(info)){t.duration=info.get_length();auto get=[&](const char* k){auto p=info.meta_get(k,0);return p?std::string(p):std::string{};};t.title=get("TITLE");t.artist=get("ARTIST");t.genre=get("GENRE");}
         if(t.title.empty())t.title=narrow(local_path(h->get_path()).stem().wstring());
         try{pfc::string8 count;titleformat_object::ptr script;titleformat_compiler::get()->compile_safe(script,"$if2(%play_count%,0)");h->format_title(nullptr,count,script,nullptr);t.play_count=std::max(0.0,std::stod(count.c_str()));}catch(...){}
         t.play_count=std::max(t.play_count,lifetime[t.id]);lifetime[t.id]=t.play_count;
         auto fp=fingerprint(h);if(cache.contains(fp)&&cache[fp].contains("features"))try{t.features=cache[fp]["features"].get<std::vector<double>>();}catch(...){}
+        if(outFp)*outFp=std::move(fp);
         inject_signals(t,signals);
         return t;
     }
     void refresh(){
-        auto pi=index_of_source();tracks.clear();handles.clear();if(pi==~size_t(0))return;
+        auto pi=index_of_source();clear_tracks_state();if(pi==~size_t(0))return;
         metadb_handle_list list;playlist_manager::get()->playlist_get_all_items(pi,list);
         const auto signals=(sigListening&&personalReady)?ss::track_listening_signals(personal.history()):std::map<std::string,ss::TrackListeningSignal>{};
-        for(auto& h:list){auto id=idof(h);if(handles.count(id))continue;handles[id]=h;tracks.push_back(describe(h,sigListening&&personalReady?&signals:nullptr));}
+        tracks.reserve(list.get_count());
+        trackFingerprints.reserve(list.get_count());
+        for(auto& h:list){
+            auto id=idof(h);if(handles.count(id))continue;
+            handles[id]=h;
+            std::string fp;
+            tracks.push_back(describe(h,sigListening&&personalReady?&signals:nullptr,&fp));
+            trackFingerprints.push_back(std::move(fp));
+        }
+        rebuild_track_index();
+        recompute_scan_counts();
         if(free_mode())topup_free(false);else ss::reconcile(round(),tracks,seed(),recent_counts());
     }
     bool is_real_user_playlist(size_t pi){
@@ -602,7 +693,13 @@ public:
         if(firstReal!=~size_t(0))select_source(firstReal);
     }
     std::vector<ss::Track> remaining_tracks(){std::set<std::string> ids(round().remaining.begin(),round().remaining.end());std::vector<ss::Track> ret;for(auto& t:tracks)if(ids.count(t.id))ret.push_back(t);return ret;}
-    json track_json(const std::string& id){auto it=std::find_if(tracks.begin(),tracks.end(),[&](const ss::Track& t){return t.id==id;});if(it!=tracks.end())return {{"id",id},{"title",it->title},{"artist",it->artist},{"duration",it->duration},{"analyzed",!it->features.empty()}};return {{"id",id},{"title",id},{"artist",""}};}
+    json track_json(const std::string& id){
+        if(auto it=trackIndex.find(id);it!=trackIndex.end()&&it->second<tracks.size()){
+            const auto& t=tracks[it->second];
+            return {{"id",id},{"title",t.title},{"artist",t.artist},{"duration",t.duration},{"analyzed",!t.features.empty()}};
+        }
+        return {{"id",id},{"title",id},{"artist",""}};
+    }
     json list_json(const std::vector<std::string>& ids,size_t limit=SIZE_MAX){json a=json::array();for(size_t i=0;i<ids.size()&&i<limit;++i)a.push_back(track_json(ids[i]));return a;}
     json store_document() const {
         return {{"version",1},{"backup",backup_status()},{"enabled",enabled},{"shuffle_strategy",shuffleStrategy},
@@ -660,22 +757,40 @@ public:
             }
             j["return_source"]=std::move(retSrc);
         }
-        if(!source.empty()){j["point"]=round().preference;j["round"]=round().number;j["remaining_count"]=round().remaining.size();j["remaining"]=list_json(round().remaining);}
-        else{j["point"]={{"x",0},{"y",0}};j["round"]=1;j["remaining_count"]=0;j["remaining"]=json::array();}
+        if(!source.empty()){
+            const auto& rem=round().remaining;
+            j["point"]=round().preference;j["round"]=round().number;
+            j["remaining_count"]=rem.size();
+            j["remaining"]=list_json(rem,stateQueueLimit);
+            j["remaining_truncated"]=rem.size()>stateQueueLimit;
+        }else{
+            j["point"]={{"x",0},{"y",0}};j["round"]=1;j["remaining_count"]=0;
+            j["remaining"]=json::array();j["remaining_truncated"]=false;
+        }
         j["ui_layout_reset"]=uiLayoutReset;j["preview_pending"]=previewDirty||previewWork.valid();j["seek_pending"]=pendingSeek.has_value();j["resume"]=resumeReady?lastTrack:json(nullptr);j["now_id"]=nowId;j["queue"]=json::array();
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
         j["playlists"]=json::array();for(size_t i=0;i<pm->get_playlist_count();++i){pfc::string8 name;pm->playlist_get_name(i,name);j["playlists"].push_back({{"index",i},{"guid",guidstr(playlist_manager_v5::get()->playlist_get_guid(i))},{"name",name.c_str()},{"writable",playlist_writable(i)},{"reorderable",playlist_reorderable(i)}});}
         bool bridgeUsed=false;for(auto& v:q)if(!owned_queue(v,bridgeUsed))j["queue"].push_back(track_json(idof(v.m_handle)));
-        j["native_next"]=json::array();if(!enabled){
+        j["native_next"]=json::array();size_t nativeNextTotal=0;
+        if(!enabled){
             auto pi=index_of_source();size_t at=~size_t(0);if(pi<pm->get_playlist_count()){
-                metadb_handle_list list;pm->playlist_get_all_items(pi,list);for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==(resumeReady?lastTrack.at("id").get_ref<const std::string&>():nowId)){at=i;break;}
-                auto append=[&](size_t i){auto row=track_json(idof(list[i]));row["playlist"]=pi;row["item"]=i;j["native_next"].push_back(row);};
+                metadb_handle_list list;pm->playlist_get_all_items(pi,list);
+                const auto curId=resumeReady?lastTrack.at("id").get_ref<const std::string&>():nowId;
+                for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==curId){at=i;break;}
+                auto append=[&](size_t i){
+                    ++nativeNextTotal;
+                    if(j["native_next"].size()<stateQueueLimit){
+                        auto row=track_json(idof(list[i]));row["playlist"]=pi;row["item"]=i;
+                        j["native_next"].push_back(std::move(row));
+                    }
+                };
                 for(size_t i=at==~size_t(0)?0:at+1;i<list.get_count();++i)append(i);
                 if(pm->playback_order_get_active()==1&&at!=~size_t(0))for(size_t i=0;i<=at;++i)append(i);
             }
         }
-        size_t completed=0,failed=0;for(auto& t:tracks){auto fp=fingerprint(handles[t.id]);if(cache.contains(fp)){if(cache[fp].contains("features"))++completed;else ++failed;}}
-        j["scan"]={{"paused",scanPaused},{"completed",completed},{"failed",failed},{"total",tracks.size()},{"pending",scanner?scanner->pending():0},{"revision",scanRevision}};
+        j["native_next_count"]=nativeNextTotal;
+        j["native_next_truncated"]=nativeNextTotal>stateQueueLimit;
+        j["scan"]={{"paused",scanPaused},{"completed",scanCompleted},{"failed",scanFailed},{"total",tracks.size()},{"pending",scanner?scanner->pending():0},{"revision",scanRevision}};
         j["theme"]={{"version",themeVersion},{"window",themeWindow},{"ui_wizard",themeUIWizard},{"chrome_ready",themeChromeReady},{"appearance",themeAppearance},{"rendered_appearance",themeRenderedAppearance},{"layout",themeLayout}};
         if(!readerAction.is_null())j["theme"]["accessibility_action"]=readerAction;
         MONITORINFO display{sizeof(display)};
@@ -704,15 +819,21 @@ public:
         else j["preview"]=nullptr;
         return j;
     }
-    void publish(){
+    void publish(bool sync=false){
         if(dispatchBusy){changed=true;return;}
         try{
             auto payload=snapshot().dump(-1,' ',false,json::error_handler_t::replace);
             if(!lastStatePayload.empty()&&payload==lastStatePayload){
                 changed=false;lastPublish=Clock::now();return;
             }
-            native_ss::io::write_atomic_bytes(root/L"state.json",payload);
-            lastStatePayload=std::move(payload);
+            lastStatePayload=payload;
+            const auto path=root/L"state.json";
+            if(sync){
+                asyncWriter.flush(path);
+                native_ss::io::write_atomic_bytes(path,payload,false);
+            }else{
+                asyncWriter.enqueue(path,std::move(payload),false);
+            }
         }catch(const std::exception& e){
             console::print((std::string("Smart Shuffle: ")+e.what()).c_str());
             changed=true;return;
@@ -736,7 +857,7 @@ public:
                 packet["request_id"]=narrow(it->first.stem().wstring());
                 packet["response"]=it->second;
                 packet["error"]=it->second.value("error",std::string{});
-                writejson(it->first,packet);
+                native_ss::io::write_atomic_bytes(it->first,packet.dump(-1,' ',false,json::error_handler_t::replace),false);
                 it=readyReplies.erase(it);
             }catch(const std::exception& e){
                 console::print(e.what());
@@ -955,7 +1076,7 @@ public:
             if(!source.empty()&&handles.count(nowId)&&listened>=std::min(.1,duration/4))roundAudio[source]=true;
             if(listened>=std::min(60.0,duration/2)){
                 recent[nowId].push_back(epoch());lifetime[nowId]=std::max(lifetime[nowId],countAtStart+1);
-                for(auto& t:tracks)if(t.id==nowId)t.play_count=std::max(t.play_count,lifetime[nowId]);
+                if(auto it=trackIndex.find(nowId);it!=trackIndex.end()&&it->second<tracks.size())tracks[it->second].play_count=std::max(tracks[it->second].play_count,lifetime[nowId]);
                 statsCounted=true;
                 if(persistCounts)save();
             }
@@ -1040,7 +1161,7 @@ public:
                 for(size_t j=0;j<pm->get_playlist_count();++j){pfc::string8 other;pm->playlist_get_name(j,other);if(other!=Managed&&!temporary_source_name(other)){pm->set_active_playlist(j);break;}}
             }
             if(pm->remove_playlist(i)){
-                if(route){temporarySources.erase(guid);rounds.erase(guid);roundAudio.erase(guid);if(name==Radio){radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();}if(source==guid){source.clear();tracks.clear();handles.clear();preview.reset();previewDirty=false;}}
+                if(route){temporarySources.erase(guid);rounds.erase(guid);roundAudio.erase(guid);if(name==Radio){radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();}if(source==guid){source.clear();clear_tracks_state();preview.reset();previewDirty=false;}}
                 changed=true;
             }
         }
@@ -1426,11 +1547,11 @@ public:
         const auto id=idof(h);
         const auto row=personal_track(h);
         if(lastTrack.is_object()&&lastTrack.value("id",std::string{})==id)lastTrack.update(row);
-        for(auto& track:tracks)if(track.id==id){
+        if(auto it=trackIndex.find(id);it!=trackIndex.end()&&it->second<tracks.size()){
+            auto& track=tracks[it->second];
             track.title=row.at("title");track.artist=row.at("artist");track.duration=row.at("duration");
             file_info_impl info;
             if(h->get_info(info)){auto genre=info.meta_get("GENRE",0);track.genre=genre?genre:"";}
-            break;
         }
     }
     void start_cover_edit(const json& req,const std::string& id,ReplyTarget target,json& response){
@@ -1545,6 +1666,9 @@ public:
             if(mode=="light"||mode=="dark")themeRenderedAppearance=mode;
         }
         if(req.contains("theme_layout")){auto input=req.at("theme_layout");for(auto key:{"width","height","nav","right","info","tools","density","row_height","cover_size","reset"})if(input.contains(key)&&input[key].is_number())themeLayout[key]=input[key];}
+        if(req.contains("queue_limit")&&req["queue_limit"].is_number_unsigned()){
+            stateQueueLimit=std::clamp(req["queue_limit"].get<size_t>(),size_t(1),size_t(500));
+        }
         if(op=="theme_appearance"){
             if(edition!="full")throw std::runtime_error("外观切换仅适用于完整主题版");
             auto mode=req.at("appearance").get<std::string>();
@@ -1647,7 +1771,7 @@ public:
                 profileBlocked=false;
                 lastRestoreAt=response.at("restored_at");
             }
-            save(true);publish();
+            save(true);publish(true);
         }
         else if(op=="listening_stats"){response["stats"]=stats_query(req);}
         else if(op=="listening_stats_config"){
@@ -1681,6 +1805,7 @@ public:
         }
         else if(op=="scan_retry"){
             for(auto it=cache.begin();it!=cache.end();){if(!it.value().contains("features"))it=cache.erase(it);else ++it;}
+            recompute_scan_counts();
             lastScan=Clock::now()-std::chrono::seconds(30);
             featuresDirty=true;changed=true;
             flush_features();
@@ -1799,11 +1924,54 @@ public:
             queue_changed(playback_queue_callback::changed_user_added);
             response["count"]=tracksToQueue.get_count();
         }
+        else if(op=="queue_page"){
+            const auto scope=req.at("scope").get<std::string>();
+            const auto offset=req.value("offset",size_t(0));
+            const auto limit=std::clamp(req.value("limit",size_t(50)),size_t(1),size_t(100));
+            json items=json::array();
+            size_t total=0;
+            if(scope=="remaining"){
+                if(!source.empty()){
+                    const auto& rem=round().remaining;
+                    total=rem.size();
+                    for(size_t i=offset;i<total&&items.size()<limit;++i)items.push_back(track_json(rem[i]));
+                }
+            }else if(scope=="priority"){
+                auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
+                bool bridgeUsed=false;size_t userIdx=0;
+                for(auto& v:q){
+                    if(owned_queue(v,bridgeUsed))continue;
+                    if(userIdx>=offset&&items.size()<limit)items.push_back(track_json(idof(v.m_handle)));
+                    ++userIdx;
+                }
+                total=userIdx;
+            }else if(scope=="native"){
+                auto pm=playlist_manager::get();auto pi=index_of_source();
+                if(pi<pm->get_playlist_count()){
+                    metadb_handle_list list;pm->playlist_get_all_items(pi,list);
+                    const auto curId=resumeReady?lastTrack.at("id").get_ref<const std::string&>():nowId;
+                    size_t at=~size_t(0);
+                    for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==curId){at=i;break;}
+                    std::vector<size_t> seq;
+                    for(size_t i=(at==~size_t(0)?0:at+1);i<list.get_count();++i)seq.push_back(i);
+                    if(pm->playback_order_get_active()==1&&at!=~size_t(0))for(size_t i=0;i<=at;++i)seq.push_back(i);
+                    total=seq.size();
+                    for(size_t k=offset;k<total&&items.size()<limit;++k){
+                        auto row=track_json(idof(list[seq[k]]));row["playlist"]=pi;row["item"]=seq[k];
+                        items.push_back(std::move(row));
+                    }
+                }
+            }else throw std::runtime_error("未知待播队列");
+            response["queue_page"]={{"scope",scope},{"items",std::move(items)},{"total",total},
+                {"offset",offset},{"limit",limit},{"revision",revision},{"source",source}};
+        }
         else if(op=="queue_reorder"){
             auto scope=req.at("scope").get<std::string>();auto expected=req.at("expected").get<std::vector<std::string>>();auto order=checked_order(req.at("order"),expected.size());
             if(scope=="remaining"){
-                if(!enabled||source.empty()||req.at("source").get<std::string>()!=source||expected!=round().remaining)throw std::runtime_error("待播队列已变化");
-                auto old=round().remaining;for(size_t i=0;i<order.size();++i)round().remaining[i]=old[order[i]];invalidate();rebuild();
+                const auto& rem=round().remaining;
+                const bool prefixMatch=expected.size()<=rem.size()&&std::equal(expected.begin(),expected.end(),rem.begin());
+                if(!enabled||source.empty()||req.at("source").get<std::string>()!=source||!prefixMatch)throw std::runtime_error("待播队列已变化");
+                auto old=rem;for(size_t i=0;i<order.size();++i)round().remaining[i]=old[order[i]];invalidate();rebuild();
             }else if(scope=="priority"){
                 auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);std::vector<t_playback_queue_item> user;bool bridge=false;
                 for(auto& v:q)if(!owned_queue(v,bridge))user.push_back(v);if(user.size()!=expected.size())throw std::runtime_error("优先队列已变化");
@@ -1905,13 +2073,17 @@ public:
             pendingSeek.reset();remove_owned_queue();
             source=radioGuid;temporarySources.insert(radioGuid);
             radioSeedId=seedId;radioSeedTitle=seedTrack.title;radioSeedArtist=seedTrack.artist;
-            tracks.clear();handles.clear();
-            handles[seedId]=seedHandle;tracks.push_back(seedTrack);
+            clear_tracks_state();
+            std::string seedFp;
+            handles[seedId]=seedHandle;tracks.push_back(describe(seedHandle,nullptr,&seedFp));trackFingerprints.push_back(std::move(seedFp));
             for(const auto& id:similarIds){
                 if(!poolHandles.count(id))continue;
                 handles[id]=poolHandles[id];
-                tracks.push_back(describe(poolHandles[id]));
+                std::string fp;
+                tracks.push_back(describe(poolHandles[id],nullptr,&fp));
+                trackFingerprints.push_back(std::move(fp));
             }
+            rebuild_track_index();recompute_scan_counts();
             enabled=true;
             auto& r=round();
             r.number=1;r.seen={seedId};r.remaining=similarIds;r.last=seedId;
@@ -2219,10 +2391,33 @@ public:
         auto done=scanner->results();
         if(done.empty())return;
         for(auto& r:done){
+            bool trackedMatch=false;
+            size_t idx=~size_t(0);
+            if(auto it=trackIndex.find(r.id);it!=trackIndex.end()&&it->second<tracks.size()){
+                idx=it->second;
+                trackedMatch=(idx<trackFingerprints.size()&&trackFingerprints[idx]==r.fingerprint);
+            }
+            bool wasCompleted=false,wasFailed=false;
+            if(trackedMatch){
+                if(auto cit=cache.find(r.fingerprint);cit!=cache.end()){
+                    if(cit->contains("features"))wasCompleted=true;
+                    else wasFailed=true;
+                }
+            }
             if(r.error.empty()){
-                for(auto& t:tracks)if(t.id==r.id)t.features=r.features;
+                if(idx!=~size_t(0))tracks[idx].features=r.features;
                 cache[r.fingerprint]={{"features",std::move(r.features)}};
-            }else cache[r.fingerprint]={{"error",r.error},{"retry_after",epoch()+3600}};
+                if(trackedMatch){
+                    if(wasFailed&&scanFailed>0)--scanFailed;
+                    if(!wasCompleted)++scanCompleted;
+                }
+            }else{
+                cache[r.fingerprint]={{"error",r.error},{"retry_after",epoch()+3600}};
+                if(trackedMatch){
+                    if(wasCompleted&&scanCompleted>0)--scanCompleted;
+                    if(!wasFailed)++scanFailed;
+                }
+            }
         }
         ++scanRevision;
         featuresDirty=true;changed=true;
@@ -2295,7 +2490,7 @@ public:
         if(!starting&&events.empty()){
             if(rebuildDeferred){rebuildDeferred=false;rebuild();}
             if(enabled&&!source.empty()&&round().remaining.empty()&&!tracks.empty()&&!singleTemp&&!isRadio&&pc->is_playing()&&roundAudio[source]){next_round();invalidate();rebuild();}
-            if(dirty){dirty=false;if(index_of_source()==~size_t(0)){source.clear();tracks.clear();handles.clear();enabled=false;remove_owned_queue();}else{refresh();rebuild();}invalidate();}
+            if(dirty){dirty=false;if(index_of_source()==~size_t(0)){source.clear();clear_tracks_state();enabled=false;remove_owned_queue();}else{refresh();rebuild();}invalidate();}
         }
 
         collect_scan_results();
