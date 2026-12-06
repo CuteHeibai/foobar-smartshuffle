@@ -128,8 +128,10 @@ function ssSceneTransitionKey(){
   var rOpen=typeof ssRightOpen!=='undefined'?ssRightOpen:false;
   return [view,active,viewArtist,album,rightTab,fsMode,setTab,smartSel,statTab,rOpen].join('|');
 }
+var SS_TRANS_DUR=240,SS_TRANS_SLIDE=10;
 function ssCaptureTransition(){
-  if((typeof ssReducedMotion!=='undefined'&&ssReducedMotion)||fsMode){ssDropTransition();return;}
+  var off=typeof ssAnimEnabled==='function'?!ssAnimEnabled():(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  if(off||fsMode){ssDropTransition();return;}
   var key=ssSceneTransitionKey();
   if(ssSceneKey===key)return;
   var prevKey=ssSceneKey;ssSceneKey=key;
@@ -199,18 +201,29 @@ function ssPaintTransitionDamage(gr){
   return true;
 }
 function ssDrawTransitions(gr){
-  if(typeof ssReducedMotion!=='undefined'&&ssReducedMotion){ssDropTransition();return;}
+  var off=typeof ssAnimEnabled==='function'?!ssAnimEnabled():(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  if(off){ssDropTransition();return;}
   if(!ssFadeStart){
     var key=ssSceneTransitionKey();
     if(ssSceneKey!==key){ssSceneKey=key;}
     return;
   }
-  var elapsed=Date.now()-ssFadeStart,dur=95;
+  var elapsed=Date.now()-ssFadeStart,dur=SS_TRANS_DUR;
   if(elapsed>=dur||!ssTransRect){ssDropTransition();return;}
-  var t=elapsed/dur,ease=1-Math.pow(1-t,4),r=ssTransRect;
+  var t=Math.max(0,Math.min(1,elapsed/dur));
+  var ease=typeof ssAnimEvalBezier==='function'?ssAnimEvalBezier(t):(1-Math.pow(1-t,4));
+  var r=ssTransRect;
   if(ssTransImg&&gr&&typeof gr.DrawImage==='function'){
-    var alpha=Math.max(0,Math.min(125,Math.round(125*(1-ease))));
-    if(alpha>3)gr.DrawImage(ssTransImg,r.x,r.y,r.w,r.h,0,0,r.w,r.h,0,alpha);
+    var slide=r.h>24?Math.round(SS_TRANS_SLIDE*(1-ease)):0;
+    var hasScene=ssSceneImage&&ssSceneW===W&&ssSceneH===H;
+    if(slide>0&&hasScene){
+      gr.DrawImage(ssTransImg,r.x,r.y,r.w,r.h,0,0,r.w,r.h,0,255);
+      var newAlpha=Math.max(0,Math.min(255,Math.round(255*ease)));
+      if(newAlpha>2)gr.DrawImage(ssSceneImage,r.x,r.y+slide,r.w,r.h-slide,r.x,r.y,r.w,r.h-slide,0,newAlpha);
+    }else{
+      var alpha=Math.max(0,Math.min(255,Math.round(255*(1-ease))));
+      if(alpha>3)gr.DrawImage(ssTransImg,r.x,r.y,r.w,r.h,0,0,r.w,r.h,0,alpha);
+    }
   }else if(gr&&typeof gr.FillSolidRect==='function'&&typeof ssAlpha==='function'){
     var veil=Math.max(0,Math.round(90*(1-ease)));
     if(veil>2)gr.FillSolidRect(r.x,r.y,r.w,r.h,ssAlpha(COL.base,veil));

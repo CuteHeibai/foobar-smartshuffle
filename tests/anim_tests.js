@@ -130,4 +130,41 @@ test('fs_lyrics zone repaints only fullscreen lyrics rect instead of repaintAll'
   assert.strictEqual(h.repaints.all, 0);
 });
 
+test('page transition composites offscreen bitmaps with 240ms slide+fade without re-running views', () => {
+  const h = makeHarness();
+  const motionSrc = fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8');
+  vm.runInContext(motionSrc, h.c, { filename: 'motion.js' });
+  let rowInvalidations = 0;
+  h.c.ssInvalidateRowRasters = () => { rowInvalidations++; };
+  h.c.W = 1200; h.c.H = 800; h.c.fsMode = false; h.c.view = 'home'; h.c.rightTab = 'queue';
+  h.c.viewArtist = ''; h.c.ssRightOpen = true; h.c.R = { main: { x: 240, y: 44, w: 600, h: 660 }, queue: { x: 840, y: 44, w: 340, h: 660 } };
+  h.c.plman = { ActivePlaylist: 0 };
+  h.c.dirtyAll = false; h.c.anyDirty = () => false; h.c.ssModal = false; h.c.ssPopup = null;
+  h.c.renameEdit = null; h.c.confirmDel = null; h.c.dupPrompt = null; h.c.rgPrompt = null;
+  h.c.sgMenuOpen = false; h.c.plSortMenuOpen = false;
+  h.c.gdi = { CreateImage: (w, h) => ({ Width: w, Height: h, Dispose() {} }) };
+  const oldSnap = { tag: 'old', Dispose() {} };
+  const sceneImg = { tag: 'scene', Width: 1200, Height: 800, Clone: () => oldSnap, Dispose() {} };
+  h.c.ssSceneImage = sceneImg; h.c.ssSceneW = 1200; h.c.ssSceneH = 800;
+  h.c.ssSceneKey = h.c.ssSceneTransitionKey();
+  h.c.view = 'playlist';
+  h.c.ssCaptureTransition();
+  assert.strictEqual(h.c.ssTransImg, oldSnap);
+  assert.strictEqual(rowInvalidations, 0);
+  const draws = [];
+  const gr = { DrawImage(img, dx, dy, dw, dh, sx, sy, sw, sh, angle, alpha) { draws.push({ tag: img.tag, dx, dy, dw, dh, sy, sh, alpha }); } };
+  h.step(60); // advance 60ms into 240ms transition
+  h.c.ssDrawTransitions(gr);
+  const sceneSlide = draws.find(d => d.tag === 'scene' && d.dx === 240);
+  assert.ok(sceneSlide && sceneSlide.dy > 44 && sceneSlide.dy <= 54, 'new view slides up by <=10px inside main rect');
+  assert.ok(sceneSlide.alpha > 0 && sceneSlide.alpha < 255, 'new view fades in smoothly');
+  assert.strictEqual(h.activeIntervals, 1, 'uses unified ssAnim manager');
+  h.step(200); // past 240ms
+  draws.length = 0;
+  h.c.ssDrawTransitions(gr);
+  assert.strictEqual(h.c.ssTransImg, null, 'transition cleans up after 240ms');
+  assert.strictEqual(h.activeIntervals, 0);
+  assert.strictEqual(rowInvalidations, 0, 'transition never invalidates row rasters');
+});
+
 console.log(`${passed} animation layer checks passed`);
