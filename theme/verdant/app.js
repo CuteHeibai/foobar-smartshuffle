@@ -205,6 +205,7 @@ function on_size(w,h){
   if(typeof ssAbortResize==='function')ssAbortResize();
   if(W!==w||H!==h){ssRightForced=false;ssHideLyrics();}
   W=w;H=h;layout();ssDropModalImage();ssDropSceneImage();
+  if(typeof ssOnFsSizeChanged==='function')ssOnFsSizeChanged();
   plCardCache={};artCardCache={};artCardN=0;skelImgs={};dirtyAll=true;ssReportLayout();window.Repaint();
 }
 
@@ -1221,6 +1222,7 @@ function on_script_unload(){
   stopLyAnim(); stopCaret(); stopViz(); stopScrollAnim(); stopShimAnim(); stopMemWatch();
   if(typeof ssAnimStopAll==='function')ssAnimStopAll();
   if(typeof ssStopScrollFadeTimers==='function')ssStopScrollFadeTimers();
+  if(typeof ssStopFsTransition==='function')ssStopFsTransition();
   if(typeof ssDropClosingPopup==='function')ssDropClosingPopup();
   if(dupWatch && dupWatch.timer) window.ClearTimeout(dupWatch.timer);
 }

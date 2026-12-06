@@ -493,4 +493,39 @@ test('drag reorder lifts overlay to 1.03x with soft shadow and spring-shifts dis
   assert.strictEqual(h.activeIntervals, 0);
 });
 
+test('fullscreen enter sequences ToggleMaximize before 350ms shared-element cover spring', () => {
+  const h = makeHarness();
+  let timeouts = [];
+  h.c.window.SetTimeout = (fn, ms) => { const id = timeouts.length + 1; timeouts.push({ id, fn, ms, cleared: false }); return id; };
+  h.c.window.ClearTimeout = id => { const t = timeouts.find(x => x.id === id); if (t) t.cleared = true; };
+  h.c.W = 1200; h.c.H = 800; h.c.fsMode = false; h.c.fsView = 'default';
+  h.c.COL = { green: 0xFF0A84FF, text: 0xFFFFFFFF, base: 0xFF141414 };
+  h.c.blend = a => a;
+  h.c.ssInk = a => ((a & 255) << 24) | 0xFFFFFF;
+  h.c.Float64Array = Float64Array;
+  h.c.Map = Map;
+  h.c.ssBarCoverRect = { x: 16, y: 720, size: 64, w: 1200, h: 800 };
+  let maxCalled = 0;
+  h.c.UIWizard = { WindowState: 0, WindowX: 100, WindowY: 100, WindowWidth: 1200, WindowHeight: 800, ToggleMaximize() { maxCalled++; this.WindowState = 1; } };
+  h.c.ssAbortResize = () => {}; h.c.ssHideLyrics = () => {}; h.c.applyCaption = () => {}; h.c.applyKeyMode = () => {};
+  h.c.startViz = () => {}; h.c.stopViz = () => {};
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'views/fullscreen.js'), 'utf8'), h.c, { filename: 'fullscreen.js' });
+  h.c.enterFullscreen();
+  assert.strictEqual(maxCalled, 1, 'ToggleMaximize invoked first');
+  assert.ok(h.c.ssFsTransPending !== null, 'waits for maximized size before launching spring');
+  assert.strictEqual(h.activeIntervals, 0, 'spring does not run prematurely before resize');
+  // Host delivers maximized on_size (1920x1080)
+  h.c.W = 1920; h.c.H = 1080;
+  h.c.ssOnFsSizeChanged();
+  assert.strictEqual(h.c.ssFsTransPending, null);
+  assert.strictEqual(h.c.ssFsTransT, 0);
+  assert.strictEqual(h.activeIntervals, 1, '350ms shared-element spring starts after maximize');
+  for (let i = 0; i < 10; i++) h.step(16); // ~160ms
+  assert.ok(h.c.ssFsTransT > 0.4 && h.c.ssFsTransT < 0.99, 'cover smoothly springs mid-way (got ' + h.c.ssFsTransT + ')');
+  for (let i = 0; i < 30; i++) h.step(16); // settle
+  assert.strictEqual(h.c.ssFsTransT, 1);
+  assert.strictEqual(h.c.ssFsTransFrom, null);
+  assert.strictEqual(h.activeIntervals, 0, 'spring stops cleanly when settled');
+});
+
 console.log(`${passed} animation layer checks passed`);

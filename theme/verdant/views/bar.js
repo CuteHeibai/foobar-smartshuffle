@@ -337,7 +337,7 @@ function ssBeginPlaybackReveal(){
     repaintBar();
   },24);
 }
-var HB_BAR_TRACK=null;
+var HB_BAR_TRACK=null,ssBarCoverRect=null;
 function drawBar(gr){
   HB_CTRL=[];HB_BAR_TRACK=null;
   var by=R.barY;
@@ -345,6 +345,7 @@ function drawBar(gr){
   gr.FillSolidRect(0,by,W,M.barH,COL.black);
   // left: cover + title/artist
   var compactInfo=R.barInfoW<240*s,cs=Math.round((compactInfo?44:64)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
+  ssBarCoverRect={x:cx,y:cy,size:cs,w:W,h:typeof H==='number'?H:(by+M.barH)};
   var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),rCovSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
   if(cover){
     drawCover(gr,cx,cy,cs,rCovSm,cover,'np');
