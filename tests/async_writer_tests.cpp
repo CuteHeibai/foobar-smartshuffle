@@ -152,6 +152,22 @@ void non_writethrough_commit(const fs::path& root) {
     writer.flush(asyncPath);
     check(writer.last_error(asyncPath).empty(), "Non-writethrough async write must succeed");
     check(read(asyncPath) == "{\"rev\":2}", "Non-writethrough async write must commit latest state");
+
+    const auto lazyPath = root / L"lazy-store.json";
+    int calls = 0;
+    WriteGate gate;
+    AsyncWriter lazyWriter([&](const fs::path& target, const std::string& bytes) {
+        if (bytes == "first") gate.block();
+        write_atomic_bytes(target, bytes, true);
+    });
+    lazyWriter.enqueue_lazy(lazyPath, [&] { ++calls; return std::string("first"); });
+    gate.wait();
+    lazyWriter.enqueue_lazy(lazyPath, [&] { ++calls; return std::string("dropped"); });
+    lazyWriter.enqueue_lazy(lazyPath, [&] { ++calls; return std::string("final"); });
+    gate.release();
+    lazyWriter.flush(lazyPath);
+    check(calls == 2, "Superseded lazy producer must be dropped without running");
+    check(read(lazyPath) == "final", "Lazy producer must commit latest payload");
 }
 }
 

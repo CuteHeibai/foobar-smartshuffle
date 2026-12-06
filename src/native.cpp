@@ -252,6 +252,8 @@ public:
     std::string personalError;
     std::future<void> personalWrite;
     Clock::time_point personalCheckpoint=Clock::now(),personalRetryAfter=Clock::time_point::min();
+    bool storeDirty=false;
+    Clock::time_point storeDirtySince=Clock::now(),storeRetryAfter=Clock::time_point::min();
 
     bool enabled=true,scanPaused=false,changed=true,dirty=false,quitting=false,inside=false;
     bool sigFavorites=true,sigListening=true;
@@ -365,7 +367,7 @@ public:
         if(source.empty())select_fallback_source();else refresh();
         metadb_handle_ptr h;if(playback_control::get()->get_now_playing(h)){on_playback_new_track(h);accountingPaused=playback_control::get()->is_paused();}
 
-        native_ss::set_layout_reset_handler([this]{++uiLayoutReset;save();changed=true;publish();});
+        native_ss::set_layout_reset_handler([this]{++uiLayoutReset;save(true);changed=true;publish();});
         native_ss::set_personal_library_handler([this](bool){changed=true;publish();});
         native_ss::set_listening_stats_handler([this](bool value){
             accrue();close_personal("stopped");personalAwaitingStart=false;
@@ -713,14 +715,30 @@ public:
         try{
             const auto path=root/L"store.json";
             if(strict){
+                storeDirty=false;
                 asyncWriter.flush(path);
                 writejson(path,store_document());
                 asyncWriter.clear_error(path);
             }else{
-                auto payload=store_document().dump(-1,' ',false,json::error_handler_t::replace);
-                asyncWriter.enqueue(path,std::move(payload));
+                if(!storeDirty)storeDirtySince=Clock::now();
+                storeDirty=true;
             }
         }catch(const std::exception& e){error=e.what();changed=true;if(strict)throw;}
+    }
+    void pump_store_save(Clock::time_point now){
+        if(profileBlocked||!storeReady)return;
+        const auto path=root/L"store.json";
+        if(!storeDirty&&!asyncWriter.last_error(path).empty()&&now>=storeRetryAfter){
+            storeDirty=true;
+            storeDirtySince=now-std::chrono::seconds(2);
+        }
+        if(!storeDirty||now-storeDirtySince<std::chrono::seconds(2))return;
+        storeDirty=false;
+        storeRetryAfter=now+std::chrono::seconds(2);
+        auto doc=store_document();
+        asyncWriter.enqueue_lazy(path,[doc=std::move(doc)]{
+            return doc.dump(-1,' ',false,json::error_handler_t::replace);
+        },true);
     }
     json dialog_state(){
         json j={{"component",SS_VERSION},{"revision",revision},{"preview_pending",previewDirty||previewWork.valid()},{"shuffle_strategy",shuffleStrategy},{"preference_signals",{{"favorites",sigFavorites},{"listening",sigListening}}},{"cooldown",ss::cooldown_size(tracks.size())},{"point",source.empty()?ss::Point{}:round().preference},{"update",updater->status()}};
@@ -1115,7 +1133,7 @@ public:
                 }else pm->set_playing_playlist(sourceIndex);
             }else pm->set_playing_playlist(sourceIndex);
         }
-        inside=false;pendingMode.reset();invalidate();if(smart)rebuild();
+        inside=false;pendingMode.reset();invalidate();save(true);if(smart)rebuild();
     }
     void apply_native_appearance(){
         if(edition!="full"||!themeChromeReady)return;
@@ -1673,7 +1691,7 @@ public:
             if(edition!="full")throw std::runtime_error("外观切换仅适用于完整主题版");
             auto mode=req.at("appearance").get<std::string>();
             if(mode!="light"&&mode!="dark")throw std::runtime_error("不支持的主题外观");
-            themeAppearance=mode;native_ss::set_settings_dark_mode(mode=="dark");apply_native_appearance();lyrics->set_light(mode=="light");darken_frame();save();response["appearance"]=mode;
+            themeAppearance=mode;native_ss::set_settings_dark_mode(mode=="dark");apply_native_appearance();lyrics->set_light(mode=="light");darken_frame();save(true);response["appearance"]=mode;
         }
         else if(op=="open"){++uiOpen;make_preview(req,true);}
         else if(op=="metadata"){
@@ -2533,6 +2551,7 @@ public:
         pump_clients();pump_preview();poll_library_duplicates();
         if(!transition_active())cleanup_temporary_playlists();
         save_personal();
+        pump_store_save(now);
         if(changed||now-lastPublish>std::chrono::seconds(2))publish();
     }
 };

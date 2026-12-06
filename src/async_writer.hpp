@@ -61,8 +61,24 @@ public:
             std::lock_guard lock(mutex_);
             const auto entry = paths_.try_emplace(path).first;
             auto& state = entry->second;
-            if (!state.queued) ready_.push_back(entry);
+            if (!state.queued && !state.producer) ready_.push_back(entry);
+            state.producer = {};
             state.queued = std::move(payload);
+            state.writeThrough = writeThrough;
+            ++state.generation;
+        }
+        workReady_.notify_one();
+    }
+
+    // Serializes on the background worker thread; superseded producers are dropped without running.
+    void enqueue_lazy(const std::filesystem::path& path, std::function<std::string()> producer, bool writeThrough = true) {
+        {
+            std::lock_guard lock(mutex_);
+            const auto entry = paths_.try_emplace(path).first;
+            auto& state = entry->second;
+            if (!state.queued && !state.producer) ready_.push_back(entry);
+            state.queued.reset();
+            state.producer = std::move(producer);
             state.writeThrough = writeThrough;
             ++state.generation;
         }
@@ -111,6 +127,7 @@ private:
     struct PathState {
         uint64_t generation = 0, finished = 0;
         std::optional<std::string> queued;
+        std::function<std::string()> producer;
         bool writeThrough = true;
         std::string error;
     };
@@ -125,17 +142,20 @@ private:
 
             auto& [path, state] = *ready_.front();
             ready_.pop_front();
-            auto payload = std::move(*state.queued);
+            std::optional<std::string> payload = std::move(state.queued);
+            auto producer = std::move(state.producer);
             const bool writeThrough = state.writeThrough;
             state.queued.reset();
+            state.producer = {};
             const auto generation = state.generation;
             writing_ = true;
             lock.unlock();
 
             std::string error;
             try {
-                if (write_) write_(path, payload);
-                else write_atomic_bytes(path, payload, writeThrough);
+                const std::string bytes = producer ? producer() : std::move(*payload);
+                if (write_) write_(path, bytes);
+                else write_atomic_bytes(path, bytes, writeThrough);
             }
             catch (const std::exception& e) { error = e.what(); }
             catch (...) { error = "后台文件写入失败"; }
