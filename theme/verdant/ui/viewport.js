@@ -42,7 +42,10 @@ function ssTranslatedGraphics(target,x,y){
    the view on every frame; content/appearance paints invalidate the row cache. */
 var ssRowRasters=Object.create(null),ssRowRasterCount=0;
 function ssDisposeRowRaster(entry){if(entry&&entry.image&&typeof entry.image.Dispose==='function')entry.image.Dispose();}
-function ssInvalidateRowRasters(){for(var key in ssRowRasters)ssDisposeRowRaster(ssRowRasters[key]);ssRowRasters=Object.create(null);ssRowRasterCount=0;}
+function ssInvalidateRowRasters(prefix){
+  if(!prefix){for(var key in ssRowRasters)ssDisposeRowRaster(ssRowRasters[key]);ssRowRasters=Object.create(null);ssRowRasterCount=0;return;}
+  for(var k in ssRowRasters)if(k.indexOf(prefix)===0){ssDisposeRowRaster(ssRowRasters[k]);delete ssRowRasters[k];ssRowRasterCount--;}
+}
 function ssDrawCachedRow(parent,key,x,y,w,h,draw,enabled){
   if(enabled===false||!ssQuietRows||(typeof ssResizing!=='undefined'&&ssResizing)){draw(parent);return;}
   x=Math.round(x);y=Math.round(y);

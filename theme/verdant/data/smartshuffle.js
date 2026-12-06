@@ -4,8 +4,25 @@ var SS_ROOT=fb.ProfilePath+'smartshuffle\\', ssState=null, ssFlight=null, ssOut=
 var ssSession=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2), ssPollTimer=null;
 var ssModal=false, ssDraft={x:0,y:0}, ssDraftTimer=null, ssDragging=false, ssSeenOpen=0;
 var ssOwnOpen={}, ssApplyId='', ssMessage='', ssError='', ssLastJSON='', ssOpenDraftPending=false;
-var ssStarted=false,ssStarting=false;
+var ssStarted=false,ssStarting=false,ssPrevSigs=null;
 var ssDraftDue=0;
+function ssStateSignatures(s){
+  var p=s.personal||{};
+  return {
+    queue:JSON.stringify([s.enabled,s.shuffle_strategy,s.source,s.source_name,s.round,s.remaining_count,s.remaining_truncated,s.native_order,s.order_name,s.now_id,s.point,s.remaining,s.queue,s.native_next,s.native_next_count,s.radio,s.smart_collection,s.return_source,s.resume]),
+    scan:JSON.stringify(s.scan||null),
+    personalMeta:JSON.stringify([p.enabled,p.history_enabled,p.revision,p.error]),
+    personalNow:JSON.stringify([p.now_favorite,p.now_later,p.resume_favorite,p.resume_later]),
+    personalProgress:JSON.stringify(p.current||null),
+    playlists:JSON.stringify(s.playlists||null),
+    update:JSON.stringify(s.update||null),
+    metadata:JSON.stringify(s.metadata||null),
+    theme:JSON.stringify([s.theme&&s.theme.appearance,s.ui_layout_reset,s.mini_player]),
+    settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.preference_signals]),
+    error:JSON.stringify([s.error||'',ssError||'',ssMessage||'']),
+    tagEdit:JSON.stringify(s.tag_edit||null)
+  };
+}
 function ssClamp(v){ v=Number(v); return isFinite(v)?Math.max(-1,Math.min(1,v)):0; }
 function ssPoint(p){ return {x:ssClamp(p&&p.x),y:ssClamp(p&&p.y)}; }
 function ssPointSame(a,b){ return !!a&&!!b&&Math.abs(a.x-b.x)<0.00001&&Math.abs(a.y-b.y)<0.00001; }
@@ -115,6 +132,7 @@ function ssAcceptState(s){
     if(!ssModal)ssError=ssMessage;
     if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
   }else if(done){ ssMessage=''; }
+  var wasModal=ssModal;
   if(done&&done.id===ssApplyId){
     ssApplyId='';
     if(!s.response||s.response.ok!==false){ ssModal=false; ssDragging=false; applyKeyMode(); }
@@ -123,17 +141,54 @@ function ssAcceptState(s){
   if(typeof ssAcceptDiscovery==='function')ssAcceptDiscovery(s);
   if(typeof ssAcceptCovers==='function')ssAcceptCovers(s);
   ssPump();
+  var prevSigs=previous.pid&&previous.pid===s.pid?ssPrevSigs:null;
+  var sigs=ssStateSignatures(s);
+  ssPrevSigs=sigs;
   if(done&&done.op==='lyrics_panel'&&typeof ssResizing!=='undefined'&&ssResizing&&!ssModal){
     repaintPanes();return;
   }
-  if(ssModal&&typeof ssRepaintPreference==='function')ssRepaintPreference();
-  else if(typeof view!=='undefined'&&view==='settings'&&typeof ssSettingsRepaint==='function'&&
-          !(typeof confirmDel!=='undefined'&&confirmDel)&&!(typeof ssPopup!=='undefined'&&ssPopup)&&
-          !(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)&&
-          ((done&&(done.op==='dsp_update'||done.op==='dsp_state'||done.op==='library_duplicates'||done.op==='backup_export'||done.op==='backup_import'||done.op==='open_shortcuts'))||
-           s.dsp!==previous.dsp||s.backup!==previous.backup||s.shortcuts!==previous.shortcuts)){
+  if(ssModal&&typeof ssRepaintPreference==='function'){ssRepaintPreference();return;}
+  if(wasModal&&!ssModal){repaintAll();return;}
+  var fullOverlay=(typeof fsMode!=='undefined'&&fsMode)||(typeof confirmDel!=='undefined'&&confirmDel)||
+    (typeof ssPopup!=='undefined'&&ssPopup)||(typeof ssTrackInfo!=='undefined'&&ssTrackInfo);
+  var fullOp=done&&['menu_open','recycle_prepare','recycle_apply','update_tags','update_cover','mini_player','theme_appearance','reset_layout'].indexOf(done.op)>=0;
+  if(!prevSigs||sigs.theme!==prevSigs.theme||sigs.tagEdit!==prevSigs.tagEdit||fullOverlay||fullOp){
+    repaintAll();return;
+  }
+  var curView=typeof view!=='undefined'?view:'';
+  var queueChanged=sigs.queue!==prevSigs.queue;
+  var scanChanged=sigs.scan!==prevSigs.scan;
+  var personalMetaChanged=sigs.personalMeta!==prevSigs.personalMeta;
+  var personalNowChanged=sigs.personalNow!==prevSigs.personalNow;
+  var personalProgressChanged=sigs.personalProgress!==prevSigs.personalProgress;
+  var playlistsChanged=sigs.playlists!==prevSigs.playlists;
+  var updateChanged=sigs.update!==prevSigs.update;
+  var metadataChanged=sigs.metadata!==prevSigs.metadata;
+  var settingsChanged=sigs.settings!==prevSigs.settings;
+  var errorChanged=sigs.error!==prevSigs.error;
+  var sourceChanged=s.source!==previous.source||s.source_name!==previous.source_name||s.enabled!==previous.enabled;
+  var personalToggleChanged=(!!(previous.personal&&previous.personal.enabled))!==(!!(s.personal&&s.personal.enabled));
+
+  if(curView==='settings'&&typeof ssSettingsRepaint==='function'&&
+     (scanChanged||updateChanged||settingsChanged||
+      (done&&['dsp_update','dsp_state','library_duplicates','backup_export','backup_import','open_shortcuts','update_check','update_config','update_install','scan_pause','scan_retry','personal_config','listening_stats_config','shuffle_strategy','preference_signals'].indexOf(done.op)>=0))){
     ssSettingsRepaint();
-  }else repaintAll();
+  }
+  var needMain=false,needMainScrollOnly=false;
+  if(playlistsChanged&&(curView==='home'||curView==='playlist'))needMain=true;
+  if(metadataChanged&&(curView==='artist'||curView==='album'||curView==='home'))needMain=true;
+  if(personalToggleChanged||(done&&['personal_list','personal_flags','personal_set','listening_stats','smart_collections','tracks_transfer','tracks_remove','track_reorder'].indexOf(done.op)>=0))needMain=true;
+  if(personalMetaChanged&&((typeof ssIsPersonal==='function'&&ssIsPersonal(curView))||curView==='stats'))needMain=true;
+  if(!needMain&&personalProgressChanged&&curView==='history'){needMain=true;needMainScrollOnly=true;}
+
+  var needQueue=queueChanged||(done&&['queue_add','queue_remove','queue_clear','queue_reorder','queue_page','queue_add_playlists','set_source','return_source','restart'].indexOf(done.op)>=0);
+  var needNav=playlistsChanged||sourceChanged||personalToggleChanged;
+  var needBar=queueChanged||personalNowChanged||errorChanged||(done&&done.op==='personal_set');
+
+  if(needMain&&typeof repaintMain==='function')repaintMain(needMainScrollOnly);
+  if(needQueue&&typeof repaintQueue==='function')repaintQueue(false);
+  if(needNav&&typeof repaintNavAll==='function')repaintNavAll();
+  if(needBar&&typeof repaintBar==='function')repaintBar();
 }
 function ssPoll(){
   try{
