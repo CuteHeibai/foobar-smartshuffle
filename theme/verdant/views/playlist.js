@@ -118,7 +118,7 @@ function drawPlEmpty(gr,r,top,bottom){
     y+=86;
   }
   tC(gr,'添加几首喜欢的歌吧',FONT.sect2,COL.text,r.x,y,r.w,40); y+=40;
-  if(sub){ tC(gr,'拖入音乐文件，或从电脑中选择。',FONT.meta,COL.text2,r.x,y,r.w,24); y+=24; }
+  if(sub){ tC(gr,'选择文件夹自动创建智能列表（新增歌曲自动同步），或拖入单个音乐文件。',FONT.meta,COL.text2,r.x,y,r.w,24); y+=24; }
   y+=24;
   // the pair hugs its labels and centres as a group, so widths stay balanced at any UISCALE
   var w1=pillW(gr,'选择文件'), w2=pillW(gr,'选择文件夹'), gap=12;

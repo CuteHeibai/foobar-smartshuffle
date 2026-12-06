@@ -17,10 +17,57 @@ function ssDuplicatePlaylist(pl){
     firstRow=firstRowT=0;view='playlist';repaintAll();
   }catch(e){}
 }
+function ssPlaylistIsAuto(pl){
+  if(pl<0)return false;
+  try{if(typeof plman.IsAutoPlaylist==='function'&&plman.IsAutoPlaylist(pl))return true;}catch(e){}
+  var info=typeof ssPlaylistInfo==='function'?ssPlaylistInfo(pl):null;
+  return !!(info&&info.autoplaylist);
+}
+function ssCreateSmartFolderPlaylist(pl){
+  var hasTarget=typeof pl==='number'&&pl>=0;
+  var info=hasTarget&&typeof ssPlaylistInfo==='function'?ssPlaylistInfo(pl):null;
+  if(typeof ssSend!=='function'||typeof ssState==='undefined'||!ssState||ssState.version!==1){
+    if(hasTarget){try{plman.ActivePlaylist=pl;armDupWatch(pl);fb.AddDirectory();}catch(e){}}
+    else{var np=createNewPlaylist();plman.ActivePlaylist=np;revealPlaylist(np);firstRow=firstRowT=0;view='playlist';repaintAll();}
+    return;
+  }
+  var args={browse:true};
+  if(hasTarget&&info&&info.guid)args.playlist_guid=info.guid;
+  var isConvert=!!args.playlist_guid;
+  ssSend('autoplaylist_folder',args,function(reply){
+    if(!reply||!reply.ok||reply.cancelled)return;
+    if(typeof reply.playlist==='number'&&reply.playlist>=0){
+      try{plman.ActivePlaylist=reply.playlist;}catch(e){}
+      if(typeof revealPlaylist==='function')revealPlaylist(reply.playlist);
+      firstRow=firstRowT=0;view='playlist';
+      if(typeof invalidateItems==='function')invalidateItems();
+      repaintAll();
+    }
+    if(typeof ssShowToast==='function'){
+      if(reply.warning)ssShowToast(String(reply.warning),'error');
+      else{
+        var prefix=isConvert?'已设为智能列表「':'已创建智能列表「';
+        var suffix=typeof reply.count==='number'?(' · '+reply.count+' 首'):'';
+        ssShowToast(prefix+(reply.name||'歌单')+'」'+suffix);
+      }
+    }
+  });
+}
+function ssOpenNewPlaylistMenu(x,y){
+  ssShowPopup([
+    {label:'新建文件夹智能列表…',primary:true,run:function(){ssCreateSmartFolderPlaylist();}},
+    {label:'新建手动歌单',run:function(){
+      var np=createNewPlaylist();plman.ActivePlaylist=np;
+      if(typeof revealPlaylist==='function')revealPlaylist(np);
+      firstRow=firstRowT=0;view='playlist';repaintAll();
+    }}
+  ],x,y,'',false,'context');
+}
 function openPlaylistMenu(pl,x,y){
   var items=[],name=plman.GetPlaylistName(pl),info=ssPlaylistInfo(pl);
   var guids=ssPickedPlaylistGuids(info);
   var isCurrentSource=!!(info&&typeof ssState!=='undefined'&&ssState&&ssState.source===info.guid);
+  var isAuto=ssPlaylistIsAuto(pl);
   if(info&&guids.length<=1){
     items.push({label:'播放此歌单',primary:true,icon:'play',run:function(){if(typeof playPlaylist==='function')playPlaylist(pl);else ssSend('set_source',{playlist_guid:info.guid,play:true});}});
     items.push({label:isCurrentSource?'当前已是后续播放来源':'设为后续播放来源（不打断当前曲）',disabled:isCurrentSource,checked:isCurrentSource,
@@ -33,7 +80,13 @@ function openPlaylistMenu(pl,x,y){
       ssSetRightPane('queue',true);
     }},{separator:true});
   function addToPlaylist(add){firstRow=firstRowT=0;view='playlist';repaintAll();add(pl);}
-  if(!plman.IsPlaylistLocked(pl))items.push({label:'添加文件…',run:function(){addToPlaylist(addFilesToPl);}},{label:'添加文件夹…',run:function(){addToPlaylist(addFolderToPl);}},{separator:true});
+  if(isAuto){
+    items.push({label:'更换同步文件夹…',run:function(){ssCreateSmartFolderPlaylist(pl);}},{separator:true});
+  }else if(!plman.IsPlaylistLocked(pl)){
+    items.push({label:'转为文件夹智能列表…',run:function(){ssCreateSmartFolderPlaylist(pl);}},
+      {label:'添加文件…',run:function(){addToPlaylist(addFilesToPl);}},
+      {label:'添加文件夹（静态导入）…',run:function(){addToPlaylist(addFolderStaticToPl);}},{separator:true});
+  }
   items.push({label:'重命名',run:function(){startRename(pl);}},
     {label:'复制为新歌单',run:function(){ssDuplicatePlaylist(pl);}},{separator:true},
     {label:'删除歌单…',danger:true,run:function(){confirmDel={pl:pl,name:name};repaintAll();}});
@@ -122,4 +175,13 @@ function createNewPlaylist(){ return plman.CreatePlaylist(plman.PlaylistCount, n
 // fb.AddFiles/AddDirectory take no arguments and always target the ACTIVE playlist, so point it
 // at the destination first. The insert is async; on_playlist_items_added repaints.
 function addFilesToPl(i){ if(i<0 || plman.IsPlaylistLocked(i)) return; plman.ActivePlaylist=i; armDupWatch(i); fb.AddFiles(); }
-function addFolderToPl(i){ if(i<0 || plman.IsPlaylistLocked(i)) return; plman.ActivePlaylist=i; armDupWatch(i); fb.AddDirectory(); }
+function addFolderStaticToPl(i){ if(i<0 || plman.IsPlaylistLocked(i)) return; plman.ActivePlaylist=i; armDupWatch(i); fb.AddDirectory(); }
+function addFolderToPl(i){
+  if(i<0 || plman.IsPlaylistLocked(i)) return;
+  var info=typeof ssPlaylistInfo==='function'?ssPlaylistInfo(i):null;
+  if(typeof ssState!=='undefined'&&ssState&&ssState.version===1&&info&&info.guid){
+    ssCreateSmartFolderPlaylist(i);
+    return;
+  }
+  addFolderStaticToPl(i);
+}

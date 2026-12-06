@@ -21,6 +21,7 @@
 #include "mini_player.hpp"
 #include "async_writer.hpp"
 #include "hotkeys.hpp"
+#include "autoplaylist_folder.hpp"
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -815,7 +816,7 @@ public:
         }
         j["ui_layout_reset"]=uiLayoutReset;j["preview_pending"]=previewDirty||previewWork.valid();j["seek_pending"]=pendingSeek.has_value();j["resume"]=resumeReady?lastTrack:json(nullptr);j["now_id"]=nowId;j["queue"]=json::array();
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
-        j["playlists"]=json::array();for(size_t i=0;i<pm->get_playlist_count();++i){pfc::string8 name;pm->playlist_get_name(i,name);j["playlists"].push_back({{"index",i},{"guid",guidstr(playlist_manager_v5::get()->playlist_get_guid(i))},{"name",name.c_str()},{"writable",playlist_writable(i)},{"reorderable",playlist_reorderable(i)}});}
+        j["playlists"]=json::array();for(size_t i=0;i<pm->get_playlist_count();++i){pfc::string8 name;pm->playlist_get_name(i,name);j["playlists"].push_back({{"index",i},{"guid",guidstr(playlist_manager_v5::get()->playlist_get_guid(i))},{"name",name.c_str()},{"writable",playlist_writable(i)},{"reorderable",playlist_reorderable(i)},{"autoplaylist",autoplaylist_manager::get()->is_client_present(i)}});}
         bool bridgeUsed=false;for(auto& v:q)if(!owned_queue(v,bridgeUsed))j["queue"].push_back(track_json(idof(v.m_handle)));
         j["native_next"]=json::array();size_t nativeNextTotal=0;
         if(!enabled){
@@ -1891,6 +1892,86 @@ public:
         }
         else if(op=="open_shortcuts"||op=="keyboard_shortcuts"){
             ui_control::get()->show_preferences(preferences_page::guid_keyboard_shortcuts);
+        }
+        else if(op=="autoplaylist_folder"){
+            namespace af=native_ss::autoplaylist_folder;
+            DialogGuard guard(dispatchBusy);
+            fs::path folder=wide(req.value("path",std::string{}));
+            if(req.value("browse",false)||folder.empty()){
+                auto picked=af::pick_folder_dialog(core_api::get_main_window());
+                if(!picked){response["cancelled"]=true;return;}
+                folder=*picked;
+            }
+            folder=af::normalize_folder_path(folder);
+            if(!folder.is_absolute()||!fs::is_directory(folder))throw std::runtime_error("所选文件夹不存在");
+            const std::string query=af::build_folder_query(folder);
+            if(query.empty())throw std::runtime_error("无法生成智能列表规则");
+            const std::string sort=req.value("sort",std::string(af::kDefaultSort));
+            auto pm=playlist_manager_v5::get();
+            auto apm=autoplaylist_manager::get();
+            auto unique_name=[&](std::string base,size_t skipIdx){
+                if(base.empty()||base==Managed||base=="__verdant_np__"||base==Library||base==Artist||base==Album||base==Radio||base==SmartCollection)
+                    base="智能歌单";
+                auto exists=[&](const std::string& candidate){
+                    for(size_t i=0;i<pm->get_playlist_count();++i){
+                        if(i==skipIdx)continue;
+                        pfc::string8 nm;pm->playlist_get_name(i,nm);
+                        if(candidate==nm.c_str())return true;
+                    }
+                    return false;
+                };
+                if(!exists(base))return base;
+                for(int k=2;k<1000;++k){
+                    auto cand=base+" "+std::to_string(k);
+                    if(!exists(cand))return cand;
+                }
+                return base;
+            };
+            size_t pi=~size_t(0);
+            bool created=false;
+            if(req.contains("playlist_guid")&&req["playlist_guid"].is_string()&&!req["playlist_guid"].get_ref<const std::string&>().empty()){
+                pi=edit_playlist_guid(req["playlist_guid"].get<std::string>());
+                pfc::string8 curName;pm->playlist_get_name(pi,curName);
+                std::string curStr=curName.c_str();
+                if(req.contains("name")&&req["name"].is_string()&&!req["name"].get_ref<const std::string&>().empty()){
+                    auto renamed=unique_name(req["name"].get<std::string>(),pi);
+                    pm->playlist_rename(pi,renamed.c_str(),renamed.size());
+                }else if(curStr.rfind("新建歌单",0)==0){
+                    auto renamed=unique_name(af::folder_display_name(folder),pi);
+                    pm->playlist_rename(pi,renamed.c_str(),renamed.size());
+                }
+                if(apm->is_client_present(pi))apm->remove_client(pi);
+            }else{
+                std::string desired=req.value("name",std::string{});
+                if(desired.empty())desired=af::folder_display_name(folder);
+                desired=unique_name(std::move(desired),~size_t(0));
+                pi=pm->create_playlist(desired.c_str(),desired.size(),pm->get_playlist_count());
+                created=true;
+            }
+            try{
+                apm->add_client_simple(query.c_str(),sort.c_str(),pi,0);
+            }catch(const std::exception& e){
+                if(created)pm->remove_playlist(pi);
+                throw std::runtime_error(std::string("创建智能列表失败：")+e.what());
+            }
+            pm->set_active_playlist(pi);
+            pfc::string8 finalName;pm->playlist_get_name(pi,finalName);
+            const auto roots=af::read_library_roots(root.parent_path());
+            const bool inLibrary=af::is_folder_in_roots(folder,roots);
+            const size_t count=pm->playlist_get_item_count(pi);
+            std::string warning;
+            if(!inLibrary&&count==0){
+                warning="该文件夹尚未加入音乐库监控目录，请在「设置 → 高级 → 音乐库监控目录」添加后自动同步";
+            }
+            response["playlist"]=pi;
+            response["guid"]=guidstr(pm->playlist_get_guid(pi));
+            response["name"]=finalName.c_str();
+            response["path"]=af::wide_to_utf8(folder.wstring());
+            response["query"]=query;
+            response["count"]=count;
+            response["in_library"]=inLibrary;
+            response["warning"]=warning;
+            changed=true;
         }
         else if(op=="global_hotkeys"){
             auto next=hotkeyConfig;

@@ -613,3 +613,49 @@ test('global hotkeys settings UI supports toggle, rebinding to Ctrl+L, clearing,
     host.publish({ hotkey_notice: { seq: 1, action: 'favorite', message: '已收藏', level: 'info' } });
     assert.ok(!host.labelBox(/^已收藏$/));
 });
+
+test('new playlist and folder actions default to smart folder autoplaylist with long-dialog guard and context conversion', () => {
+    const host = createHost({
+        track,
+        state: {
+            playlists: [
+                { index: 0, guid: '{AVE-GUID}', name: 'Ave Mujica', writable: true, reorderable: true, autoplaylist: false }
+            ]
+        }
+    });
+    const c = host.context;
+    host.paint();
+    assert.ok(c.HB_ADDPL, 'sidebar new playlist button exists');
+
+    // Clicking 新建歌单 defaults to creating a folder autoplaylist via bridge
+    const fromNew = host.writes.length;
+    host.click((c.HB_ADDPL.x0 + c.HB_ADDPL.x1) / 2, (c.HB_ADDPL.y0 + c.HB_ADDPL.y1) / 2);
+    const req = host.request('autoplaylist_folder', fromNew);
+    assert.equal(req.browse, true);
+    assert.equal(req.playlist_guid, undefined);
+
+    // Folder picker open for 8s must not trigger bridge timeout error
+    host.advance(8000);
+    assert.equal(c.ssError, '', 'folder picker dialog must not trigger 6s bridge timeout');
+
+    // Reply switches to playlist view and shows toast
+    host.reply(req, { ok: true, playlist: 0, guid: '{AVE-GUID}', name: 'Ave Mujica', count: 8, in_library: true, warning: '' });
+    assert.equal(c.view, 'playlist');
+    host.expectLine(/已创建智能列表「Ave Mujica」/);
+
+    // Right-click static playlist menu exposes 转为文件夹智能列表…
+    const shownMenus = [];
+    const origShowPopup = c.ssShowPopup;
+    c.ssShowPopup = (items, ...rest) => { shownMenus.push(items); return origShowPopup(items, ...rest); };
+    c.openPlaylistMenu(0, 100, 100);
+    const convertItem = shownMenus.at(-1).find(it => it && /转为文件夹智能列表/.test(it.label));
+    assert.ok(convertItem, 'static playlist context menu includes 转为文件夹智能列表…');
+
+    const fromConvert = host.writes.length;
+    convertItem.run();
+    const convReq = host.request('autoplaylist_folder', fromConvert);
+    assert.equal(convReq.browse, true);
+    assert.equal(convReq.playlist_guid, '{AVE-GUID}');
+    host.reply(convReq, { ok: true, playlist: 0, guid: '{AVE-GUID}', name: 'Ave Mujica', count: 8, in_library: true, warning: '' });
+    host.expectLine(/已设为智能列表「Ave Mujica」/);
+});

@@ -506,6 +506,7 @@ function on_mouse_rbtn_up(x,y){
   for(i=0;i<HB_CARD.length;i++)if(HB_CARD[i].kind==='artist'&&inRect(x,y,HB_CARD[i])){ssArtistMenu(HB_CARD[i].id,x,y);ssSetContextTargets([HB_CARD[i]]);return true;}
   for(i=0;i<HB_Q.length;i++)if(inRect(x,y,HB_Q[i])&&HB_Q[i].track_id){ssOpenQueueMenu(HB_Q[i],x,y);return true;}
   for(i=0;i<HB_PL.length;i++){ if(inRect(x,y,HB_PL[i])){ openPlaylistMenu(HB_PL[i].i,x,y); return true; } }
+  if(HB_ADDPL && inRect(x,y,HB_ADDPL) && typeof ssOpenNewPlaylistMenu==='function'){ ssOpenNewPlaylistMenu(x,y); return true; }
   for(i=0;i<HB_CARD.length;i++){ if(inRect(x,y,HB_CARD[i]) && HB_CARD[i].kind==='pl'){ openPlaylistMenu(HB_CARD[i].id,x,y); return true; } }
   if(typeof HB_BAR_TRACK!=='undefined'&&HB_BAR_TRACK&&inRect(x,y,HB_BAR_TRACK)&&typeof ssOpenNowPlayingMenu==='function')return ssOpenNowPlayingMenu(x,y);
   return false;   // elsewhere: let JSplitter's own panel menu through (Reload / Configure / Properties)
@@ -756,7 +757,12 @@ function ssActivateLibraryAt(x,y){
   if(HB_ALBUM_BACK&&inRect(x,y,HB_ALBUM_BACK)){ssBackFromAlbum();repaintAll();return true;}
   if(HB_ALLSONGS && inRect(x,y,HB_ALLSONGS)){ if(view!=='songs'){ view='songs'; songsScroll=songsScrollT=0; } if(songsGroup==='artist')setSongsGroup('none'); repaintAll(); return true; }
   if(typeof HB_PERSONAL!=='undefined'&&(t=hit(HB_PERSONAL,x,y))){ssOpenPersonal(t.kind);return true;}
-  if(HB_ADDPL && inRect(x,y,HB_ADDPL)){ var np=createNewPlaylist(); plman.ActivePlaylist=np; revealPlaylist(np); firstRow=firstRowT=0; view='playlist'; repaintAll(); return true; }
+  if(HB_ADDPL && inRect(x,y,HB_ADDPL)){
+    if(typeof ssCreateSmartFolderPlaylist==='function'&&typeof ssState!=='undefined'&&ssState&&ssState.version===1){
+      ssCreateSmartFolderPlaylist();return true;
+    }
+    var np=createNewPlaylist(); plman.ActivePlaylist=np; revealPlaylist(np); firstRow=firstRowT=0; view='playlist'; repaintAll(); return true;
+  }
   if(HB_PLADD_FILES && inRect(x,y,HB_PLADD_FILES)){ addFilesToPl(plman.ActivePlaylist); return true; }
   if(HB_PLADD_FOLDER && inRect(x,y,HB_PLADD_FOLDER)){ addFolderToPl(plman.ActivePlaylist); return true; }
   if((t=hit(HB_CARD,x,y))){

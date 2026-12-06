@@ -16,9 +16,9 @@ if($TestsOnly){
         if($LASTEXITCODE){throw "Update tests failed ($LASTEXITCODE)"}
         & cmd.exe /d /c "`"$envBat`" >nul && cl /nologo /std:c++20 /EHsc /MD /O2 /utf-8 /I vendor /I src tests\personal_store_tests.cpp /Fe:build\personal_store_tests.exe /Fo:build\personal-store-tests.obj && build\personal_store_tests.exe"
         if($LASTEXITCODE){throw "Personal library tests failed ($LASTEXITCODE)"}
-        foreach($suite in 'stats_analytics_tests.cpp','tag_cover_tests.cpp','dsp_backup_tests.cpp','mini_player_tests.cpp','hotkeys_tests.cpp'){
+        foreach($suite in 'stats_analytics_tests.cpp','tag_cover_tests.cpp','dsp_backup_tests.cpp','mini_player_tests.cpp','hotkeys_tests.cpp','autoplaylist_folder_tests.cpp'){
             $name=[IO.Path]::GetFileNameWithoutExtension($suite)
-            $libs=if($name -eq 'dsp_backup_tests'){'bcrypt.lib'}elseif($name -eq 'hotkeys_tests'){'user32.lib'}else{''}
+            $libs=if($name -eq 'dsp_backup_tests'){'bcrypt.lib'}elseif($name -eq 'hotkeys_tests'){'user32.lib'}elseif($name -eq 'autoplaylist_folder_tests'){'ole32.lib'}else{''}
             & cmd.exe /d /c "`"$envBat`" >nul && cl /nologo /std:c++20 /EHsc /MD /O2 /utf-8 /DNOMINMAX /I vendor /I src tests\$suite $libs /Fe:build\$name.exe /Fo:build\$name.obj && build\$name.exe"
             if($LASTEXITCODE){throw "$name failed ($LASTEXITCODE)"}
         }

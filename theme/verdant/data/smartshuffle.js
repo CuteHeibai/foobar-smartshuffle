@@ -176,7 +176,7 @@ function ssAcceptState(s){
   if(wasModal&&!ssModal){repaintAll();return;}
   var fullOverlay=(typeof fsMode!=='undefined'&&fsMode)||(typeof confirmDel!=='undefined'&&confirmDel)||
     (typeof ssPopup!=='undefined'&&ssPopup)||(typeof ssTrackInfo!=='undefined'&&ssTrackInfo);
-  var fullOp=done&&['menu_open','recycle_prepare','recycle_apply','update_tags','update_cover','mini_player','theme_appearance','reset_layout'].indexOf(done.op)>=0;
+  var fullOp=done&&['menu_open','recycle_prepare','recycle_apply','update_tags','update_cover','mini_player','theme_appearance','reset_layout','autoplaylist_folder'].indexOf(done.op)>=0;
   if(!prevSigs||sigs.theme!==prevSigs.theme||sigs.tagEdit!==prevSigs.tagEdit||fullOverlay||fullOp){
     repaintAll();return;
   }
@@ -222,7 +222,7 @@ function ssPoll(){
     if(raw!==ssLastJSON){ var s=JSON.parse(raw); if(s&&s.version===1){ ssLastJSON=raw; ssAcceptState(s); } }
   }catch(e){ /* Atomic replacement/first startup: retain the last complete state. */ }
   var choosingFile=ssFlight&&ssFlight.browse&&
-    (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover');
+    (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover'||ssFlight.op==='autoplaylist_folder');
   var nativePending=ssFlight&&ssFlight.id&&ssState&&ssState.pending_request_id===ssFlight.id;
   if(ssFlight&&!choosingFile&&!nativePending&&Date.now()-ssFlight.sentAt>6000){
     var msg='组件尚未回应。请确认智能随机组件已加载，再重新打开播放器。';
