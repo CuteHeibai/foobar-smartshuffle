@@ -6,6 +6,7 @@
 #include <thread>
 #include <condition_variable>
 #include <set>
+#include <unordered_set>
 #include "json.hpp"
 
 namespace native_ss {
@@ -30,7 +31,7 @@ private:
     std::condition_variable cv;
     std::deque<ScanJob> jobs;
     std::vector<ScanResult> finished;
-    std::set<std::string> activeFingerprints;
+    std::unordered_set<std::string> activeFingerprints, queuedFingerprints, finishedFingerprints;
     bool stopping=false,paused=false;
     pfc::event stopEvent;
     std::vector<std::thread> workers;

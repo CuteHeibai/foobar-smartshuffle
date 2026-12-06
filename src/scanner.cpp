@@ -74,18 +74,20 @@ void Scanner::pause(bool value) {
 void Scanner::enqueue(ScanJob j,bool priority){
     {
         std::lock_guard lock(mutex);
-        if (stopping || activeFingerprints.contains(j.fingerprint) ||
-            std::any_of(finished.begin(),finished.end(),[&](const ScanResult& r){return r.fingerprint==j.fingerprint;}))
+        if (stopping || activeFingerprints.contains(j.fingerprint) || finishedFingerprints.contains(j.fingerprint))
             return;
-        const auto queued = std::find_if(jobs.begin(),jobs.end(),[&](const ScanJob& job){return job.fingerprint==j.fingerprint;});
-        if (queued != jobs.end()) {
-            if (priority && queued != jobs.begin()) {
-                auto promoted = std::move(*queued);
-                jobs.erase(queued);
-                jobs.push_front(std::move(promoted));
+        if (queuedFingerprints.contains(j.fingerprint)) {
+            if (priority && !jobs.empty() && jobs.front().fingerprint != j.fingerprint) {
+                const auto queued = std::find_if(jobs.begin(),jobs.end(),[&](const ScanJob& job){return job.fingerprint==j.fingerprint;});
+                if (queued != jobs.end() && queued != jobs.begin()) {
+                    auto promoted = std::move(*queued);
+                    jobs.erase(queued);
+                    jobs.push_front(std::move(promoted));
+                }
             }
             return;
         }
+        queuedFingerprints.insert(j.fingerprint);
         if (priority) jobs.push_front(std::move(j));
         else jobs.push_back(std::move(j));
     }
@@ -93,7 +95,7 @@ void Scanner::enqueue(ScanJob j,bool priority){
 }
 size_t Scanner::pending(){std::lock_guard lock(mutex);return jobs.size()+activeFingerprints.size();}
 std::string Scanner::current(){std::lock_guard lock(mutex);return activeFingerprints.empty()?std::string{}:*activeFingerprints.begin();}
-std::vector<ScanResult> Scanner::results(){std::lock_guard lock(mutex);std::vector<ScanResult> ret;ret.swap(finished);return ret;}
+std::vector<ScanResult> Scanner::results(){std::lock_guard lock(mutex);std::vector<ScanResult> ret;ret.swap(finished);finishedFingerprints.clear();return ret;}
 void Scanner::run(size_t workerIndex){
     const auto com = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
@@ -106,13 +108,17 @@ void Scanner::run(size_t workerIndex){
             if (stopping) break;
             job=std::move(jobs.front());
             jobs.pop_front();
+            queuedFingerprints.erase(job.fingerprint);
             activeFingerprints.insert(job.fingerprint);
         }
         auto result=analyze(job,workerIndex,abort);
         {
             std::lock_guard lock(mutex);
             activeFingerprints.erase(job.fingerprint);
-            if (!stopping || result.error.empty()) finished.push_back(std::move(result));
+            if (!stopping || result.error.empty()) {
+                finishedFingerprints.insert(result.fingerprint);
+                finished.push_back(std::move(result));
+            }
         }
     }
     if (SUCCEEDED(com)) CoUninitialize();

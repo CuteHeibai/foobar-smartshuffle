@@ -254,6 +254,9 @@ public:
     Clock::time_point personalCheckpoint=Clock::now(),personalRetryAfter=Clock::time_point::min();
     bool storeDirty=false;
     Clock::time_point storeDirtySince=Clock::now(),storeRetryAfter=Clock::time_point::min();
+    HANDLE rootWatch=INVALID_HANDLE_VALUE,commandsWatch=INVALID_HANDLE_VALUE;
+    uint64_t lastRequestSize=~uint64_t(0),lastRequestMtime=~uint64_t(0);
+    Clock::time_point lastRequestFallback=Clock::now(),lastClientsFallback=Clock::now();
 
     bool enabled=true,scanPaused=false,changed=true,dirty=false,quitting=false,inside=false;
     bool sigFavorites=true,sigListening=true;
@@ -336,7 +339,12 @@ public:
     double listened=0,duration=0;
     Clock::time_point clock=Clock::now(),lastScan=Clock::now()-std::chrono::seconds(30),lastPublish=Clock::now();
     Engine():play_callback_impl_base(flag_on_playback_starting|flag_on_playback_new_track|flag_on_playback_stop|flag_on_playback_seek|flag_on_playback_pause),playlist_callback_impl_base(playlist_callback::flag_on_items_added|playlist_callback::flag_on_items_removed|playlist_callback::flag_on_items_reordered|playlist_callback::flag_on_playlist_renamed|playlist_callback::flag_on_playlists_removed|playlist_callback::flag_on_playback_order_changed){
-        root=local_path(core_api::get_profile_path())/L"smartshuffle";fs::create_directories(root);
+        root=local_path(core_api::get_profile_path())/L"smartshuffle";
+        fs::create_directories(root);
+        fs::create_directories(root/L"commands");
+        fs::create_directories(root/L"replies");
+        rootWatch=FindFirstChangeNotificationW(root.c_str(),FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_SIZE);
+        commandsWatch=FindFirstChangeNotificationW((root/L"commands").c_str(),FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE);
         // A failed rollback aborts construction before any profile writes are queued.
         native_ss::backup::recover_interrupted_restore(root);
         try{if(fs::exists(root/L"store.json"))load_store(readjson(root/L"store.json",true));}
@@ -399,6 +407,8 @@ public:
         catch(const std::exception& e){console::print(e.what());}
         scanner.reset();
         asyncWriter.flush_all();
+        if(rootWatch!=INVALID_HANDLE_VALUE){FindCloseChangeNotification(rootWatch);rootWatch=INVALID_HANDLE_VALUE;}
+        if(commandsWatch!=INVALID_HANDLE_VALUE){FindCloseChangeNotification(commandsWatch);commandsWatch=INVALID_HANDLE_VALUE;}
         try{save(true);}
         catch(const std::exception& e){console::print(e.what());}
     }
@@ -883,12 +893,45 @@ public:
             }
         }
     }
-    void pump_clients(){
+    static bool watch_signaled(HANDLE& handle){
+        if(handle==INVALID_HANDLE_VALUE)return false;
+        if(WaitForSingleObject(handle,0)!=WAIT_OBJECT_0)return false;
+        while(WaitForSingleObject(handle,0)==WAIT_OBJECT_0){
+            if(!FindNextChangeNotification(handle)){
+                FindCloseChangeNotification(handle);
+                handle=INVALID_HANDLE_VALUE;
+                break;
+            }
+        }
+        return true;
+    }
+    void poll_theme_request(Clock::time_point now){
+        const bool signaled=watch_signaled(rootWatch);
+        const bool fallbackDue=(rootWatch==INVALID_HANDLE_VALUE)||(now-lastRequestFallback>=std::chrono::milliseconds(500));
+        if(!signaled&&!fallbackDue)return;
+        lastRequestFallback=now;
+        const auto reqPath=root/L"request.json";
+        uint64_t sz=0,mt=0;
+        if(!stat_file(reqPath,sz,mt)){lastRequestSize=~uint64_t(0);lastRequestMtime=~uint64_t(0);return;}
+        if(sz==lastRequestSize&&mt==lastRequestMtime)return;
+        try{
+            auto req=readjson(reqPath);
+            lastRequestSize=sz;lastRequestMtime=mt;
+            if(req.is_object()&&req.contains("id")&&req["id"].is_string())dispatch_theme(req);
+        }catch(...){/* A concurrent request write is retried on the next tick. */}
+    }
+    void pump_clients(Clock::time_point now){
         // Independent command files keep CLI clients from overwriting the theme's
         // single-flight request or losing a response to a subsequent UI refresh.
+        const bool signaled=watch_signaled(commandsWatch);
+        const bool fallbackDue=(commandsWatch==INVALID_HANDLE_VALUE&&now-lastClientsFallback>=std::chrono::milliseconds(200))||
+            (now-lastClientsFallback>=std::chrono::milliseconds(1000));
+        if(!signaled&&!fallbackDue&&readyReplies.empty())return;
+        lastClientsFallback=now;
         auto commands=root/L"commands",replies=root/L"replies";
-        fs::create_directories(commands);fs::create_directories(replies);
-        for(const auto& entry:fs::directory_iterator(commands)){
+        std::error_code ec;
+        for(fs::directory_iterator it(commands,ec),end;!ec&&it!=end;it.increment(ec)){
+            const auto& entry=*it;
             if(entry.path().extension()!=L".json")continue;
             auto id=narrow(entry.path().stem().wstring());
             if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos)continue;
@@ -907,7 +950,7 @@ public:
                 if(!pending_reply(target))readyReplies.emplace(reply,std::move(result));
                 changed=true;
             }
-            fs::remove(entry.path());
+            fs::remove(entry.path(),ec);
         }
         flush_command_replies();
     }
@@ -1877,7 +1920,7 @@ public:
             }
             response["preference_signals"]={{"favorites",sigFavorites},{"listening",sigListening}};
         }
-        else if(op=="scan_pause"){scanPaused=req.value("paused",!scanPaused);scanner->pause(scanPaused);save();}
+        else if(op=="scan_pause"){scanPaused=req.value("paused",!scanPaused);scanner->pause(scanPaused);if(!scanPaused)lastScan=Clock::now()-std::chrono::seconds(30);save();}
         else if(op=="playlist_reorder"){
             auto pm=playlist_manager_v5::get();auto expected=req.at("expected").get<std::vector<std::string>>();
             if(expected.size()!=pm->get_playlist_count())throw std::runtime_error("歌单列表已变化");
@@ -2514,7 +2557,7 @@ public:
         collect_scan_results();
         const bool featuresDue=now-lastFeaturesFlush>=std::chrono::seconds(10);
         if(featuresDirty&&(scanner->pending()==0||featuresDue))enqueue_features(now);
-        if(now-lastScan>std::chrono::seconds(10)){
+        if(!scanPaused&&now-lastScan>std::chrono::seconds(10)){
             if(now-lastFeaturesFlush>=std::chrono::seconds(10)&&
                 !asyncWriter.last_error(root/L"features.json").empty())enqueue_features(now);
             const auto pending=scanner->pending();
@@ -2547,8 +2590,8 @@ public:
                 }
             }
         }}
-        try{auto req=readjson(root/L"request.json");if(req.is_object()&&req.contains("id")&&req["id"].is_string())dispatch_theme(req);}catch(...){/* A concurrent request write is retried on the next tick. */}
-        pump_clients();pump_preview();poll_library_duplicates();
+        poll_theme_request(now);
+        pump_clients(now);pump_preview();poll_library_duplicates();
         if(!transition_active())cleanup_temporary_playlists();
         save_personal();
         pump_store_save(now);
