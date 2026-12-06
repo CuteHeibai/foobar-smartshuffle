@@ -1,2 +1,2 @@
 #pragma once
-#define SS_VERSION "1.0.27"
+#define SS_VERSION "1.0.28"

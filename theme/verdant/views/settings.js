@@ -645,7 +645,7 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.27')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.28')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
