@@ -1,6 +1,6 @@
 ﻿/* Native personal library: bounded pages and revision-scoped visible membership. */
 var ssPersonal={kind:'',offset:0,limit:50,total:0,revision:-1,items:[],loading:false,error:'',request:''};
-var ssPersonalRevision=-1,ssPersonalRequests={},ssPersonalFlags=Object.create(null),ssPersonalFlagFlight='',ssPersonalFlagTimer=0,ssPersonalVisibleIDs=[];
+var ssPersonalRevision=-1,ssPersonalRequests={},ssPersonalFlags=Object.create(null),ssPersonalFlagRev=Object.create(null),ssPersonalFlagFlight='',ssPersonalFlagTimer=0,ssPersonalVisibleIDs=[];
 var ssPersonalPrefetchCache=null,ssPersonalPrefetchIDs=[],ssPersonalWantedIDs=[];
 var ssPersonalHandleSource=null,ssPersonalHandles=Object.create(null),ssPersonalPID=0,ssPersonalCurrent=null,ssPersonalWasEnabled=false;
 var HB_PERSONAL=[],HB_PERSONAL_ACTIONS=[],ssPersonalPressed=null,ssPersonalScroll=0,ssPersonalScrollT=0,SS_PERSONAL_MAX=0;
@@ -37,14 +37,23 @@ function ssPersonalPage(delta){
   ssPersonal.offset=offset;ssPersonalScroll=ssPersonalScrollT=0;ssPersonalReload(true);
 }
 var ssPersonalOptimistic=Object.create(null);
+function ssPersonalFlagStale(id){return !ssPersonalFlags[id]||ssPersonalFlagRev[id]!==ssPersonalRevision;}
+function ssPersonalHasOptimistic(id){
+  for(var k in ssPersonalOptimistic){
+    var snap=ssPersonalOptimistic[k];
+    if(!snap||!snap.entries)continue;
+    for(var i=0;i<snap.entries.length;i++)if(snap.entries[i].id===id)return true;
+  }
+  return false;
+}
 function ssPersonalRollback(reqId){
   var snap=ssPersonalOptimistic[reqId];
   if(!snap)return;
   delete ssPersonalOptimistic[reqId];
   for(var i=0;i<snap.entries.length;i++){
     var e=snap.entries[i];
-    if(e.had)ssPersonalFlags[e.id]=e.prev;
-    else delete ssPersonalFlags[e.id];
+    if(e.had){ssPersonalFlags[e.id]=e.prev;if(e.prevRev!==undefined)ssPersonalFlagRev[e.id]=e.prevRev;else delete ssPersonalFlagRev[e.id];}
+    else{delete ssPersonalFlags[e.id];delete ssPersonalFlagRev[e.id];}
   }
   if(ssState&&ssState.personal){
     if(snap.hadNow)ssState.personal[snap.nowKey]=snap.prevNow;
@@ -68,10 +77,11 @@ function ssPersonalSet(kind,tracks,value){
   var barTouched=false;
   for(var i=0;i<tracks.length;i++){
     var tid=tracks[i],had=!!ssPersonalFlags[tid],prev=had?{favorite:!!ssPersonalFlags[tid].favorite,later:!!ssPersonalFlags[tid].later}:null;
-    snap.entries.push({id:tid,had:had,prev:prev});
+    snap.entries.push({id:tid,had:had,prev:prev,prevRev:ssPersonalFlagRev[tid]});
     var next={favorite:prev?prev.favorite:false,later:prev?prev.later:false};
     next[field]=targetVal;
     ssPersonalFlags[tid]=next;
+    ssPersonalFlagRev[tid]=ssPersonalRevision;
     if(p&&nowId&&tid===nowId){snap.hadNow=true;snap.prevNow=!!p[nowKey];p[nowKey]=targetVal;barTouched=true;}
     if(p&&resId&&tid===resId){snap.hadResume=true;snap.prevResume=!!p[resumeKey];p[resumeKey]=targetVal;barTouched=true;}
   }
@@ -91,13 +101,13 @@ function ssPersonalVisible(ids,prefetch){
   if(arguments.length>1)ssPersonalPrefetchIDs=prefetch||[];
   ssPersonalVisibleIDs=ssPersonalIDs(ids).slice(0,256);
   ssPersonalWantedIDs=ssPersonalIDs(ssPersonalVisibleIDs.concat(ssPersonalPrefetchIDs)).slice(0,256);
-  if(!ssPersonalFlagTimer&&!ssPersonalFlagFlight&&ssPersonalWantedIDs.some(function(id){return !ssPersonalFlags[id];}))
+  if(!ssPersonalFlagTimer&&!ssPersonalFlagFlight&&ssPersonalWantedIDs.some(ssPersonalFlagStale))
     ssPersonalFlagTimer=window.SetTimeout(ssPersonalFetchFlags,40);
 }
 function ssPersonalFetchFlags(){
   ssPersonalFlagTimer=0;if(!ssPersonalEnabled()||ssPersonalFlagFlight)return;
   if((typeof ssMiniWaiting!=='undefined'&&ssMiniWaiting)||(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()))return;
-  var ids=ssPersonalWantedIDs.filter(function(id){return !ssPersonalFlags[id];});if(!ids.length)return;
+  var ids=ssPersonalWantedIDs.filter(ssPersonalFlagStale);if(!ids.length)return;
   var id=ssSend('personal_flags',{tracks:ids});ssPersonalFlagFlight=id;ssPersonalRequests[id]={flags:true,revision:ssPersonalRevision,tracks:ids};
 }
 function ssPersonalPrefetchIndex(row){return (row.personal||row.smart)?row.idx:row.songs?row.ti:row.displayIndex;}
@@ -128,7 +138,7 @@ function ssPersonalPrefetchRows(rows){
 function ssAcceptPersonal(done,s){
   if(!ssPersonalEnabled()){
     if(ssPersonalWasEnabled){
-    ssStopPersonal();ssPersonalRequests={};ssPersonalFlagFlight='';ssPersonalVisibleIDs=[];ssPersonalFlags=Object.create(null);ssPersonalCurrent=null;
+    ssStopPersonal();ssPersonalRequests={};ssPersonalFlagFlight='';ssPersonalVisibleIDs=[];ssPersonalFlags=Object.create(null);ssPersonalFlagRev=Object.create(null);ssPersonalCurrent=null;
     ssPersonal.request='';ssPersonal.loading=false;ssPersonalClear();HB_PERSONAL=[];HB_PERSONAL_ACTIONS=[];
     }
     ssPersonalWasEnabled=false;return;
@@ -136,8 +146,22 @@ function ssAcceptPersonal(done,s){
   ssPersonalWasEnabled=true;
   var summary=s.personal,revision=summary?Number(summary.revision):ssPersonalRevision;
   var restarted=!!(s.pid&&ssPersonalPID&&s.pid!==ssPersonalPID);if(s.pid)ssPersonalPID=s.pid;
+  var prevRevision=ssPersonalRevision;
+  var response=s.response||{};
   var changed=restarted||revision!==ssPersonalRevision;
-  if(changed){ssPersonalRevision=revision;ssPersonalFlags=Object.create(null);ssPersonalCurrent=null;ssPersonalPrefetchCache=null;}
+  var ownSetOk=!!(done&&done.op==='personal_set'&&response.ok!==false&&!restarted);
+  var singleStepOwnSet=ownSetOk&&(revision===prevRevision||revision===prevRevision+1);
+  if(changed){
+    ssPersonalRevision=revision;ssPersonalCurrent=null;
+    if(restarted||(done&&done.op==='backup_import'&&response.ok!==false)){
+      ssPersonalFlags=Object.create(null);ssPersonalFlagRev=Object.create(null);ssPersonalPrefetchCache=null;
+    }else if(singleStepOwnSet){
+      for(var fk in ssPersonalFlagRev)if(ssPersonalFlagRev[fk]===prevRevision)ssPersonalFlagRev[fk]=ssPersonalRevision;
+      if(ssPersonalPrefetchCache&&ssPersonalPrefetchCache.revision===prevRevision)ssPersonalPrefetchCache.revision=ssPersonalRevision;
+    }else{
+      ssPersonalPrefetchCache=null;
+    }
+  }
   if(summary&&Object.prototype.hasOwnProperty.call(summary,'current')){
     var incoming=summary.current&&summary.current.event_id!==undefined?summary.current:null,previous=ssPersonalCurrent;
     ssPersonalCurrent=null;
@@ -149,16 +173,22 @@ function ssAcceptPersonal(done,s){
       }
     }
   }
-  var request=done&&ssPersonalRequests[done.id],response=s.response||{},reload=false;
+  var request=done&&ssPersonalRequests[done.id],reload=false;
   if(request){
     delete ssPersonalRequests[done.id];
     if(request.flags){
       if(ssPersonalFlagFlight===done.id)ssPersonalFlagFlight='';
       if(request.revision===ssPersonalRevision&&!restarted){
         // A failed query is retried on the next revision, not every paint/mouse move.
-        for(var f=0;f<request.tracks.length;f++)ssPersonalFlags[request.tracks[f]]={favorite:false,later:false};
-        if(response.ok!==false)for(f=0;f<(response.personal_flags||[]).length;f++){
-          var flag=response.personal_flags[f];if(request.tracks.indexOf(flag.id)>=0)ssPersonalFlags[flag.id]={favorite:!!flag.favorite,later:!!flag.later};
+        var returned=Object.create(null);
+        if(response.ok!==false)for(var f=0;f<(response.personal_flags||[]).length;f++){
+          var flag=response.personal_flags[f];if(flag&&flag.id)returned[flag.id]={favorite:!!flag.favorite,later:!!flag.later};
+        }
+        for(f=0;f<request.tracks.length;f++){
+          var rtid=request.tracks[f];
+          if(ssPersonalHasOptimistic(rtid))continue;
+          ssPersonalFlags[rtid]=returned[rtid]||{favorite:false,later:false};
+          ssPersonalFlagRev[rtid]=ssPersonalRevision;
         }
       }
     }else if(done.id===ssPersonal.request){
@@ -175,7 +205,21 @@ function ssAcceptPersonal(done,s){
   }
   if(done&&done.op==='personal_set'){
     if(response.ok===false)ssPersonalRollback(done.id);
-    else{delete ssPersonalOptimistic[done.id];ssPersonalFlags=Object.create(null);ssPersonalPrefetchCache=null;reload=true;}
+    else{
+      delete ssPersonalOptimistic[done.id];
+      var setTracks=Array.isArray(done.tracks)?done.tracks:[],setField=done.kind==='later'?'later':'favorite';
+      for(var si=0;si<setTracks.length;si++){
+        var stid=setTracks[si];
+        if(!ssPersonalHasOptimistic(stid)){
+          if(!ssPersonalFlags[stid]&&typeof done.value==='boolean'){
+            var entry={favorite:false,later:false};entry[setField]=done.value;ssPersonalFlags[stid]=entry;
+          }
+          if(ssPersonalFlags[stid])ssPersonalFlagRev[stid]=ssPersonalRevision;
+        }
+      }
+      if(!singleStepOwnSet)ssPersonalPrefetchCache=null;
+      reload=true;
+    }
   }
   if((reload||(changed&&ssPersonal.revision!==ssPersonalRevision))&&ssIsPersonal(view))ssPersonalReload();
   if(view==='history'&&ssPersonal.kind==='history'&&ssPersonalCurrent){

@@ -205,9 +205,14 @@ test('visible flags are batched, cached by revision and stale responses are reje
   assert.equal(h.sent.length,1);assert.equal(h.sent[0].op,'personal_flags');assert.deepEqual(Array.from(h.sent[0].tracks).sort(),['a','b']);
   const req=h.sent[0];h.c.ssAcceptPersonal(req,{personal:{revision:1},response:{ok:true,personal_flags:[{id:'a',favorite:true,later:false},{id:'b',favorite:false,later:true}]}});
   assert.equal(h.c.ssPersonalFlag('a').favorite,true);h.c.ssPersonalVisible(['a','b']);h.tick();assert.equal(h.sent.length,1);
-  h.c.ssAcceptPersonal(null,{personal:{revision:2}});h.c.ssPersonalVisible(['a']);h.tick();const second=h.sent.at(-1);
-  h.c.ssAcceptPersonal(second,{personal:{revision:3},response:{ok:true,personal_flags:[{id:'a',favorite:true,later:true}]}});
-  assert.equal(h.c.ssPersonalFlag('a').favorite,false,'old revision must not restore membership');
+  h.c.ssAcceptPersonal(null,{personal:{revision:2}});assert.equal(h.c.ssPersonalFlag('a').favorite,true,'stale value stays visible while revalidating');
+  h.c.ssPersonalVisible(['a']);h.tick();const second=h.sent.at(-1);assert.equal(second.op,'personal_flags');
+  h.c.ssAcceptPersonal(second,{personal:{revision:3},response:{ok:true,personal_flags:[{id:'a',favorite:false,later:true}]}});
+  assert.equal(h.c.ssPersonalFlag('a').later,false,'stale revision response must not overwrite membership');
+  assert.equal(h.c.ssPersonalFlag('a').favorite,true,'stale revision response must not overwrite membership');
+  h.c.ssPersonalVisible(['a']);h.tick();const third=h.sent.at(-1);
+  h.c.ssAcceptPersonal(third,{personal:{revision:3},response:{ok:true,personal_flags:[{id:'a',favorite:false,later:false}]}});
+  assert.equal(h.c.ssPersonalFlag('a').favorite,false,'fresh revision response updates membership');
 });
 test('set actions deduplicate batch tracks and single-song toggles remain atomic',()=>{
   const h=harness();h.c.ssPersonalSet('favorites',['a','a','b'],true);assert.deepEqual(Array.from(h.sent[0].tracks),['a','b']);assert.equal(h.sent[0].value,true);
@@ -375,5 +380,44 @@ test('visible identities take priority over a full prefetch window and newly exp
   c.ssAcceptPersonal(request,{personal:{revision:1},response:{ok:true,personal_flags:Array.from(request.tracks,id=>({id,favorite:false,later:false}))}});
   c.ssPersonalVisible(['new-visible'],Array.from({length:300},(_,i)=>'prefetch'+i));h.tick();const next=h.sent.at(-1);
   assert.equal(next.tracks[0],'new-visible');assert.equal(next.tracks.length,256);assert.equal(new Set(next.tracks).size,256);
+});
+test('clicking favorite on one track preserves all other lit hearts without flicker or redundant refetch',()=>{
+  const h=harness(),c=h.c;
+  c.ssPersonalVisible(['lit1','lit2','target']);h.tick();
+  const initReq=h.sent.at(-1);
+  c.ssAcceptPersonal(initReq,{personal:{revision:1},response:{ok:true,personal_flags:[
+    {id:'lit1',favorite:true,later:false},
+    {id:'lit2',favorite:true,later:true},
+    {id:'target',favorite:false,later:false}
+  ]}});
+  assert.equal(c.ssPersonalFlag('lit1').favorite,true);
+  assert.equal(c.ssPersonalFlag('lit2').favorite,true);
+  assert.equal(c.ssPersonalFlag('target').favorite,false);
+
+  // User clicks favorite on 'target'
+  c.ssPersonalSet('favorites',['target']);
+  const setReq=h.sent.at(-1);
+  assert.equal(setReq.op,'personal_set');
+  assert.equal(c.ssPersonalFlag('target').favorite,true,'clicked track lights up optimistically');
+  assert.equal(c.ssPersonalFlag('lit1').favorite,true,'other lit track stays lit before ack');
+  assert.equal(c.ssPersonalFlag('lit2').favorite,true,'second lit track stays lit before ack');
+
+  // Native acknowledges personal_set and bumps revision 1 -> 2
+  const sentBeforeAck=h.sent.length;
+  c.ssAcceptPersonal(setReq,{personal:{revision:2},response:{ok:true}});
+  h.tick();
+  assert.equal(c.ssPersonalFlag('lit1').favorite,true,'other lit track must not flicker off on personal_set ack');
+  assert.equal(c.ssPersonalFlag('lit2').favorite,true,'second lit track must not flicker off on personal_set ack');
+  assert.equal(c.ssPersonalFlag('lit2').later,true,'other track later flag stays intact');
+  assert.equal(c.ssPersonalFlag('target').favorite,true,'clicked track stays lit after ack');
+  assert.equal(h.sent.length,sentBeforeAck,'single-step own personal_set must not trigger redundant personal_flags refetch');
+
+  // External revision bump (e.g. song change personal.begin) also keeps lit hearts steady while revalidating
+  c.ssAcceptPersonal(null,{personal:{revision:3}});
+  assert.equal(c.ssPersonalFlag('lit1').favorite,true,'lit heart stays steady during SWR revalidation');
+  assert.equal(c.ssPersonalFlag('target').favorite,true,'clicked heart stays steady during SWR revalidation');
+  h.tick();
+  const revalReq=h.sent.at(-1);
+  assert.equal(revalReq.op,'personal_flags','external revision bump revalidates visible tracks in background');
 });
 console.log(passed+' personal UI checks passed');
