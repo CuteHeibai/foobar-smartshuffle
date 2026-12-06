@@ -976,28 +976,56 @@ public:
             auto pm=playlist_manager::get();size_t pi=pm->find_or_create_playlist(Managed),playing=~size_t(0),at=~size_t(0);pm->get_playing_item_location(&playing,&at);
             remove_owned_queue();
             const bool inManaged=playing==pi && at<pm->playlist_get_item_count(pi);
-            metadb_handle_list add;
-            if(inManaged){
-                pfc::bit_array_bittable remove(pm->playlist_get_item_count(pi));for(size_t i=at+1;i<pm->playlist_get_item_count(pi);++i)remove.set(i,true);
-                pm->playlist_remove_items(pi,remove);
-            }else{
-                // Never insert the currently playing track at index 0 of Managed when playing outside Managed:
-                // otherwise any dropped bridge or fallback advance into Managed[0] immediately replays it.
-                pm->playlist_clear(pi);
-            }
+            metadb_handle_list target;
             const bool guardSelf=tracks.size()>1 && !nowId.empty() && playback_control::get()->is_playing();
             for(auto& id:round().remaining){
                 if(!handles.count(id))continue;
-                if(guardSelf && add.get_count()==0 && id==nowId)continue;
-                add.add_item(handles[id]);
+                if(guardSelf && target.get_count()==0 && id==nowId)continue;
+                target.add_item(handles[id]);
             }
-            pm->playlist_insert_items(pi,pm->playlist_get_item_count(pi),add,pfc::bit_array_false());
+            metadb_handle_list current;
+            pm->playlist_get_all_items(pi,current);
+            if(inManaged){
+                // Diff Managed[at+1 .. end] against target[0 .. end]:
+                // On normal track advance, only the played head [0 .. at-1] is removed;
+                // the matching upcoming tail stays untouched to protect gapless/lookahead.
+                const size_t existingTail=current.get_count()-(at+1);
+                size_t common=0;
+                while(common<existingTail && common<target.get_count() && current[at+1+common]==target[common])++common;
+                const bool removeHead=at>0;
+                const bool removeTail=common<existingTail;
+                if(removeHead||removeTail){
+                    pfc::bit_array_bittable remove(current.get_count());
+                    for(size_t i=0;i<at;++i)remove.set(i,true);
+                    for(size_t i=at+1+common;i<current.get_count();++i)remove.set(i,true);
+                    pm->playlist_remove_items(pi,remove);
+                }
+                if(common<target.get_count()){
+                    metadb_handle_list suffix;
+                    for(size_t i=common;i<target.get_count();++i)suffix.add_item(target[i]);
+                    pm->playlist_insert_items(pi,pm->playlist_get_item_count(pi),suffix,pfc::bit_array_false());
+                }
+            }else{
+                // Playing outside Managed: keep Managed[0 .. end] synced by prefix diff.
+                size_t common=0;
+                while(common<current.get_count() && common<target.get_count() && current[common]==target[common])++common;
+                if(common<current.get_count()){
+                    pfc::bit_array_bittable remove(current.get_count());
+                    for(size_t i=common;i<current.get_count();++i)remove.set(i,true);
+                    pm->playlist_remove_items(pi,remove);
+                }
+                if(common<target.get_count()){
+                    metadb_handle_list suffix;
+                    for(size_t i=common;i<target.get_count();++i)suffix.add_item(target[i]);
+                    pm->playlist_insert_items(pi,pm->playlist_get_item_count(pi),suffix,pfc::bit_array_false());
+                }
+            }
             // One owned queue entry bridges a manual source/queued track directly to Managed[0] (the next track).
             // All user queue entries retain priority; internal playback naturally follows its tail.
-            if(ensureNext && playback_control::get()->is_playing() && !inManaged && pm->queue_get_count()==0 && add.get_count()>0){
+            if(ensureNext && playback_control::get()->is_playing() && !inManaged && pm->queue_get_count()==0 && target.get_count()>0){
                 pm->queue_add_item_playlist(pi,0);
             }
-            if(inManaged && pm->playback_order_get_active()!=2)pm->playback_order_set_active(0);
+            if(inManaged && pm->playback_order_get_active()!=2 && pm->playback_order_get_active()!=0)pm->playback_order_set_active(0);
         }catch(const std::exception& e){error=e.what();}
         inside=false;changed=true;
     }

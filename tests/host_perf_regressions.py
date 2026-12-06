@@ -114,6 +114,26 @@ def main():
               "2.4: editing unrelated playlist must not rewrite Managed playlist")
         b.request("cancel")
 
+        # --- 2.5: Normal track advance trims only played head and keeps Managed aligned ---
+        prev_now = st_after["now_id"]
+        prev_rev = st_after["revision"]
+        b.request("next")
+        st_next = b.wait(lambda s: s.get("now_id") != prev_now and s.get("revision", 0) > prev_rev, timeout=15)
+        time.sleep(0.2)
+        managed_next = fx("items", playlist=managed_pi)["items"]
+        expected_managed = [st_next["now_id"]] + [t["id"] for t in st_next["remaining"]]
+        check(managed_next == expected_managed,
+              f"2.5: normal advance trims played head so Managed==[now]+remaining (len={len(managed_next)})")
+
+        # Verify manual queue priority still wins over Managed
+        manual_target = st_next["remaining"][-1]["id"]
+        b.request("queue_add", tracks=[manual_target])
+        prev_now2 = st_next["now_id"]
+        b.request("next")
+        st_manual = b.wait(lambda s: s.get("now_id") == manual_target, timeout=15)
+        check(st_manual["now_id"] == manual_target,
+              "2.5: manual queue priority still works with diff-based rebuild")
+
         # Cleanup
         subprocess.run([str(ROOT / "test-player/foobar2000.exe"), "/stop"], check=True)
         end = time.monotonic() + 5
