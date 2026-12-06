@@ -53,7 +53,13 @@ var SB_NAV ={sw:5,min:30,track:16,on:150,off:80,key:'scrolln'};
 var SB_QUEUE={sw:6,min:36,track:20,on:175,off:95,key:'scrollq'};
 // The scene contains the content under each scrollbar. Store only geometry so that
 // crossing a rail or its reveal area can restore and redraw a narrow strip.
-var ssScrollGeometry={},ssControlDamage=null,ssControlStates={},ssPaintedControls={};
+var ssScrollGeometry={},ssControlDamage=null,ssControlStates={},ssPaintedControls={},ssRailAnim={};
+function ssQueueControlDamage(key,bounds){
+  if(!bounds||bounds.w<=0||bounds.h<=0)return;
+  if(!ssControlDamage)ssControlDamage={};
+  ssControlDamage[key]=bounds;
+  if(typeof window!=='undefined'&&typeof window.RepaintRect==='function')window.RepaintRect(bounds.x,bounds.y,bounds.w,bounds.h,false);
+}
 function ssScrollShown(b){
   var show=b.visual.show;
   return drag===b.visual.key||(Array.isArray(show)?hv(show[0],show[1],show[2],show[3]):show);
@@ -76,14 +82,31 @@ function ssSetScrollHit(key,b){
 }
 function ssUpdateControlHover(){
   if(fsMode||!ssSceneImage||ssPopup||ssModal||renameEdit||confirmDel||rgPrompt||dupPrompt||plSortMenuOpen||sgMenuOpen)return;
+  var animOn=typeof ssAnimEase==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled();
   for(var i=0;i<ssControlKeys.length;i++){
     var key=ssControlKeys[i],b=ssRailControl(key);if(!b||!b.visual)continue;
     var state=ssControlState(b);
     if(b.visual.show!==undefined)ssSetScrollHit(key,state?b:null);
     if(state===(ssControlStates[key]||0))continue;
     ssControlStates[key]=state;
-    var r=b.visual.bounds;if(!ssControlDamage)ssControlDamage={};ssControlDamage[key]=r;
-    window.RepaintRect(r.x,r.y,r.w,r.h,false);
+    if(b.visual.track!==undefined){
+      var target=state===2?1:0;
+      if(animOn){
+        var start=ssRailAnim[key]!==undefined?ssRailAnim[key]:(target?0:1);
+        (function(k,tgt,fromVal){
+          ssAnimEase('rail:'+k,tgt,140,{from:fromVal,onUpdate:function(v){
+            ssRailAnim[k]=v;var ctl=ssRailControl(k);
+            if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+          },onDone:function(){
+            ssRailAnim[k]=tgt;var ctl=ssRailControl(k);
+            if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+          }});
+        })(key,target,start);
+      }else{
+        ssRailAnim[key]=target;
+      }
+    }
+    ssQueueControlDamage(key,b.visual.bounds);
   }
 }
 function ssRestoreControl(gr,r){
@@ -109,9 +132,10 @@ function ssPaintHotControls(gr,only){
     var key=ssControlKeys[i];if(ssPaintedControls[key]||(only&&!only[key]))continue;
     var b=ssRailControl(key),state=ssControlState(b);
     ssControlStates[key]=state;
-    if(!state)continue;
+    var railActive=b&&b.visual&&b.visual.track!==undefined&&ssRailAnim[key]>0.01;
+    if(!state&&!railActive)continue;
     if(b.visual.show!==undefined)ssPaintScrollRail(gr,b,state);
-    else ssPaintTrackRail(gr,b,true);
+    else ssPaintTrackRail(gr,b,state===2||railActive);
     ssPaintedControls[key]=b.visual.bounds;
   }
 }

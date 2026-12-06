@@ -229,4 +229,44 @@ test('popup open (120ms), hover (80ms local rect, 0 repaintAll), and close (80ms
   assert.ok(disposed > disposedBefore, 'closing snapshot bitmap disposed');
 });
 
+test('track rail (seek/vol) smoothly animates thickness and thumb over 140ms using local control damage', () => {
+  const h = makeHarness();
+  h.c.UISCALE = 1; h.c.ssDensity = 1; h.c.fsMode = false; h.c.mx = -1; h.c.my = -1; h.c.drag = null;
+  h.c.ssPopup = null; h.c.ssModal = false; h.c.renameEdit = null; h.c.confirmDel = null;
+  h.c.rgPrompt = null; h.c.dupPrompt = null; h.c.plSortMenuOpen = false; h.c.sgMenuOpen = false;
+  h.c.hv = (x0, y0, x1, y1) => h.c.mx >= x0 && h.c.mx < x1 && h.c.my >= y0 && h.c.my < y1;
+  h.c.COL = { seekbg: 0x33FFFFFF, green: 0xFF0A84FF, text: 0xFFFFFFFF, base: 0xFF141414 };
+  h.c.ssAlpha = (c, a) => ((a & 255) << 24) | (c & 0xFFFFFF);
+  h.c.ssSceneImage = { Width: 1400, Height: 900 };
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/chrome.js'), 'utf8'), h.c, { filename: 'chrome.js' });
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'views/bar.js'), 'utf8'), h.c, { filename: 'bar.js' });
+  const heights = [], thumbs = [];
+  const gr = {
+    SetSmoothingMode() {},
+    FillSolidRect(x, y, w, ht) { heights.push(ht); },
+    FillRoundRect(x, y, w, ht) { heights.push(ht); },
+    FillEllipse(x, y, w, ht, col) { thumbs.push({ r: w / 2, a: (col >>> 24) & 255 }); }
+  };
+  h.c.HB_VOL = null;
+  h.c.HB_SEEK = h.c.drawTrackBar(gr, 100, 700, 300, 6, h.c.COL.seekbg, 0.5, h.c.COL.green, h.c.COL.base, 'seek');
+  const idleH = heights[0];
+  assert.strictEqual(idleH, 3, 'idle rail is 3px capsule');
+  assert.strictEqual(thumbs.length, 0, 'idle rail has no thumb');
+  // Hover enter -> 140ms smooth expand
+  h.c.mx = 200; h.c.my = 703;
+  h.c.ssUpdateControlHover();
+  h.step(50);
+  heights.length = 0; thumbs.length = 0;
+  h.c.ssPaintTrackRail(gr, h.c.HB_SEEK, true);
+  assert.ok(heights[0] > idleH && heights[0] <= 6, 'mid-animation thickness smoothly grows');
+  assert.ok(thumbs.length === 1 && thumbs[0].a > 0 && thumbs[0].a < 255, 'thumb fades in smoothly');
+  assert.strictEqual(h.repaints.all, 0);
+  assert.strictEqual(h.repaints.bar, 0, 'uses localized RepaintRect instead of repaintBar');
+  h.step(50); h.step(50);
+  heights.length = 0; thumbs.length = 0;
+  h.c.ssPaintTrackRail(gr, h.c.HB_SEEK, true);
+  assert.strictEqual(heights[0], 6, 'settled hot rail reaches full 6px thickness');
+  assert.strictEqual(thumbs[0].a, 255, 'settled thumb reaches full opacity');
+});
+
 console.log(`${passed} animation layer checks passed`);

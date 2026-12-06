@@ -41,12 +41,21 @@ function ssDrawCapsuleProgress(gr,x,y,w,th,trackCol,filled,progCol){
   ssFillRailBar(gr,rx,ry,fw,th,progCol);
 }
 function ssPaintTrackRail(gr,b,hot){
-  var d=b.visual,th=hot?Math.round(d.th):Math.max(2,Math.round(d.th*0.67));
-  if(!hot&&d.th>=6&&th%2===1&&th>4)th-=1;
+  var d=b.visual,key=d&&d.key;
+  var t=(key&&typeof ssRailAnim!=='undefined'&&ssRailAnim[key]!==undefined)?ssRailAnim[key]:(hot?1:0);
+  var dens=typeof ssDensity==='number'?ssDensity:1;
+  var idleTh=Math.max(2,Math.min(Math.round(d.th*0.67),Math.round(3*dens)));
+  if(d.th>=6&&idleTh%2===1&&idleTh>4)idleTh-=1;
+  var hotTh=Math.max(idleTh+1,Math.round(d.th));
+  var th=Math.max(2,Math.round(idleTh+(hotTh-idleTh)*t));
   var y=Math.round(d.cy-th/2);
   if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   ssDrawCapsuleProgress(gr,b.x,y,b.w,th,d.track,d.filled,d.color);
-  if(hot)gr.FillEllipse(Math.round(b.x)+d.filled-d.radius,Math.round(d.cy)-d.radius,d.radius*2,d.radius*2,d.color);
+  if(t>0.04){
+    var tr=t>=0.99?d.radius:Math.max(1,Math.round(d.radius*(0.45+0.55*t)));
+    var tCol=(t<0.99&&typeof ssAlpha==='function')?ssAlpha(d.color,Math.max(1,Math.round(((d.color>>>24)||255)*t))):d.color;
+    gr.FillEllipse(Math.round(b.x)+d.filled-tr,Math.round(d.cy)-tr,tr*2,tr*2,tCol);
+  }
 }
 function drawTrackBar(gr,x,y,w,th,trackCol,pos,progCol,bg,key,minY){
   var cy=y+th/2,r=Math.max(1,Math.round(th*(th>=6?0.92:1.1))),filled=Math.max(0,Math.round(w*pos));
