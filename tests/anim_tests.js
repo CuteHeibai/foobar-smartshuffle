@@ -269,4 +269,40 @@ test('track rail (seek/vol) smoothly animates thickness and thumb over 140ms usi
   assert.strictEqual(thumbs[0].a, 255, 'settled thumb reaches full opacity');
 });
 
+test('floating overlay scrollbar widens smoothly on hover and fades out 1s after scroll stops without invalidating row rasters', () => {
+  const h = makeHarness();
+  let timeouts = [];
+  h.c.window.SetTimeout = (fn, ms) => { const id = timeouts.length + 1; timeouts.push({ id, fn, ms, cleared: false }); return id; };
+  h.c.window.ClearTimeout = id => { const t = timeouts.find(x => x.id === id); if (t) t.cleared = true; };
+  h.c.UISCALE = 1; h.c.ssDensity = 1; h.c.fsMode = false; h.c.mx = -1; h.c.my = -1; h.c.drag = null;
+  h.c.ssPopup = null; h.c.ssModal = false; h.c.renameEdit = null; h.c.confirmDel = null;
+  h.c.rgPrompt = null; h.c.dupPrompt = null; h.c.plSortMenuOpen = false; h.c.sgMenuOpen = false;
+  h.c.HB_SEEK = null; h.c.HB_VOL = null; h.c.SB = null;
+  h.c.hv = (x0, y0, x1, y1) => h.c.mx >= x0 && h.c.mx < x1 && h.c.my >= y0 && h.c.my < y1;
+  h.c.ssInk = a => ((a & 255) << 24) | 0xFFFFFF;
+  h.c.ssSceneImage = { Width: 1400, Height: 900 };
+  h.c.ssQuietRows = true;
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/chrome.js'), 'utf8'), h.c, { filename: 'chrome.js' });
+  const rects = [];
+  const gr = { FillRoundRect(x, y, w, ht, rx, ry, col) { rects.push({ w, a: (col >>> 24) & 255 }); }, FillSolidRect(x, y, w, ht, col) { rects.push({ w, a: (col >>> 24) & 255 }); } };
+  h.c.drawScrollbar(gr, 800, 50, 400, 100, 1000, 400, 1400, [100, 50, 820, 450]);
+  h.c.ssQuietRows = false;
+  // Scroll triggers overlay visibility + 1000ms auto-fade timeout
+  h.c.ssTouchScrollBar('scroll');
+  assert.strictEqual(h.c.ssScrollFade.scroll, 1);
+  assert.ok(timeouts.some(t => !t.cleared && t.ms === 1000), 'schedules 1000ms idle fade-out');
+  rects.length = 0;
+  h.c.ssPaintScrollRail(gr, h.c.ssScrollGeometry.scroll, 1);
+  assert.strictEqual(rects[0].w, 3, 'idle floating scrollbar is 3px wide');
+  // Fire 1000ms timeout -> fades out smoothly over 200ms without invalidating row rasters
+  const fadeTimer = timeouts.find(t => !t.cleared && t.ms === 1000);
+  fadeTimer.fn();
+  h.step(50); h.step(50);
+  assert.ok(h.c.ssScrollFade.scroll > 0 && h.c.ssScrollFade.scroll < 1, 'fades smoothly after 1s');
+  h.step(50); h.step(50); h.step(50);
+  assert.strictEqual(h.c.ssScrollFade.scroll, 0, 'completely hidden after fade');
+  assert.strictEqual(h.repaints.invalidations, 0, 'never invalidates row rasters');
+  assert.strictEqual(h.repaints.main, 0, 'only repaints scrollbar strip');
+});
+
 console.log(`${passed} animation layer checks passed`);

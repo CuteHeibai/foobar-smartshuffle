@@ -87,9 +87,9 @@ function scrollTick(){
   if(typeof ssSmartScroll!=='undefined'&&view==='smart_collections')ssSmartScroll=step('smart',ssSmartScroll,ssSmartScrollT);
   if(typeof ssSettingsScroll!=='undefined'&&view==='settings')ssSettingsScroll=step('settings',ssSettingsScroll,ssSettingsScrollT);
   if((fsMode?fsView:view)==='stats')ssStatsScroll=step('stats',ssStatsScroll,ssStatsScrollT);
-  if(mm){if(fsMode)repaintAll();else repaintMain(true);}
-  if(nm) repaintNav();
-  if(qm) repaintQueue(true);
+  if(mm){if(fsMode)repaintAll();else{repaintMain(true);if(typeof ssTouchScrollBar==='function')ssTouchScrollBar('scroll');}}
+  if(nm){repaintNav();if(typeof ssTouchScrollBar==='function')ssTouchScrollBar('scrolln');}
+  if(qm){repaintQueue(true);if(typeof ssTouchScrollBar==='function')ssTouchScrollBar('scrollq');}
   // one more frame after the scroll settles, so shimSettle can restart the sweep it suppressed
   if(!mm && !nm && !qm){ stopScrollAnim(); if(shimCount>0) repaintMain(); }
 }
@@ -1209,6 +1209,8 @@ function on_script_unload(){
   ssStop();if(typeof ssStopPersonal==='function')ssStopPersonal();if(typeof ssSettingsAnimStop==='function')ssSettingsAnimStop();if(ssSearchTimer)window.ClearTimeout(ssSearchTimer);
   stopLyAnim(); stopCaret(); stopViz(); stopScrollAnim(); stopShimAnim(); stopMemWatch();
   if(typeof ssAnimStopAll==='function')ssAnimStopAll();
+  if(typeof ssStopScrollFadeTimers==='function')ssStopScrollFadeTimers();
+  if(typeof ssDropClosingPopup==='function')ssDropClosingPopup();
   if(dupWatch && dupWatch.timer) window.ClearTimeout(dupWatch.timer);
 }
 function invalidateLibrary(){

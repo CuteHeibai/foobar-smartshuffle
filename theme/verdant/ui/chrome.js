@@ -54,6 +54,35 @@ var SB_QUEUE={sw:6,min:36,track:20,on:175,off:95,key:'scrollq'};
 // The scene contains the content under each scrollbar. Store only geometry so that
 // crossing a rail or its reveal area can restore and redraw a narrow strip.
 var ssScrollGeometry={},ssControlDamage=null,ssControlStates={},ssPaintedControls={},ssRailAnim={};
+var ssScrollWidthT={},ssScrollFade={},ssScrollFadeTimers={};
+function ssStopScrollFadeTimers(){
+  for(var k in ssScrollFadeTimers){
+    if(ssScrollFadeTimers[k]){try{window.ClearTimeout(ssScrollFadeTimers[k]);}catch(e){}delete ssScrollFadeTimers[k];}
+  }
+}
+function ssTouchScrollBar(key){
+  if(!key||fsMode||typeof ssAnimEase!=='function'||typeof ssAnimEnabled!=='function'||!ssAnimEnabled())return;
+  if(ssScrollFadeTimers[key]){try{window.ClearTimeout(ssScrollFadeTimers[key]);}catch(e){}delete ssScrollFadeTimers[key];}
+  ssAnimUnregister('sb-fade:'+key);
+  var cur=ssScrollFade[key]!==undefined?ssScrollFade[key]:0;
+  ssScrollFade[key]=1;
+  if(cur<0.99){
+    var ctl=ssRailControl(key);
+    if(ctl&&ctl.visual)ssQueueControlDamage(key,ctl.visual.bounds);
+  }
+  ssScrollFadeTimers[key]=window.SetTimeout(function(){
+    delete ssScrollFadeTimers[key];
+    var b=ssRailControl(key);
+    if(b&&b.visual&&ssControlState(b)>0){ssScrollFade[key]=1;return;}
+    ssAnimEase('sb-fade:'+key,0,200,{from:ssScrollFade[key]!==undefined?ssScrollFade[key]:1,onUpdate:function(v){
+      ssScrollFade[key]=v;var ctl=ssRailControl(key);
+      if(ctl&&ctl.visual)ssQueueControlDamage(key,ctl.visual.bounds);
+    },onDone:function(){
+      ssScrollFade[key]=0;var ctl=ssRailControl(key);
+      if(ctl&&ctl.visual)ssQueueControlDamage(key,ctl.visual.bounds);
+    }});
+  },1000);
+}
 function ssQueueControlDamage(key,bounds){
   if(!bounds||bounds.w<=0||bounds.h<=0)return;
   if(!ssControlDamage)ssControlDamage={};
@@ -105,6 +134,34 @@ function ssUpdateControlHover(){
       }else{
         ssRailAnim[key]=target;
       }
+    }else if(b.visual.show!==undefined){
+      var wTarget=state===2?1:0;
+      var aTarget=state>0?1:0;
+      if(animOn){
+        var wFrom=ssScrollWidthT[key]!==undefined?ssScrollWidthT[key]:(wTarget?0:1);
+        (function(k,wt,wf,at){
+          ssAnimEase('sb-w:'+k,wt,140,{from:wf,onUpdate:function(v){
+            ssScrollWidthT[k]=v;var ctl=ssRailControl(k);
+            if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+          },onDone:function(){
+            ssScrollWidthT[k]=wt;var ctl=ssRailControl(k);
+            if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+          }});
+          if(at>0||!ssScrollFadeTimers[k]){
+            var af=ssScrollFade[k]!==undefined?ssScrollFade[k]:(at?0:1);
+            ssAnimEase('sb-fade:'+k,at,at?100:200,{from:af,onUpdate:function(v){
+              ssScrollFade[k]=v;var ctl=ssRailControl(k);
+              if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+            },onDone:function(){
+              ssScrollFade[k]=at;var ctl=ssRailControl(k);
+              if(ctl&&ctl.visual)ssQueueControlDamage(k,ctl.visual.bounds);
+            }});
+          }
+        })(key,wTarget,wFrom,aTarget);
+      }else{
+        ssScrollWidthT[key]=wTarget;
+        ssScrollFade[key]=aTarget;
+      }
     }
     ssQueueControlDamage(key,b.visual.bounds);
   }
@@ -133,8 +190,9 @@ function ssPaintHotControls(gr,only){
     var b=ssRailControl(key),state=ssControlState(b);
     ssControlStates[key]=state;
     var railActive=b&&b.visual&&b.visual.track!==undefined&&ssRailAnim[key]>0.01;
-    if(!state&&!railActive)continue;
-    if(b.visual.show!==undefined)ssPaintScrollRail(gr,b,state);
+    var scrollFading=b&&b.visual&&b.visual.show!==undefined&&ssScrollFade[key]>0.01;
+    if(!state&&!railActive&&!scrollFading)continue;
+    if(b.visual.show!==undefined)ssPaintScrollRail(gr,b,state||(scrollFading?1:0));
     else ssPaintTrackRail(gr,b,state===2||railActive);
     ssPaintedControls[key]=b.visual.bounds;
   }
@@ -164,8 +222,13 @@ function ssPaintControlDamage(gr){
 }
 function ssPaintScrollRail(gr,b,state){
   if(!state)return;
-  var d=b.visual,wide=state===2?d.hot:d.thin,offset=Math.floor((d.span-wide)/2);
-  var color=ssInk(state===2?d.on:d.off),rad=Math.max(1,Math.floor(wide/2));
+  var d=b.visual,key=d.key;
+  var wt=(key&&ssScrollWidthT[key]!==undefined)?ssScrollWidthT[key]:(state===2?1:0);
+  var alphaMul=(key&&ssScrollFade[key]!==undefined)?ssScrollFade[key]:1;
+  var baseA=Math.round(d.off+(d.on-d.off)*wt),finalA=Math.round(baseA*alphaMul);
+  if(finalA<=0)return;
+  var wide=Math.max(d.thin,Math.round(d.thin+(d.hot-d.thin)*wt)),offset=Math.floor((d.span-wide)/2);
+  var color=ssInk(finalA),rad=Math.max(1,Math.floor(wide/2));
   if(d.horizontal){
     if(typeof gr.FillRoundRect==='function'&&b.thumbW>=rad*2&&wide>=rad*2)gr.FillRoundRect(d.start,d.cross+offset,b.thumbW,wide,rad,rad,color);
     else gr.FillSolidRect(d.start,d.cross+offset,b.thumbW,wide,color);
@@ -175,7 +238,7 @@ function ssPaintScrollRail(gr,b,state){
   }
 }
 function ssRegisterScroll(gr,b,show,key,cross,start,span,on,off,horizontal){
-  var thin=Math.max(1,Math.round(2*ssDensity)),hot=Math.max(thin+1,Math.round(4*ssDensity));
+  var thin=Math.max(3,Math.round(3*ssDensity)),hot=Math.max(thin+2,Math.round(6*ssDensity));
   var offset=Math.floor((span-hot)/2),length=horizontal?b.thumbW:b.thumbH;
   b.visual={key:key,show:show,horizontal:horizontal,cross:cross,start:start,span:span,hot:hot,thin:thin,on:on,off:Math.round(off*.58),
     bounds:horizontal?{x:Math.floor(start),y:Math.floor(cross+offset),w:Math.ceil(length)+1,h:hot+1}
