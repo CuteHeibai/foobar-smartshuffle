@@ -480,3 +480,45 @@ test('crossfade and 7 EQ presets animate optimistically on click with multi-widg
     dsp.equalizer = { available: true, enabled: true, preset: 'pop' };
     host.reply(eqReq, { ok: true, dsp });
 });
+
+test('mini-player seek progress repaint covers full rail and hover knob at 100%-200% DPI without front-edge clipping', () => {
+    for (const [dpi, w, h] of [[96, 380, 104], [144, 570, 156], [192, 760, 208]]) {
+        const host = createHost({
+            dpi, track, playing: true,
+            state: { mini_player: { enabled: true, always_on_top: false }, now_id: track.id }
+        });
+        const c = host.context;
+        host.resize(w, h);
+        c.fb.PlaybackLength = 180;
+        c.fb.PlaybackTime = 45;
+        const draws = host.paint();
+        const rects = draws.filter(d => d.kind === 'rect' && d.h > 0 && d.h <= 16 && d.y > h / 2);
+        assert.ok(rects.length >= 2, `mini seek draws track and fill at ${dpi} DPI`);
+        const railTop = Math.min(...rects.map(r => r.y));
+        const railBot = Math.max(...rects.map(r => r.y + r.h));
+
+        const damageRects = [];
+        const origRepaintRect = c.window.RepaintRect;
+        c.window.RepaintRect = (rx, ry, rw, rh, force) => {
+            damageRects.push({ x: rx, y: ry, w: rw, h: rh });
+            return origRepaintRect(rx, ry, rw, rh, force);
+        };
+        c.fb.PlaybackTime = 90;
+        c.on_playback_time(90);
+        assert.ok(damageRects.length >= 1, `on_playback_time requests RepaintRect at ${dpi} DPI`);
+        const dmg = damageRects.at(-1);
+        assert.ok(dmg.y <= railTop, `playback tick repaint y=${dmg.y} must cover rail top ${railTop} at ${dpi} DPI`);
+        assert.ok(dmg.y + dmg.h >= railBot, `playback tick repaint bottom must cover rail bottom ${railBot} at ${dpi} DPI`);
+
+        // Hover over seek bar: repaint must also cover expanded rail and knob without clipping
+        const seekBox = c.HB_MINI.find(b => b.act === 'seek');
+        assert.ok(seekBox && seekBox.y0 <= railTop, `seek hitbox y0=${seekBox && seekBox.y0} must cover rail top ${railTop} at ${dpi} DPI`);
+        damageRects.length = 0;
+        c.ssMiniMove(Math.round(w / 2), Math.round((seekBox.y0 + seekBox.y1) / 2));
+        const hoverDraws = host.paint();
+        const hoverRails = hoverDraws.filter(d => d.kind === 'rect' && d.h > 0 && d.h <= 18 && d.y > h / 2);
+        const hotTop = Math.min(...hoverRails.map(r => r.y));
+        assert.ok(damageRects.some(r => r.y <= hotTop && r.y + r.h >= h),
+            `hover repaint must cover expanded seek rail top ${hotTop} at ${dpi} DPI`);
+    }
+});

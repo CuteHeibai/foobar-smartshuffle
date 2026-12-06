@@ -95,11 +95,30 @@ function ssEnsureMiniBlur(cover){
   }
   return ssMiniBlurImg;
 }
-function ssDrawMiniPlayer(gr){
+function ssMiniSeekGeometry(seekHot){
   var s=Math.min(UISCALE,W/260,H/72);
+  var pad=Math.round(8*s),railPad=Math.round(pad/2),railW=Math.max(1,W-railPad*2);
+  var idleRail=Math.max(4,Math.round(4*s/2)*2),hotRail=Math.max(idleRail,Math.round(6*s/2)*2);
+  var rail=seekHot?hotRail:idleRail;
+  var marginBot=Math.max(2,Math.round(2*s));
+  var railY=H-rail-marginBot,hotY=H-hotRail-marginBot;
+  var knob=Math.max(8,Math.round(9*s));
+  var knobTop=Math.floor(hotY+(hotRail-knob)/2);
+  var bandY=Math.max(0,Math.min(Math.floor(hotY),knobTop)-2);
+  return {s:s,pad:pad,rail:rail,railY:railY,railPad:railPad,railW:railW,railR:Math.floor(rail/2),knob:knob,bandY:bandY};
+}
+function ssRepaintMiniSeek(){
+  var sk=ssMiniSeekGeometry(true);
+  window.RepaintRect(0,sk.bandY,W,Math.max(1,H-sk.bandY),false);
+}
+function ssDrawMiniPlayer(gr){
+  if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
+  var seekHot=ssMiniHover==='seek',sk=ssMiniSeekGeometry(seekHot);
+  var s=sk.s,pad=sk.pad;
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
-  var pad=Math.round(8*s),controls=Math.min(H*.42,Math.round(38*s));
-  var body=H-controls-5*s,size=Math.max(1,Math.min(Math.round(60*s),body-pad)),x=pad+size+pad;
+  var seekBandH=Math.max(Math.round(8*s),H-sk.bandY);
+  var controls=Math.min(H*.40,Math.round(36*s));
+  var body=Math.max(1,H-controls-seekBandH),size=Math.max(1,Math.min(Math.round(60*s),body-pad)),x=pad+size+pad;
   var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),length=NP?fb.PlaybackLength:resume&&resume.duration;
   var time=NP?fb.PlaybackTime:resume&&resume.seconds,hasTrack=!!(NP||resume&&resume.id);
   HB_MINI=[];HB_CTRL=[];HB_TOP_ACTIONS=[];
@@ -143,8 +162,7 @@ function ssDrawMiniPlayer(gr){
     }else drawIcon(gr,icons[i],color,left,body,right-left,controls,Math.round(18*s));
     if(ssKeyboardFocus==='mini:'+act)ssPaintFocusBox(gr,b);
   }
-  var seekHot=ssMiniHover==='seek';
-  var rail=Math.max(4,Math.round((seekHot?6:4)*s/2)*2),railY=H-rail-Math.max(2,Math.round(2*s)),railPad=Math.round(pad/2),railW=Math.max(1,W-railPad*2),railR=Math.floor(rail/2);
+  var rail=sk.rail,railY=sk.railY,railPad=sk.railPad,railW=sk.railW,railR=sk.railR;
   if(typeof gr.FillRoundRect==='function'&&railW>=rail)gr.FillRoundRect(railPad,railY,railW,rail,railR,railR,COL.seekbg);
   else gr.FillSolidRect(railPad,railY,railW,rail,COL.seekbg);
   if(length>0){
@@ -155,10 +173,10 @@ function ssDrawMiniPlayer(gr){
       else gr.FillSolidRect(railPad,railY,fw,rail,COL.green);
     }
     if(seekHot&&typeof gr.FillEllipse==='function'){
-      var knob=Math.max(8,Math.round(9*s)),kx=Math.max(railPad,Math.min(railPad+railW-knob,railPad+fw-Math.round(knob/2))),ky=Math.max(0,railY+Math.round((rail-knob)/2));
+      var knob=sk.knob,kx=Math.max(railPad,Math.min(railPad+railW-knob,railPad+fw-Math.round(knob/2))),ky=Math.max(0,railY+Math.round((rail-knob)/2));
       gr.FillEllipse(kx,ky,knob,knob,COL.green);
     }
-    HB_MINI.push({x0:0,x1:W,y0:body+controls,y1:H,act:'seek',label:'播放进度'});
+    HB_MINI.push({x0:0,x1:W,y0:sk.bandY,y1:H,act:'seek',label:'播放进度'});
   }
   if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,0,0,Math.max(1,W),Math.max(1,H),ssRad('sm',s),1,ssInk(isDark?28:18));
   else if(typeof gr.DrawRect==='function')gr.DrawRect(0,0,Math.max(1,W-1),Math.max(1,H-1),1,COL.line);
@@ -168,7 +186,10 @@ function ssMiniAction(act,x){
   else if(act==='pin')ssSend('mini_player',{enabled:true,always_on_top:!ssState.mini_player.always_on_top});
   else if(act==='favorite')ssToggleCurrentFavorite();
   else if(ssCurrentTrackId()){
-    if(act==='seek'&&isFinite(x))ssSeekPlayback(clamp01(x/W));
+    if(act==='seek'&&isFinite(x)){
+      var sk=ssMiniSeekGeometry(false);
+      ssSeekPlayback(clamp01((x-sk.railPad)/sk.railW));
+    }
     else if(act==='play')ssPlayOrPause();
     else if(act==='prev'||act==='next')doCtrl(act);
   }
@@ -176,8 +197,10 @@ function ssMiniAction(act,x){
 function ssMiniMove(x,y){
   var b=hit(HB_MINI,x,y),next=b?b.act:'';
   if(ssMiniHover===next)return;
-  HB_MINI.forEach(function(box){
-    if(box.act===ssMiniHover||box.act===next)window.RepaintRect(box.x0,box.y0,box.x1-box.x0,box.y1-box.y0,false);
-  });
+  var prev=ssMiniHover;
   ssMiniHover=next;
+  if(prev==='seek'||next==='seek')ssRepaintMiniSeek();
+  HB_MINI.forEach(function(box){
+    if(box.act!=='seek'&&(box.act===prev||box.act===next))window.RepaintRect(box.x0,box.y0,box.x1-box.x0,box.y1-box.y0,false);
+  });
 }

@@ -1252,7 +1252,11 @@ function on_playback_dynamic_info_track(){ npChanged(); }
 function on_playback_stop(reason){ if(reason===2)return;ssHideLyrics();npChanged(); }
 function on_playback_pause(){ npChanged(); }
 function on_playback_time(){
-  if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){window.RepaintRect(0,H-8,W,8,false);return;}
+  if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
+    if(typeof ssRepaintMiniSeek==='function')ssRepaintMiniSeek();
+    else window.RepaintRect(0,Math.max(0,H-Math.max(16,Math.round(14*UISCALE))),W,Math.min(H,Math.max(16,Math.round(14*UISCALE))),false);
+    return;
+  }
   repaintBar();
   var lyricsShown=fsMode?fsView==='lyrics':rightTab==='lyrics'&&R.queue&&R.queue.w>0;
   if(lyricsShown && !ssLyricVisible && lyrics && lyrics!=='none' && lyrics.synced){ var c=currentLyricLine(); if(c!==lyCur){ lyCur=c; startLyAnim(); } }
