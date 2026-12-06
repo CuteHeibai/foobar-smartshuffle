@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,7 +22,7 @@ struct Round { uint64_t number = 1; Point preference; std::vector<std::string> r
 // Optional anchor is a nonselectable first reference, also used for audio scaling.
 // Only tracks supplies candidates and frequency ranks; anchor overrides reference.
 std::size_t cooldown_size(std::size_t total);
-std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::string& reference, const std::map<std::string, int>& recent, const Track* anchor = nullptr);
+std::vector<std::string> order(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::string& reference, const std::map<std::string, int>& recent, const Track* anchor = nullptr, std::size_t limit = std::numeric_limits<std::size_t>::max());
 std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed, const std::vector<std::string>& cooldown, const std::map<std::string, int>& recent, std::size_t count, const Track* anchor = nullptr);
 std::vector<std::string> similar_tracks(const Track& seed_track, const std::vector<Track>& candidates, std::size_t limit = 25);
 void reconcile(Round& round, const std::vector<Track>& tracks, uint64_t seed, const std::map<std::string, int>& recent);

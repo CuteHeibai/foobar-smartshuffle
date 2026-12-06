@@ -134,6 +134,20 @@ def main():
         check(st_manual["now_id"] == manual_target,
               "2.5: manual queue priority still works with diff-based rebuild")
 
+        # --- 2.6: Preview(limit=8) + apply commits full order whose prefix matches previewed 8 tracks ---
+        b.request("open")
+        b.request("preview", x=0.35, y=0.7)
+        st_p = b.wait(lambda s: s.get("preview") and s["preview"].get("token") and not s.get("preview_pending")
+                      and abs(s["preview"]["point"]["y"] - 0.7) < 0.01, timeout=15)
+        preview_ids = [t["id"] for t in st_p["preview"]["tracks"]]
+        check(len(preview_ids) == min(8, st_p["remaining_count"]),
+              f"2.6: preview returns first 8 tracks (got {len(preview_ids)})")
+        b.request("apply", token=st_p["preview"]["token"])
+        st_applied = b.wait(lambda s: s.get("preview") is None and s.get("revision", 0) > st_p["revision"], timeout=15)
+        applied_ids = [t["id"] for t in st_applied["remaining"]]
+        check(applied_ids[:len(preview_ids)] == preview_ids and st_applied["remaining_count"] == st_p["remaining_count"],
+              "2.6: async apply commits full order whose prefix matches previewed 8 tracks")
+
         # Cleanup
         subprocess.run([str(ROOT / "test-player/foobar2000.exe"), "/stop"], check=True)
         end = time.monotonic() + 5

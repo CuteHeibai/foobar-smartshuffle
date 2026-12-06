@@ -200,7 +200,8 @@ std::optional<fs::path> backup_dialog(bool exporting){
     return std::nullopt;
 }
 struct NewTrack {metadb_handle_ptr handle;std::string playlist;size_t index=~size_t(0);bool queued=false,historyReplay=false;play_control::t_track_command command=play_control::track_command_default;};
-struct Preview {uint64_t seed=0,revision=0;std::string token,source;ss::Point point;std::vector<std::string> order;};
+struct Preview {uint64_t seed=0,revision=0;std::string token,source;ss::Point point;std::vector<std::string> order;size_t total=0;bool full=true;};
+struct ApplyResult {uint64_t revision=0;std::string source;ss::Point point;std::vector<std::string> order,expectedPrefix;};
 class Engine:public play_callback_impl_base,public playlist_callback_impl_base {
 public:
     fs::path root;
@@ -279,13 +280,15 @@ public:
     std::map<std::string,metadb_handle_ptr> handles;
     std::optional<Preview> preview;
     std::future<Preview> previewWork;bool previewDirty=false,autoApply=false;
+    std::future<ApplyResult> applyWork;
     std::future<json> duplicateWork;
     struct ReplyTarget {
         std::string id;
         fs::path replyFile; // Empty for the shared theme state.json channel.
         bool operator==(const ReplyTarget&) const = default;
     };
-    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest;
+    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest,applyRequest;
+    titleformat_object::ptr playCountScript;
     std::map<fs::path,json> readyReplies;
     struct SeekTarget {std::string id;double seconds;Clock::time_point expires;};
     std::optional<SeekTarget> pendingSeek;
@@ -616,7 +619,10 @@ public:
         ss::Track t;t.id=idof(h);file_info_impl info;
         if(h->get_info(info)){t.duration=info.get_length();auto get=[&](const char* k){auto p=info.meta_get(k,0);return p?std::string(p):std::string{};};t.title=get("TITLE");t.artist=get("ARTIST");t.genre=get("GENRE");}
         if(t.title.empty())t.title=narrow(local_path(h->get_path()).stem().wstring());
-        try{pfc::string8 count;titleformat_object::ptr script;titleformat_compiler::get()->compile_safe(script,"$if2(%play_count%,0)");h->format_title(nullptr,count,script,nullptr);t.play_count=std::max(0.0,std::stod(count.c_str()));}catch(...){}
+        try{
+            if(!playCountScript.is_valid())titleformat_compiler::get()->compile_safe(playCountScript,"$if2(%play_count%,0)");
+            if(playCountScript.is_valid()){pfc::string8 count;h->format_title(nullptr,count,playCountScript,nullptr);t.play_count=std::max(0.0,std::stod(count.c_str()));}
+        }catch(...){}
         t.play_count=std::max(t.play_count,lifetime[t.id]);lifetime[t.id]=t.play_count;
         auto fp=fingerprint(h);if(cache.contains(fp)&&cache[fp].contains("features"))try{t.features=cache[fp]["features"].get<std::vector<double>>();}catch(...){}
         if(outFp)*outFp=std::move(fp);
@@ -843,7 +849,7 @@ public:
         j["update"]=updater?updater->status():json::object();j["edition"]=edition;j["fonts"]={{"family","Inter"},{"private_resources",privateFontCount}};
         j["hover_focus"]={{"installed",hoverFocus.installed()},{"surface",hoverFocus.surface()},{"focused",hoverFocus.focused()},{"routed_wheel",hoverFocus.routed()}};
         j["lyrics_panel"]=lyrics?lyrics->status():json::object();
-        if(preview)j["preview"]={{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)},{"total",preview->order.size()}};
+        if(preview)j["preview"]={{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)},{"total",preview->total?preview->total:preview->order.size()}};
         else j["preview"]=nullptr;
         return j;
     }
@@ -874,7 +880,7 @@ public:
     }
     bool pending_reply(const ReplyTarget& target) const {
         // Theme tag saves have a v1 two-stage acknowledgement in tag_edit.
-        return duplicateRequest==target || coverRequest==target ||
+        return duplicateRequest==target || coverRequest==target || applyRequest==target ||
             (!target.replyFile.empty() && tagRequest==target);
     }
     void flush_command_replies(){
@@ -1146,12 +1152,38 @@ public:
             previewWork=std::async(std::launch::async,[p,free,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts),cooldown=std::move(cooldown),lookahead]()mutable{
                 if(free){
                     p.order=ss::order_free(candidates,p.point,p.seed,cooldown,counts,lookahead,anchor?&*anchor:nullptr);
+                    p.total=p.order.size();
+                    p.full=true;
                 }else{
-                    p.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
+                    p.total=candidates.size();
+                    p.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr,size_t(8));
                     if(anchor&&p.order.size()>1&&p.order.front()==anchor->id)std::swap(p.order[0],p.order[1]);
+                    p.full=(candidates.size()<=8);
                 }
                 return p;
             });
+        }
+    }
+    void poll_apply(){
+        if(!applyWork.valid()||applyWork.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        json result={{"ok",true}};
+        try{
+            auto done=applyWork.get();
+            if(done.revision!=revision||done.source!=source){
+                make_preview({{"x",done.point.x},{"y",done.point.y}},false);
+                result={{"ok",false},{"code","stale_preview"},{"message","播放状态已变化，预览已刷新，请再次应用"}};
+            }else{
+                round().preference=done.point;
+                round().remaining=std::move(done.order);
+                preview.reset();previewDirty=false;
+                set_mode(true);
+            }
+        }catch(const std::exception& e){
+            result={{"ok",false},{"error",e.what()},{"message",e.what()}};
+        }
+        if(applyRequest){
+            if(applyRequest->id.empty()&&applyRequest->replyFile.empty()){applyRequest.reset();changed=true;publish();}
+            else finish_deferred(applyRequest,std::move(result));
         }
     }
     void accrue(bool persistCounts=true){
@@ -1777,9 +1809,25 @@ public:
         }
         else if(op=="preview")make_preview(req,false);
         else if(op=="apply"){
+            if(applyWork.valid()){response={{"ok",false},{"code","stale_preview"},{"message","正在应用预览，请稍候"}};changed=true;return;}
             if(!preview||previewDirty||previewWork.valid()||preview->token.empty()||req.value("token",std::string{})!=preview->token){if(!preview)make_preview(req,true);response={{"ok",false},{"code","stale_preview"},{"message","预览已更新，请等待刷新后再次应用"}};changed=true;return;}
             if(preview->revision!=revision||preview->source!=source){auto p=preview->point;make_preview({{"x",p.x},{"y",p.y}},false);response={{"ok",false},{"code","stale_preview"},{"message","播放状态已变化，预览已刷新，请再次应用"}};return;}
-            round().preference=preview->point;round().remaining=preview->order;preview.reset();previewDirty=false;set_mode(true);
+            if(preview->full){
+                round().preference=preview->point;round().remaining=preview->order;preview.reset();previewDirty=false;set_mode(true);
+            }else{
+                auto p=*preview;
+                auto candidates=remaining_tracks();
+                std::optional<ss::Track> anchor;
+                if(const auto* t=track_by_id(nowId))anchor=*t;
+                auto counts=recent_counts();
+                applyRequest=ReplyTarget{req.value("id",std::string{}),replyFile};
+                applyWork=std::async(std::launch::async,[p,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts)]()mutable{
+                    ApplyResult r;r.revision=p.revision;r.source=p.source;r.point=p.point;r.expectedPrefix=p.order;
+                    r.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
+                    if(anchor&&r.order.size()>1&&r.order.front()==anchor->id)std::swap(r.order[0],r.order[1]);
+                    return r;
+                });
+            }
         }
         else if(op=="cancel"){preview.reset();previewDirty=false;autoApply=false;}
         else if(op=="preset"){make_preview(req,true);autoApply=true;}
@@ -2619,7 +2667,7 @@ public:
             }
         }}
         poll_theme_request(now);
-        pump_clients(now);pump_preview();poll_library_duplicates();
+        pump_clients(now);pump_preview();poll_apply();poll_library_duplicates();
         if(!transition_active())cleanup_temporary_playlists();
         save_personal();
         pump_store_save(now);

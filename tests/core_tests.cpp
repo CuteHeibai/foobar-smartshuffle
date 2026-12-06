@@ -603,6 +603,54 @@ void smart_collections_compute_and_mood_partition() {
     const auto capped_res = ss::build_smart_collections(big_catalog, std::vector<json>{}, std::vector<json>{}, now, 25);
     CHECK(capped_res.collections[2].total == 25 && capped_res.collections[2].tracks.size() == 25);
 }
+void order_limit_prefix_and_prepared_similarity_match_full() {
+    static const char* genre_pool[] = {
+        "Rock; Indie", "Electronic; Ambient|IDM", "Jazz, Fusion",
+        "Pop; Dance", "Rock; Alternative", "  Classical ; Piano ", ""
+    };
+    static const char* artist_pool[] = {"Alpha", "Beta", "Gamma", "Delta", "alpha ", "Epsilon", ""};
+    auto build_set = [&](int n) {
+        std::vector<ss::Track> list;
+        list.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            auto t = track("lim_" + std::to_string(i), static_cast<double>(i % 15),
+                           {std::sin(i * 0.7), std::cos(i * 0.4), (i % 7) * 0.25}, genre_pool[i % 7]);
+            t.artist = artist_pool[i % 7];
+            t.is_favorite = (i % 5 == 0);
+            list.push_back(std::move(t));
+        }
+        return list;
+    };
+    const std::vector<ss::Point> points{{0, 0}, {0.6, 0}, {-0.8, 0}, {0, 0.75}, {0, -0.75}, {0.5, 0.7}, {-0.4, -0.6}};
+    const std::vector<int> sizes{1, 5, 8, 25, 120};
+    for (int n : sizes) {
+        const auto list = build_set(n);
+        std::map<std::string, int> recent;
+        for (int i = 0; i < n; i += 4) recent[list[i].id] = i % 5;
+        auto ext_anchor = track("ext_anchor", 3, {0.2, -0.3, 0.5}, "Rock; Indie");
+        ext_anchor.artist = "Alpha";
+        for (const auto& pt : points) {
+            for (uint64_t seed : {1ULL, 42ULL, 987654321ULL}) {
+                const auto full_no_anc = ss::order(list, pt, seed, list[0].id, recent, nullptr);
+                const auto lim_no_anc = ss::order(list, pt, seed, list[0].id, recent, nullptr, 8);
+                const std::size_t expected_len = std::min<std::size_t>(8, list.size());
+                CHECK(lim_no_anc.size() == expected_len);
+                CHECK(std::equal(lim_no_anc.begin(), lim_no_anc.end(), full_no_anc.begin()));
+
+                const auto full_anc = ss::order(list, pt, seed, "", recent, &ext_anchor);
+                const auto lim_anc = ss::order(list, pt, seed, "", recent, &ext_anchor, 8);
+                CHECK(lim_anc.size() == expected_len);
+                CHECK(std::equal(lim_anc.begin(), lim_anc.end(), full_anc.begin()));
+            }
+        }
+    }
+    CHECK(ss::order(build_set(20), {0.5, 0.5}, 7, "", {}, nullptr, 0).empty());
+    // Verify tag similarity precision on multi-genre/mixed-case/empty inputs
+    auto t1 = track("s1", 0, {}, "Rock; Indie;  ALT "); t1.artist = " BandA ";
+    auto t2 = track("s2", 0, {}, "alt, pop | rock"); t2.artist = "banda";
+    const double expected_sim = 0.75 * (2.0 / 4.0) + 0.25 * 1.0;
+    CHECK(std::abs(ss::similarity(t1, t2) - expected_sim) < 1e-12);
+}
 }
 int main() {
     const std::pair<const char*, void(*)()> tests[]{
@@ -629,7 +677,8 @@ int main() {
         {"artist spread anti-clumping", artist_spread_reduces_clumping},
         {"similar tracks radio ranking & fallback", similar_tracks_radio_ranking_fallback_and_artist_spread},
         {"preference signals favorites/listening/guard/neutral", preference_signals_favorites_listening_guard_and_neutrality},
-        {"smart collections compute & mood partition", smart_collections_compute_and_mood_partition}
+        {"smart collections compute & mood partition", smart_collections_compute_and_mood_partition},
+        {"order(limit) prefix equivalence & tag similarity", order_limit_prefix_and_prepared_similarity_match_full}
     };
     int failures = 0;
     for (const auto& [name, test] : tests) {
