@@ -6,8 +6,8 @@
 function drawSongs(gr,r){
   ssMeterCell=null; HB_TR=[]; HB_CARD=[]; HB_SG=null; HB_RGNORM=null; HB_SONGS_PLAY=null;
   var songsOk=ensureBuilt('songs',songsReady,songsSteps);
-  if(!songsOk || !gateReady('songsart',rowHandlesSongs(),0,ROW_GATE_MS)){   // 0 = the default cap
-    if(songsOk || skelVisible('songs')) drawViewSkeleton(gr,r);
+  if(!songsOk){
+    if(skelVisible('songs')) drawViewSkeleton(gr,r);
     return;
   }
   var cov=libChoice(), g=songsGroup;

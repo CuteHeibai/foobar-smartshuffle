@@ -92,8 +92,50 @@ function pumpArt(){
   }
 }
 
+var artFadeMap={},ssRowArtFading=false,SS_ART_FADE_MS=200;
+function ssArtFadeTick(){
+  var now=Date.now(),active=false;
+  for(var k in artFadeMap){
+    var e=artFadeMap[k];
+    if(!e){delete artFadeMap[k];continue;}
+    if(!e.painted){
+      if(now-e.arrived>1500)delete artFadeMap[k];
+      else active=true;
+    }else if(now-e.painted>=SS_ART_FADE_MS){
+      delete artFadeMap[k];
+    }else active=true;
+  }
+  if(!active&&typeof ssAnimUnregister==='function')ssAnimUnregister('art:fade');
+  if(typeof fsMode!=='undefined'&&fsMode){if(typeof repaintAll==='function')repaintAll();}
+  else{
+    if(typeof repaintMain==='function')repaintMain(true);
+    if(typeof repaintQueue==='function')repaintQueue(true);
+  }
+}
+function ssScheduleCoverFade(){
+  if(typeof ssAnimRegister!=='function'||typeof ssAnimEnabled!=='function'||!ssAnimEnabled())return;
+  ssAnimRegister('art:fade',ssArtFadeTick);
+}
+function ssArtFadeAlpha(key){
+  if(!key||typeof ssAnimRegister!=='function'||typeof ssAnimEnabled!=='function'||!ssAnimEnabled())return 255;
+  var e=artFadeMap[key];
+  if(!e)return 255;
+  var now=Date.now();
+  if(!e.painted){
+    if(now-e.arrived>1500){delete artFadeMap[key];return 255;}
+    e.painted=now;
+  }
+  var elapsed=now-e.painted;
+  if(elapsed>=SS_ART_FADE_MS){delete artFadeMap[key];return 255;}
+  var t=Math.max(0,Math.min(1,elapsed/SS_ART_FADE_MS));
+  var ease=typeof ssAnimEvalBezier==='function'?ssAnimEvalBezier(t):t;
+  ssRowArtFading=true;
+  ssScheduleCoverFade();
+  return Math.max(0,Math.min(254,Math.round(255*ease)));
+}
 function artDone(key,img){
   capPut(artCache,artOrder,ART_CAP,key,img||null);
+  if(img&&typeof ssAnimEnabled==='function'&&ssAnimEnabled())artFadeMap[key]={arrived:Date.now(),painted:0};
   delete artPending[key];
   artInFlight--; pumpArt();
 }
@@ -213,10 +255,14 @@ function rowCover(row){
   return p.list.length?p.list[0]:row.handle;
 }
 function drawCover(gr,x,y,sz,rad,h,seed,key){
-  var img=h?getThumb(h,key||albKey(h),sz):null;
-  if(img){ gr.DrawImage(img,x,y,sz,sz,0,0,img.Width,img.Height,0,255); }
-  else if(rad>0){ ssFillContinuousRect(gr,x,y,sz,sz,rad,rad,coverCol(seed)); }
-  else { gr.FillSolidRect(x,y,sz,sz,coverCol(seed)); }
+  var ak=h?(key||albKey(h)):'';
+  var img=h?getThumb(h,ak,sz):null;
+  var alpha=img?ssArtFadeAlpha(ak):255;
+  if(!img||alpha<255){
+    if(rad>0){ ssFillContinuousRect(gr,x,y,sz,sz,rad,rad,coverCol(seed)); }
+    else { gr.FillSolidRect(x,y,sz,sz,coverCol(seed)); }
+  }
+  if(img&&alpha>0){ gr.DrawImage(img,x,y,sz,sz,0,0,img.Width,img.Height,0,alpha); }
 }
 /* dominant colour of an album's art, for header gradients (cached; falls back to placeholder) */
 var hueCache={};

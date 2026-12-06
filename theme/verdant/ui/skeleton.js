@@ -49,7 +49,7 @@ function shimmer(gr,x,y,w,h){
    text. Waiting on them buys nothing, so row views pass ROW_GATE_MS instead and let the thumbnails
    arrive late. On a fast library the covers still beat that budget and nothing changes; on a slow
    one the list appears at once instead of sitting behind a skeleton for seconds. */
-var gates={}, gateWaiting=0, GATE_BATCH=60, GATE_MAX=ART_CAP-60, GATE_TIMEOUT=12000, ROW_GATE_MS=600;
+var gates={}, gateWaiting=0, GATE_BATCH=60, GATE_MAX=ART_CAP-60, GATE_TIMEOUT=3000, ROW_GATE_MS=600;
 function gateReady(key,handles,max,budget){
   var g=gates[key];
   if(g && g.done) return true;

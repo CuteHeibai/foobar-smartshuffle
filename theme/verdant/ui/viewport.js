@@ -57,7 +57,14 @@ function ssDrawCachedRow(parent,key,x,y,w,h,draw,enabled){
     gr.SetSmoothingMode(2);gr.SetInterpolationMode(5);gr.FillSolidRect(0,0,w,h,COL.base);
     var prevBg=typeof ssPaneTextBg!=='undefined'?ssPaneTextBg:undefined;
     if(typeof ssPaneTextBg!=='undefined')ssPaneTextBg=COL.base;
+    if(typeof ssRowArtFading!=='undefined')ssRowArtFading=false;
     try{draw(ssTranslatedGraphics(gr,x,y));}finally{if(prevBg!==undefined)ssPaneTextBg=prevBg;image.ReleaseGraphics(gr);}
+    if(typeof ssRowArtFading!=='undefined'&&ssRowArtFading){
+      ssRowArtFading=false;
+      parent.DrawImage(image,x,y,w,h,0,0,w,h);
+      if(typeof image.Dispose==='function')try{image.Dispose();}catch(e){}
+      return;
+    }
     entry=ssRowRasters[key]={image:image};ssRowRasterCount++;
   }
   parent.DrawImage(entry.image,x,y,w,h,0,0,w,h);

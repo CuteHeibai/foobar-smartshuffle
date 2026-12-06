@@ -326,4 +326,63 @@ test('play button smoothly eases hover scale (1.0->1.06) and press scale (0.96) 
   assert.strictEqual(h.activeIntervals, 0, 'timer stops once settled');
 });
 
+test('cover arrival fades in over 200ms, bypasses row raster cache during fade, and enters cache at alpha=255', () => {
+  const h = makeHarness();
+  h.c.ART_CAP = 50; h.c.artOrder = []; h.c.capPut = (m, o, cap, k, v) => { m[k] = v; };
+  h.c.TF = { albkey: { EvalWithMetadb: handle => handle.Path } };
+  h.c.COL = { base: 0xFF141414 };
+  h.c.coverCol = () => 0xFF2A2A2A;
+  h.c.ssFillContinuousRect = () => {};
+  h.c.ssQuietRows = true; h.c.ssResizing = null;
+  let created = 0, disposed = 0;
+  h.c.gdi = {
+    CreateImage: (w, ht) => {
+      created++;
+      return {
+        Width: w, Height: ht,
+        GetGraphics: () => ({ SetSmoothingMode() {}, SetInterpolationMode() {}, FillSolidRect() {}, DrawImage() {} }),
+        ReleaseGraphics() {},
+        Dispose() { disposed++; }
+      };
+    }
+  };
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/viewport.js'), 'utf8'), h.c, { filename: 'viewport.js' });
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'data/art.js'), 'utf8'), h.c, { filename: 'art.js' });
+  const coverImg = { Width: 40, Height: 40 };
+  h.c.getThumb = (handle, key) => h.c.artCache[key] || null;
+  const handle = { Path: 'album-1' };
+  const alphas = [];
+  const parent = { DrawImage() {} };
+  h.c.artInFlight = 1;
+  h.c.artDone('album-1', coverImg);
+  // First paint starts 200ms fade -> must NOT be stored in ssRowRasters
+  h.c.ssDrawCachedRow(parent, 'pl:0', 0, 0, 400, 48, g => {
+    const origDraw = g.DrawImage;
+    g.DrawImage = (img, x, y, w, ht, sx, sy, sw, sh, ang, a) => { alphas.push(a); origDraw(img, x, y, w, ht, sx, sy, sw, sh, ang, a); };
+    h.c.drawCover(g, 8, 4, 40, 4, handle, 's', 'album-1');
+  });
+  assert.strictEqual(h.c.ssRowRasterCount, 0, 'fading row is never cached');
+  assert.strictEqual(disposed, 1, 'temporary fading row bitmap is disposed');
+  assert.strictEqual(h.activeIntervals, 1, 'cover fade runs on unified ssAnim timer');
+  // Mid-fade (100ms)
+  h.step(50); h.step(50);
+  alphas.length = 0;
+  h.c.ssDrawCachedRow(parent, 'pl:0', 0, 0, 400, 48, g => {
+    g.DrawImage = (img, x, y, w, ht, sx, sy, sw, sh, ang, a) => { alphas.push(a); };
+    h.c.drawCover(g, 8, 4, 40, 4, handle, 's', 'album-1');
+  });
+  assert.ok(alphas[0] > 0 && alphas[0] < 255, 'cover alpha fades smoothly mid-way (got ' + alphas[0] + ')');
+  assert.strictEqual(h.c.ssRowRasterCount, 0, 'still uncached while fading');
+  // Past 200ms -> alpha 255, enters cache, timer stops
+  h.step(50); h.step(50); h.step(20);
+  alphas.length = 0;
+  h.c.ssDrawCachedRow(parent, 'pl:0', 0, 0, 400, 48, g => {
+    g.DrawImage = (img, x, y, w, ht, sx, sy, sw, sh, ang, a) => { alphas.push(a); };
+    h.c.drawCover(g, 8, 4, 40, 4, handle, 's', 'album-1');
+  });
+  assert.strictEqual(alphas[0], 255, 'cover reaches full opacity at 200ms');
+  assert.strictEqual(h.c.ssRowRasterCount, 1, 'settled row enters ssRowRasters cache');
+  assert.strictEqual(h.activeIntervals, 0, 'cover fade timer auto-stops');
+});
+
 console.log(`${passed} animation layer checks passed`);

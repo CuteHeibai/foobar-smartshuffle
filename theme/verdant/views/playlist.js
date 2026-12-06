@@ -6,10 +6,10 @@ function drawPlaylist(gr,r){
   ssMeterCell=null; HB_TR=[]; HB_PLAYLIST_PLAY=null; HB_PLADD_FILES=null; HB_PLADD_FOLDER=null;
   var p=activePl();
   // the header reads meta too (track count, total duration), so the whole view waits on it, and
-  // then on the artwork the reveal will actually show
+  // Row views render text immediately once metadata is ready; thumbnails fade in asynchronously on arrival.
   var metaOk=ensureBuilt('meta'+p.i,function(){ return metaReady(p.i); },function(){ return metaSteps(p.i); });
-  if(!metaOk || !gateReady('plart'+p.i,rowHandlesPl(p.i),0,ROW_GATE_MS)){   // 0 = the default cap
-    if(metaOk || skelVisible('meta'+p.i)) drawViewSkeleton(gr,r);
+  if(!metaOk){
+    if(skelVisible('meta'+p.i)) drawViewSkeleton(gr,r);
     return;
   }
   gr.FillGradRect(r.x,r.y,r.w,M.headH,90,ssLibraryHeaderColor(artHue(plChoice(p.i).single,p.name)),COL.base,1.0);
