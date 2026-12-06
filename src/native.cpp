@@ -1047,10 +1047,10 @@ public:
     void on_items_added(t_size p,t_size,const pfc::list_base_const_t<metadb_handle_ptr>&,const bit_array&)override{markdirty(p);}
     void on_items_removed(t_size p,const bit_array&,t_size,t_size)override{markdirty(p);}
     void on_items_reordered(t_size p,const t_size*,t_size)override{markdirty(p);}
-    void on_playlist_renamed(t_size p,const char*,t_size)override{markdirty(p);}
+    void on_playlist_renamed(t_size p,const char*,t_size)override{if(!inside&&!internal(p))changed=true;}
     void on_playback_order_changed(t_size p)override{if(!inside&&enabled&&p!=0)pendingMode=p;changed=true;}
-    void on_playlists_removed(const bit_array&,t_size,t_size)override{if(!inside)dirty=true;}
-    void markdirty(size_t p){if(!inside&&!internal(p))dirty=true;}
+    void on_playlists_removed(const bit_array&,t_size,t_size)override{if(inside)return;if(!source.empty()&&index_of_source()==~size_t(0))dirty=true;else changed=true;}
+    void markdirty(size_t p){if(inside||internal(p))return;if(!source.empty()&&p==index_of_source())dirty=true;else changed=true;}
     void process_new(NewTrack e){
         nowId=idof(e.handle);
         if(!e.queued && queuedStarts.erase(nowId)>0)e.queued=true;
