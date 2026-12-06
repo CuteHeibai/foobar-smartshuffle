@@ -243,3 +243,28 @@ function ssAnimTick(forcedDt){
   for(i=0;i<doneList.length;i++)doneList[i].fn(doneList[i].val);
   if(ssAnimActiveCount()<=0)ssAnimStopTimer();
 }
+
+var ssBtnPressed='',_ssBtnVals={},_ssBtnTargets={};
+function ssBtnAnim(key,target,dur,zone,rect){
+  if(!ssAnimEnabled()){
+    _ssBtnTargets[key]=target;_ssBtnVals[key]=target;
+    return target;
+  }
+  if(_ssBtnVals[key]===undefined){
+    _ssBtnVals[key]=target;_ssBtnTargets[key]=target;
+    return target;
+  }
+  if(_ssBtnTargets[key]!==target){
+    _ssBtnTargets[key]=target;
+    var start=_ssBtnVals[key];
+    ssAnimEase('btn:'+key,target,dur||120,{
+      from:start,zone:zone||'bar',rect:rect||null,
+      onUpdate:function(v){_ssBtnVals[key]=v;},
+      onDone:function(){_ssBtnVals[key]=target;}
+    });
+  }
+  return _ssBtnVals[key];
+}
+function ssBtnReset(){
+  ssBtnPressed='';_ssBtnVals={};_ssBtnTargets={};
+}

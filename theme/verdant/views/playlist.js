@@ -142,10 +142,14 @@ var PILL_H=42;
 function pillW(gr,label){ return Math.max(140,gr.CalcTextWidth(label,FONT.pl)+48); }
 function drawPill(gr,x,y,w,label,primary){
   var hb={x0:x-3,y0:y-3,x1:x+w+3,y1:y+PILL_H+3};
-  var g=hv(hb.x0,hb.y0,hb.x1,hb.y1)?2:0;
+  var isHot=hv(hb.x0,hb.y0,hb.x1,hb.y1);
+  var isDown=isHot&&typeof ssBtnPressed!=='undefined'&&ssBtnPressed==='pill:'+label;
+  var target=isDown?-0.5:(isHot?1:0);
+  var t=typeof ssBtnAnim==='function'?ssBtnAnim('pill:'+label,target,120,'main'):(isHot?1:0);
+  var g=2*t;
   var bx=x-g, by=y-g, bw=w+g*2, bh=PILL_H+g*2, rad=bh/2;
   if(primary) ssFillContinuousRect(gr,bx,by,bw,bh,rad,rad,COL.text);
-  else strokeRound(gr,bx,by,bw,bh,rad,g?2:1,g?COL.text:COL.text2);
+  else strokeRound(gr,bx,by,bw,bh,rad,t>0.5?2:1,(typeof blend==='function'&&t>0&&t<1)?blend(COL.text2,COL.text,t):(t>=0.5?COL.text:COL.text2));
   tC(gr,label,FONT.pl,primary?COL.black:COL.text,bx,by,bw,bh);
   return hb;
 }

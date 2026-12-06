@@ -305,4 +305,25 @@ test('floating overlay scrollbar widens smoothly on hover and fades out 1s after
   assert.strictEqual(h.repaints.main, 0, 'only repaints scrollbar strip');
 });
 
+test('play button smoothly eases hover scale (1.0->1.06) and press scale (0.96) over 120ms', () => {
+  const h = makeHarness();
+  assert.strictEqual(h.c.ssBtnAnim('play', 1.0, 120, 'bar'), 1.0);
+  // Hover -> 1.06
+  h.c.ssBtnAnim('play', 1.06, 120, 'bar');
+  h.step(50);
+  const midHover = h.c.ssBtnAnim('play', 1.06, 120, 'bar');
+  assert.ok(midHover > 1.005 && midHover < 1.059, 'hover eases smoothly between 1.0 and 1.06');
+  h.step(40); h.step(40);
+  assert.strictEqual(h.c.ssBtnAnim('play', 1.06, 120, 'bar'), 1.06);
+  // Press -> 0.96
+  h.c.ssBtnAnim('play', 0.96, 120, 'bar');
+  h.step(50);
+  const midPress = h.c.ssBtnAnim('play', 0.96, 120, 'bar');
+  assert.ok(midPress < 1.05 && midPress > 0.96, 'press eases smoothly toward 0.96');
+  h.step(40); h.step(40);
+  assert.strictEqual(h.c.ssBtnAnim('play', 0.96, 120, 'bar'), 0.96);
+  assert.strictEqual(h.repaints.all, 0, 'button easing uses zone repaint instead of repaintAll');
+  assert.strictEqual(h.activeIntervals, 0, 'timer stops once settled');
+});
+
 console.log(`${passed} animation layer checks passed`);

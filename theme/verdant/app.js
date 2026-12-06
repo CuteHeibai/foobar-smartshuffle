@@ -453,11 +453,15 @@ function on_mouse_lbtn_down(x,y){
   if(ssPointerDown(x,y)) return;
   if(fsMode){
     if(fsView==='stats'&&ssStatsPointerDown(x,y))return;
+    var fsPlay=hit(HB_CTRL,x,y);
+    if(fsPlay&&fsPlay.act==='play'&&typeof ssBtnPressed!=='undefined'){ssBtnPressed='play';repaintAll();}
     if(HB_SEEK&&inRect(x,y,HB_SEEK)){drag='seek';dragFrac=seekFrac(x);repaintBar();}
     else if(HB_VOL&&inRect(x,y,HB_VOL)){drag='vol';applyVol(x);}
     else if(fsView==='stats'&&SB&&inRect(x,y,SB)){drag='scroll';setScroll(y);}
     return;
   }
+  var barHit=hit(HB_CTRL,x,y);
+  if(barHit&&barHit.act==='play'&&typeof ssBtnPressed!=='undefined'){ssBtnPressed='play';repaintBar();}
   if(confirmDel||renameEdit||sgMenuOpen||plSortMenuOpen||dupPrompt||rgPrompt) return;
   if(view==='stats'&&ssStatsPointerDown(x,y))return;
   if(!fsMode&&view==='smart_collections'&&typeof ssSmartPointerDown==='function'&&ssSmartPointerDown(x,y))return;
@@ -592,6 +596,8 @@ function on_mouse_lbtn_up(x,y){
     if(miniHit&&miniHit.act===pressed)ssMiniAction(pressed,x);
     return;
   }
+  var prevBtnPressed=typeof ssBtnPressed!=='undefined'?ssBtnPressed:'';
+  if(prevBtnPressed){ssBtnPressed='';if(fsMode)repaintAll();else if(prevBtnPressed==='play')repaintBar();else repaintMain();}
   var playlistPressed=ssPlaylistPlayDown,trackPressed=ssTrackPlayDown,queuePressed=ssQueueActionDown,queueRemovePressed=typeof ssQueueRemoveDown!=='undefined'?ssQueueRemoveDown:null,queueHdrPressed=ssQueueHdrDown,morePressed=ssRowMoreDown;
   var playlistPick=ssPlaylistPickDown;ssPlaylistPickDown=null;
   var lyricPlay=ssLyricPlayDown;ssLyricPlayDown=false;
@@ -915,6 +921,7 @@ function on_mouse_leave(){
     return;
   }
   ssMenuLeave();
+  if(typeof ssBtnPressed!=='undefined'&&ssBtnPressed){ssBtnPressed='';if(fsMode)repaintAll();else repaintBar();}
   mx=-1; my=-1; if(typeof ssSettingsMouseLeave==='function')ssSettingsMouseLeave();
   if(typeof ssUpdateControlHover==='function')ssUpdateControlHover();
   if(fsMode){if(hoverKey){hoverKey='';repaintAll();}return;}
