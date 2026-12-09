@@ -6,8 +6,38 @@ var ssModal=false, ssDraft={x:0,y:0}, ssDraftTimer=null, ssDragging=false, ssSee
 var ssOwnOpen={}, ssApplyId='', ssMessage='', ssError='', ssLastJSON='', ssOpenDraftPending=false;
 var ssStarted=false,ssStarting=false,ssPrevSigs=null;
 var ssDraftDue=0;
+var SS_DESKTOP_LYRICS_MODES=[['bilingual','双语'],['double','双行'],['single','单行']];
+var SS_DESKTOP_LYRICS_COLORS=[['apple_blue','Apple 蓝'],['apple_white','纯白'],['gold','琥珀金'],['mint','薄荷绿'],['netease_red','网易云红']];
+var SS_DESKTOP_LYRICS_STEPS={font_size:{min:18,max:56,step:2},offset_ms:{min:-10000,max:10000,step:500}};
+function ssDesktopLyricsConfig(state){
+  var cfg=state&&state.desktop_lyrics;
+  return cfg&&typeof cfg.enabled==='boolean'?cfg:null;
+}
+function ssDesktopLyricsTarget(field){
+  // Commands are serialized. Use queued intent for repeated clicks, while drawing confirmed state.
+  for(var i=ssOut.length-1;i>=0;i--){
+    if(ssOut[i].op==='desktop_lyrics'&&ssOut[i][field]!==undefined)return ssOut[i][field];
+  }
+  if(ssFlight&&ssFlight.op==='desktop_lyrics'&&ssFlight[field]!==undefined)return ssFlight[field];
+  var cfg=ssDesktopLyricsConfig(ssState);
+  return cfg?cfg[field]:undefined;
+}
+function ssDesktopLyricsToggle(field){
+  if(!ssDesktopLyricsConfig(ssState))return;
+  var patch={};patch[field]=!ssDesktopLyricsTarget(field);
+  ssSend('desktop_lyrics',patch);
+}
+function ssDesktopLyricsStep(field,direction){
+  var cur=ssDesktopLyricsTarget(field);
+  if(typeof cur!=='number'||!isFinite(cur))return;
+  var bounds=SS_DESKTOP_LYRICS_STEPS[field];
+  var next=Math.max(bounds.min,Math.min(bounds.max,cur+direction*bounds.step));
+  if(next===cur)return;
+  var patch={};patch[field]=next;
+  ssSend('desktop_lyrics',patch);
+}
 function ssStateSignatures(s){
-  var p=s.personal||{};
+  var p=s.personal||{},dly=ssDesktopLyricsConfig(s);
   return {
     queue:JSON.stringify([s.enabled,s.shuffle_strategy,s.source,s.source_name,s.round,s.remaining_count,s.remaining_truncated,s.native_order,s.order_name,s.now_id,s.point,s.remaining,s.queue,s.native_next,s.native_next_count,s.radio,s.smart_collection,s.return_source,s.resume]),
     scan:JSON.stringify(s.scan||null),
@@ -19,6 +49,7 @@ function ssStateSignatures(s){
     metadata:JSON.stringify(s.metadata||null),
     theme:JSON.stringify([s.theme&&s.theme.appearance,s.ui_layout_reset,s.mini_player]),
     settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.global_hotkeys,s.preference_signals]),
+    desktopLyrics:JSON.stringify(dly&&[dly.enabled,dly.locked,dly.mode,dly.karaoke_fill,dly.font_size,dly.color_preset,dly.offset_ms]),
     error:JSON.stringify([s.error||'',ssError||'',ssMessage||'']),
     tagEdit:JSON.stringify(s.tag_edit||null)
   };
@@ -109,6 +140,12 @@ function ssAcceptState(s){
     if(done&&s.response.ok===true&&s.response[k]!==undefined)s[k]=s.response[k];
     if(s[k]===undefined&&previous[k]!==undefined)s[k]=previous[k];
   });
+  // Native may publish fresher settings alongside an earlier command result.
+  if(!ssDesktopLyricsConfig(s)){
+    var acknowledged=done&&done.op==='desktop_lyrics'&&s.response.ok&&ssDesktopLyricsConfig(s.response);
+    if(acknowledged)s.desktop_lyrics=acknowledged;
+    else if(ssDesktopLyricsConfig(previous))s.desktop_lyrics=previous.desktop_lyrics;
+  }
   ssState=s;
   if(previous.mini_player&&previous.mini_player.enabled&&s.mini_player&&!s.mini_player.enabled){
     // Native exit has already restored the user's placement, including on a compact startup.
@@ -190,13 +227,16 @@ function ssAcceptState(s){
   var updateChanged=sigs.update!==prevSigs.update;
   var metadataChanged=sigs.metadata!==prevSigs.metadata;
   var settingsChanged=sigs.settings!==prevSigs.settings;
+  var desktopLyricsChanged=sigs.desktopLyrics!==prevSigs.desktopLyrics;
   var errorChanged=sigs.error!==prevSigs.error;
   var sourceChanged=s.source!==previous.source||s.source_name!==previous.source_name||s.enabled!==previous.enabled;
   var personalToggleChanged=(!!(previous.personal&&previous.personal.enabled))!==(!!(s.personal&&s.personal.enabled));
 
   if(curView==='settings'&&typeof ssSettingsRepaint==='function'&&
-     (scanChanged||updateChanged||settingsChanged||
+     (scanChanged||updateChanged||settingsChanged||desktopLyricsChanged||
       (done&&['dsp_update','dsp_state','library_duplicates','backup_export','backup_import','open_shortcuts','global_hotkeys','update_check','update_config','update_install','scan_pause','scan_retry','personal_config','listening_stats_config','shuffle_strategy','preference_signals'].indexOf(done.op)>=0))){
+    if(desktopLyricsChanged&&typeof ssSettingsAnimateDesktopLyrics==='function')
+      ssSettingsAnimateDesktopLyrics(ssDesktopLyricsConfig(previous),ssDesktopLyricsConfig(s));
     ssSettingsRepaint();
   }
   var needMain=false,needMainScrollOnly=false;
@@ -208,7 +248,7 @@ function ssAcceptState(s){
 
   var needQueue=queueChanged||(done&&['queue_add','queue_remove','queue_clear','queue_reorder','queue_page','queue_add_playlists','set_source','return_source','restart'].indexOf(done.op)>=0);
   var needNav=playlistsChanged||sourceChanged||personalToggleChanged;
-  var needBar=queueChanged||personalNowChanged||errorChanged||(done&&done.op==='personal_set');
+  var needBar=queueChanged||personalNowChanged||desktopLyricsChanged||errorChanged||(done&&done.op==='personal_set');
 
   if(needMain&&typeof repaintMain==='function')repaintMain(needMainScrollOnly);
   if(needQueue&&typeof repaintQueue==='function')repaintQueue(false);

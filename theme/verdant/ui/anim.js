@@ -1,4 +1,4 @@
-﻿/* verdant/ui/anim.js -- unified 16ms dt-driven animation manager (critically-damped spring & cubic-bezier).
+﻿/* verdant/ui/anim.js -- unified 16ms dt-driven animation manager (damped spring & cubic-bezier).
    Loaded after ui/motion.js and before views/* so every view and motion layer shares one timer and
    zone-scoped repaint scheduler without ever invalidating row rasters during motion. */
 
@@ -40,6 +40,21 @@ function ssAnimEaseCurve(u){
   return ((ay*t+by)*t+cy)*t;
 }
 
+/* Advance displacement and velocity together so an interrupted spring keeps its momentum. */
+function ssAnimAdvanceSpring(state,target,dt,omega,damping){
+  var d=state.value-target,v=state.velocity;
+  if(damping>0&&damping<1){
+    var decay=omega*damping,wd=omega*Math.sqrt(1-damping*damping);
+    var exp=Math.exp(-decay*dt),cos=Math.cos(wd*dt),sin=Math.sin(wd*dt)/wd;
+    state.value=target+exp*(d*cos+(v+decay*d)*sin);
+    state.velocity=exp*(v*cos-(decay*v+omega*omega*d)*sin);
+  }else{
+    var exp=Math.exp(-omega*dt),coeff=v+omega*d;
+    state.value=target+(d+coeff*dt)*exp;
+    state.velocity=(v-omega*coeff*dt)*exp;
+  }
+}
+
 /* Exact closed-form critically-damped spring step (unconditionally stable for any dt).
    omega = natural angular frequency in rad/s (default 18 -> ~220ms settle, zero overshoot). */
 function ssAnimStepSpring(key,current,target,dtMs,omega,epsilon){
@@ -60,17 +75,12 @@ function ssAnimStepSpring(key,current,target,dtMs,omega,epsilon){
     delete ssAnimSprings[key];
     return {value:target,velocity:0,done:true};
   }
-  var dt=Math.max(0.001,Math.min(0.05,dtMs/1000));
-  var v=st.velocity;
-  var exp=Math.exp(-omega*dt);
-  var coeff=v+omega*d;
-  var nextVal=target+(d+coeff*dt)*exp;
-  var nextVel=(v-omega*coeff*dt)*exp;
+  ssAnimAdvanceSpring(st,target,Math.max(0,dtMs/1000),omega,1);
+  var nextVal=st.value,nextVel=st.velocity;
   if(Math.abs(nextVal-target)<epsilon&&Math.abs(nextVel)<epsilon*2){
     delete ssAnimSprings[key];
     return {value:target,velocity:0,done:true};
   }
-  st.value=nextVal;st.velocity=nextVel;
   return {value:nextVal,velocity:nextVel,done:false};
 }
 
@@ -127,7 +137,7 @@ function ssAnimUnregister(key){
   ssAnimCancel(key);
 }
 
-/* Animate key toward target using critically-damped spring. */
+/* Animate key toward target using an optionally underdamped spring. */
 function ssAnimSpring(key,target,opts){
   opts=opts||{};
   var cur=ssAnimMap[key]?ssAnimMap[key].value:(opts.from!==undefined?opts.from:target);
@@ -144,7 +154,7 @@ function ssAnimSpring(key,target,opts){
   if(!ssAnimMap[key])ssAnimCount++;
   ssAnimMap[key]={
     mode:'spring',value:cur,velocity:vel,target:target,
-    omega:opts.omega||18,epsilon:eps,
+    omega:opts.omega||18,damping:opts.damping>0&&opts.damping<1?opts.damping:1,epsilon:eps,
     zone:opts.zone||'',rect:opts.rect||null,
     onUpdate:opts.onUpdate||null,onDone:opts.onDone||null
   };
@@ -196,6 +206,7 @@ function ssAnimRepaintEntry(zone,rect){
 
 function ssAnimTick(forcedDt){
   var now=Date.now();
+  var springDt=Math.max(0,typeof forcedDt==='number'?forcedDt:now-ssAnimLast)/1000;
   var dt=typeof forcedDt==='number'?Math.max(1,Math.min(80,forcedDt)):Math.max(1,Math.min(50,now-ssAnimLast));
   ssAnimLast=now;
   var enabled=ssAnimEnabled();
@@ -214,9 +225,7 @@ function ssAnimTick(forcedDt){
       e.value=e.from+(e.target-e.from)*eased;
       if(u>=1){e.value=e.target;finished=true;}
     }else{
-      var d=e.value-e.target,dtS=dt/1000,w=e.omega,exp=Math.exp(-w*dtS),c=e.velocity+w*d;
-      e.value=e.target+(d+c*dtS)*exp;
-      e.velocity=(e.velocity-w*c*dtS)*exp;
+      ssAnimAdvanceSpring(e,e.target,springDt,e.omega,e.damping);
       if(Math.abs(e.value-e.target)<=e.epsilon&&Math.abs(e.velocity)<=e.epsilon*2){
         e.value=e.target;e.velocity=0;finished=true;
       }
@@ -243,6 +252,7 @@ function ssAnimTick(forcedDt){
 var ssBtnPressed='',_ssBtnVals={},_ssBtnTargets={};
 function ssBtnAnim(key,target,dur,zone,rect){
   if(!ssAnimEnabled()){
+    if(ssAnimHas('btn:'+key))ssAnimCancel('btn:'+key);
     _ssBtnTargets[key]=target;_ssBtnVals[key]=target;
     return target;
   }
@@ -253,7 +263,7 @@ function ssBtnAnim(key,target,dur,zone,rect){
   if(_ssBtnTargets[key]!==target){
     _ssBtnTargets[key]=target;
     var start=_ssBtnVals[key];
-    ssAnimEase('btn:'+key,target,dur||120,{
+    ssAnimSpring('btn:'+key,target,{omega:28,damping:0.80,epsilon:0.0002,
       from:start,zone:zone||'bar',rect:rect||null,
       onUpdate:function(v){_ssBtnVals[key]=v;},
       onDone:function(){_ssBtnVals[key]=target;}

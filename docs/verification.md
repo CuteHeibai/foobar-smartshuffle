@@ -5,7 +5,7 @@
 在仓库根目录运行：
 
 ```powershell
-.\scripts\build.ps1 -TestsOnly
+.\scripts\build.ps1 -TestsOnly -Windowless
 node tests/theme_tests.js
 node tests/theme_regressions.js
 node tests/theme_color_tests.js
@@ -22,6 +22,8 @@ python -m unittest discover -s tests -p test_update_apply.py
 ```
 
 原生测试覆盖轮次完整性、去重、偏好方向、持久化、焦点策略和更新包选择。主题测试覆盖坐标、草稿、布局、滚动、多选及菜单行为。安装测试检查界面保留、备份、回滚及路径范围。
+
+`-Windowless` 跳过需要 HWND 的焦点策略、全局热键注册和桌面歌词窗口用例，仍运行歌词配置、解析和来源匹配用例。需要窗口验证时，先按仓库约束确认启动命令，再运行 `build\desktop_lyrics_tests.exe --window`，或运行完整的 `scripts\build.ps1 -TestsOnly`。
 
 `build.ps1 -TestsOnly` 同时运行个人记录模型测试，覆盖独立播放事件、实际时长、分页、去重、保留期限、事务式加载和未知版本保护。`personal_ui_tests.js` 检查页面请求、过期响应、当前进度合并、跨来源入队、成员标记预取与整数像素布局。安装测试验证个人记录升级保留及备份恢复。
 
@@ -56,6 +58,8 @@ python -m unittest discover -s tests -p test_update_apply.py
 `host_random_start.py` 自行启停空输出副本，调用真实底栏播放及空格键脚本回调，检查从随机剩余队列首项起播、暂停续播、手动插队优先及原生模式。使用生成的 WAV，结束后还原原有个人记录、调度存储和测试脚本。
 
 `host_personal.py` 自行启停空输出副本，使用项目生成的 WAV 检查历史、暂停与 seek、自然结束与手动切歌、重复播放、保存失败恢复、重启持久化和未知版本文件保护。同时通过 SDK 首选项实例检查开关默认关闭、应用与取消，以及关闭后停止记录、运行中启用和数据保留。`host_personal_ui.py` 通过完整 JSplitter 回调与真实 SDK 句柄检查三个页面、分页、收藏／稍后听、跨来源入队与不同窗口尺寸的裁切。两者完成后关闭功能并还原原有个人数据和调度存储，不更改音频文件。
+
+桌面歌词使用 `python -B tests/host_desktop_lyrics.py --edition full` 和 `--edition core` 分别验收。两个命令从便携测试副本准备空输出宿主，在独立 Win32 桌面上启动，并使用生成的 WAV、FLAC 和 LRC。宿主用例覆盖来源优先级、播放和暂停时的跳转、切歌后热加载及追加写入、窗口样式、锁定热键、自然结束和重启配置恢复。加 `--stage-only` 可先核对便携副本与输出设备配置。
 
 ## 发布检查
 

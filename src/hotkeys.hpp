@@ -39,13 +39,15 @@ struct ActionDef {
     const char* default_key;
 };
 
-inline constexpr std::array<ActionDef, 6> kActions = {{
+inline constexpr std::array<ActionDef, 8> kActions = {{
     {"favorite", "收藏或取消收藏当前曲", "Ctrl+Alt+L"},
     {"later", "加入或移出稍后听", ""},
     {"play_pause", "播放 / 暂停", ""},
     {"next", "下一首", ""},
     {"previous", "上一首", ""},
     {"shuffle_strategy", "切换整轮 / 自由偏好", ""},
+    {"desktop_lyrics_toggle", "开关桌面歌词", ""},
+    {"desktop_lyrics_lock", "锁定 / 解锁桌面歌词", ""},
 }};
 
 inline bool is_known_action(std::string_view id) {

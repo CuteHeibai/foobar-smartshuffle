@@ -11,6 +11,7 @@
 | `src/updater.hpp`、`src/update_policy.hpp` | 后台 HTTPS 检查、版本和安装包选择 |
 | `src/scanner.*`、`analyzer/` | foobar 解码、片段抽取、本地声学分析与信息索引 |
 | `src/lyrics_host.*` | ESLyric 子面板承载 |
+| `src/desktop_lyrics.*`、`src/desktop_lyrics_parser.hpp` | 桌面歌词分层窗口、本地歌词匹配和 LRC 时间轴 |
 | `assets/fonts/` | Inter 字体、原始许可和来源校验值 |
 | `theme/verdant/` | 完整版 JSplitter 界面，视觉规范见 [界面设计规范](design.md) |
 | `scripts/install.py` | 两版安装、备份、失败恢复 |
@@ -49,6 +50,14 @@ Windows x64，Visual Studio 2022 的 C++ v143 工具集，Windows SDK 10.0.22621
 常用操作：`state`、`open`、`preview`、`apply`、`cancel`、`restart`、`scan_pause`、`playback_mode`。独立窗口入口为 `native_preferences`；更新操作为 `update_check`、`update_open`、`update_config`。新增命令应由原生层校验参数、曲目身份及过期状态。
 
 更新检查完全在后台进行，结果经 UI 线程的 tick 消费。详见 [更新机制](updates.md)。
+
+### 桌面歌词
+
+两版共用原生悬浮窗，默认关闭。完整版可用底栏「词」按钮控制显示，右键或 Shift+F10 打开菜单。两版均可用原生「播放 → 随机偏好」菜单和可绑定的 `desktop_lyrics_toggle`、`desktop_lyrics_lock`。锁定时窗口穿透，仍可从菜单和快捷键解锁。拖动主体改变位置，拖动左右边沿改变宽度，拖动中可用 Esc 取消或 Enter 应用。
+
+Bridge v1 的 `desktop_lyrics` 接收 `enabled`、`locked`、`mode`（`bilingual`／`double`／`single`）、`karaoke_fill`、`font_bold`、`font_size`（18–56 pt）、`color_preset`、`opacity`（0.3–1）、`offset_ms`（±10,000 毫秒）、`width`（420–1400 逻辑像素）、`x`、`y` 和 `reset_position`。设置写入 `store.json` 的同名对象。应答与快照另外给出 `visible`、`has_lyrics`、`source`、`current_line` 和 `translation_line`。正值时间偏移会让歌词提前显示。
+
+后台按本地音频同目录的 LRC／TXT、内嵌标签、`profile/lyrics/` 的顺序查找。播放远程曲目时可用宿主已缓存的标签和本机歌词目录。当前缺少歌词或正在显示 profile 歌词时，该目录的变化会触发重查，兼容分次写入。换曲会取消旧查找并丢弃过期结果。暂停时歌词时间轴固定，暂停中跳转会立即更新。Windows 客户区动画关闭时直接落位。
 
 ### 个人记录
 

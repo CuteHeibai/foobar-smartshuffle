@@ -96,8 +96,9 @@ function ssDrawTransport(gr,by,height,s,layout,trackBg,timeFont){
   var hot=enabled&&hv(center-27*s,by+7*s,center+27*s,by+61*s);
   var pressed=enabled&&hot&&typeof ssBtnPressed!=='undefined'&&ssBtnPressed==='play';
   var targetScale=!enabled?1:(pressed?0.96:hot?1.06:1);
-  var playScale=typeof ssBtnAnim==='function'?ssBtnAnim('play',targetScale,120,fsMode?'all':'bar'):targetScale;
-  var hotT=typeof ssBtnAnim==='function'?ssBtnAnim('play:hot',hot?1:0,120,fsMode?'all':'bar'):(hot?1:0);
+  var zone=fsMode?'rect':'bar',rect=fsMode?{x:0,y:by,w:W,h:height}:null;
+  var playScale=typeof ssBtnAnim==='function'?ssBtnAnim('play',targetScale,120,zone,rect):targetScale;
+  var hotT=typeof ssBtnAnim==='function'?ssBtnAnim('play:hot',hot?1:0,120,zone,rect):(hot?1:0);
   var size=48*s*playScale,px=center-size/2,py=cy-size/2;
   ctrlBtn(gr,'prev',center-side,cy,false,'prev',22*s,26*s,enabled);
   var secondary=enabled&&layout.secondaryPlay;
@@ -136,10 +137,35 @@ function ssFooterToolLayout(s,fullscreen){
   var end=ssFooterToolEnd(s),gap=Math.max(38,Math.round((fullscreen?42:40)*s));
   var mini=fullscreen?0:end-gap;
   var queue=(fullscreen?end:mini)-gap,lyrics=queue-gap;
-  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=lyrics-Math.round(26*s)-volW;
+  var desktopLyrics=!fullscreen&&typeof ssDesktopLyricsConfig==='function'&&ssDesktopLyricsConfig(ssState)?lyrics-gap:0;
+  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round(26*s)-volW;
   var output=volX-Math.round(24*s),modeWidth=Math.round((W>=1140?(fullscreen?136:126):38)*s);
   var modeLeft=output-Math.round(20*s)-modeWidth;
-  return {end:end,mini:mini,queue:queue,lyrics:lyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
+  return {end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
+}
+function ssOpenDesktopLyricsMenu(x,y){
+  var cfg=ssDesktopLyricsConfig(ssState);
+  if(!cfg)return false;
+  function choices(options,field){
+    return options.map(function(option){
+      return {label:option[1],checked:cfg[field]===option[0],run:function(){
+        var patch={};patch[field]=option[0];ssSend('desktop_lyrics',patch);
+      }};
+    });
+  }
+  var font=SS_DESKTOP_LYRICS_STEPS.font_size;
+  ssShowPopup([
+    {label:cfg.enabled?'关闭桌面歌词':'开启桌面歌词',checked:cfg.enabled,run:function(){ssDesktopLyricsToggle('enabled');}},
+    {label:cfg.locked?'解锁鼠标穿透':'锁定鼠标穿透',checked:cfg.locked,run:function(){ssDesktopLyricsToggle('locked');}},
+    {separator:true},
+    {label:'显示模式',children:choices(SS_DESKTOP_LYRICS_MODES,'mode')},
+    {label:'高亮配色',children:choices(SS_DESKTOP_LYRICS_COLORS,'color_preset')},
+    {label:'字号减小',disabled:cfg.font_size<=font.min,run:function(){ssDesktopLyricsStep('font_size',-1);}},
+    {label:'字号增大',disabled:cfg.font_size>=font.max,run:function(){ssDesktopLyricsStep('font_size',1);}},
+    {separator:true},
+    {label:'重置桌面歌词位置',run:function(){ssSend('desktop_lyrics',{reset_position:true});}}
+  ],x,y,'',false,'context');
+  return true;
 }
 function ssPlaybackModeIndicator(){
   if(pbShuffle)return {icon:'shuffle',title:'智能随机',active:true};
@@ -176,6 +202,11 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
   }
   HB_CTRL.push(modeBox);
   var hint=ssDrawFooterTool(gr,tools.output,y,s,'output','volume',false,'音频输出');
+  if(tools.desktopLyrics){
+    var dly=ssDesktopLyricsConfig(ssState);
+    hint=ssDrawFooterTool(gr,tools.desktopLyrics,y,s,'desktop_lyrics',null,dly.enabled,
+      dly.enabled&&dly.locked?'桌面歌词 · 已锁定':'桌面歌词')||hint;
+  }
   hint=ssDrawFooterTool(gr,tools.lyrics,y,s,'lyrics','lyric',lyricsOn,'歌词',tools.panelLabelFont)||hint;
   if(fullscreen){
     hint=ssDrawFooterTool(gr,tools.queue,y,s,'viz','equalizer',fsView==='viz','频谱',tools.panelLabelFont)||hint;
@@ -301,13 +332,14 @@ function ssDrawIdleRecord(gr,x,y,size){
   gr.FillEllipse(Math.round(x+(size-dot)/2),Math.round(y+(size-dot)/2),dot,dot,COL.elev);
 }
 function ssDrawFooterTool(gr,x,y,s,act,icon,active,label,labelFont){
-  var panel=act==='queue'||act==='lyrics'||act==='fullscreen'||act==='viz'||act==='mini_player';
+  var panel=act==='queue'||act==='lyrics'||act==='desktop_lyrics'||act==='fullscreen'||act==='viz'||act==='mini_player';
   var size=panel?Math.max(36,Math.round((labelFont?44:38)*s)):Math.max(34,Math.round(34*s)),r=size/2;
   var box={x0:x-r,y0:y-r,x1:x+r,y1:y+r,act:act};
   var hot=hv(box.x0,box.y0,box.x1,box.y1),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   if(hot||(panel&&active))ssFillContinuousRect(gr,box.x0,box.y0,size,size,rMd,rMd,panel&&active?(COL.accentTint||COL.rowActive):COL.rowHover);
   var color=active?(COL.accentText||COL.green):hot?COL.text:(COL.textSecondary||COL.text2),iconW=labelFont?Math.round(18*s):size;
-  drawIcon(gr,icon,color,box.x0,box.y0,iconW,size,Math.round((act==='fullscreen'?22:labelFont?15:18)*s));
+  if(act==='desktop_lyrics')tC(gr,'词',FONT.pl,color,box.x0,box.y0,size,size);
+  else drawIcon(gr,icon,color,box.x0,box.y0,iconW,size,Math.round((act==='fullscreen'?22:labelFont?15:18)*s));
   if(labelFont)tL(gr,label,labelFont,color,box.x0+iconW+Math.round(2*s),box.y0,size-iconW-Math.round(3*s),size);
   HB_CTRL.push(box);
   return hot&&!labelFont?label:'';

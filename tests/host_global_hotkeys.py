@@ -120,14 +120,19 @@ def main():
 
         # 1. Snapshot exposes global_hotkeys with enabled=true and actions
         gh = st.get("global_hotkeys")
-        check(isinstance(gh, dict) and isinstance(gh.get("actions"), list) and len(gh["actions"]) == 6,
-              "snapshot exposes global_hotkeys with 6 actions")
+        expected_actions = ["favorite", "later", "play_pause", "next", "previous", "shuffle_strategy",
+                            "desktop_lyrics_toggle", "desktop_lyrics_lock"]
+        check(isinstance(gh, dict) and isinstance(gh.get("actions"), list)
+              and [row["id"] for row in gh["actions"]] == expected_actions,
+              "snapshot preserves the original global hotkey order and appends both desktop lyrics actions")
 
         # 2. Reset restores default favorite=Ctrl+Alt+L
         st_reset = b.request("global_hotkeys", reset=True)
         gh_reset = st_reset["response"]["global_hotkeys"]
         check(gh_reset["enabled"] is True and gh_reset["bindings"]["favorite"] == "Ctrl+Alt+L",
               "global_hotkeys reset restores default Ctrl+Alt+L")
+        check(all(gh_reset["bindings"][action] == "" for action in expected_actions[-2:]),
+              "desktop lyrics hotkeys have no default bindings")
 
         # 3. Rebind favorite to obscure combo (Ctrl+Alt+Shift+F11) -> registered=true & persisted
         st_rebind = b.request("global_hotkeys", action="favorite", key="Ctrl+Alt+Shift+F11")
