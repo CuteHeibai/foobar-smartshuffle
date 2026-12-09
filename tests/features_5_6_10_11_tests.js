@@ -659,3 +659,244 @@ test('new playlist and folder actions default to smart folder autoplaylist with 
     host.reply(convReq, { ok: true, playlist: 0, guid: '{AVE-GUID}', name: 'Ave Mujica', count: 8, in_library: true, warning: '' });
     host.expectLine(/已设为智能列表「Ave Mujica」/);
 });
+
+const lyricsDefaults = {
+    enabled: false, locked: false, mode: 'bilingual', karaoke_fill: true,
+    font_size: 28, color_preset: 'apple_blue', offset_ms: 0
+};
+const lyricsColors = [
+    ['apple_blue', /蓝/], ['apple_white', /白/], ['gold', /金/], ['mint', /绿/], ['netease_red', /红/]
+];
+const lyricsModes = [['bilingual', /双语/], ['double', /双行/], ['single', /单行/]];
+
+function lyricsHost(overrides = {}, dimensions = {}) {
+    return createHost({ height: 1500, ...dimensions, state: {
+        pid: 31, desktop_lyrics: { ...lyricsDefaults, ...overrides }
+    } });
+}
+function lyricsPatch(host, action, expected) {
+    const from = host.writes.length;
+    action();
+    const { version, id, op, ...patch } = host.request('desktop_lyrics', from);
+    assert.deepEqual(patch, expected);
+    const config = { ...host.context.ssState.desktop_lyrics, ...patch };
+    delete config.reset_position;
+    host.reply({ op, id }, { ok: true, desktop_lyrics: config }, { desktop_lyrics: config });
+}
+
+test('desktop lyrics settings apply the switches, all modes and colors, bounded steps and position reset', () => {
+    const host = lyricsHost();
+    const c = host.context;
+    section(host, /^桌面歌词$/);
+    const click = (act, patch) => lyricsPatch(host,
+        () => host.clickHit('HB_SETTINGS', new RegExp('^' + act + '$')), patch);
+    for (const [key, field] of [['enabled', 'enabled'], ['locked', 'locked'], ['karaoke', 'karaoke_fill']]) {
+        for (const value of [!lyricsDefaults[field], lyricsDefaults[field]]) {
+            click('toggle-dly-' + key, { [field]: value });
+            assert.equal(c.ssSettingsLiveToggleVal('sw-dly-' + key), value);
+        }
+    }
+    for (const [mode] of [...lyricsModes.slice(1), lyricsModes[0]]) {
+        click('dly-mode:' + mode, { mode });
+        assert.equal(c.ssSettingsLiveSegVal('seg-dly-mode'), mode);
+    }
+    for (const [color] of [...lyricsColors.slice(1), lyricsColors[0]])
+        click('dly-color-' + color, { color_preset: color });
+    for (const [field, stem, step, max, min] of [
+        ['font_size', 'font', 2, 56, 18], ['offset_ms', 'offset', 500, 10000, -10000]
+    ]) {
+        for (const [initial, direction, result] of [
+            [lyricsDefaults[field], 'up', lyricsDefaults[field] + step],
+            [lyricsDefaults[field], 'down', lyricsDefaults[field] - step],
+            [max - 1, 'up', max], [min + 1, 'down', min]
+        ]) {
+            host.publish({ desktop_lyrics: { ...lyricsDefaults, [field]: initial } });
+            click('dly-' + stem + '-' + direction, { [field]: result });
+        }
+    }
+    click('dly-reset-position', { reset_position: true });
+});
+
+test('desktop lyrics fallback shortcut rows append both bindable actions after existing bindings', () => {
+    const host = lyricsHost();
+    section(host, /^快捷键$/);
+    host.paint();
+    const ids = Array.from(host.context.HB_SETTINGS, b => b.act)
+        .filter(id => id.startsWith('capture-hotkey:')).map(id => id.slice('capture-hotkey:'.length));
+    assert.deepEqual(ids, ['favorite', 'later', 'play_pause', 'next', 'previous', 'shuffle_strategy',
+        'desktop_lyrics_toggle', 'desktop_lyrics_lock']);
+    for (const id of ids.slice(-2)) {
+        host.clickHit('HB_SETTINGS', new RegExp('^capture-hotkey:' + id + '$'));
+        assert.equal(host.context.ssShortcutCapture, id);
+        host.key(27);
+    }
+});
+
+test('desktop lyrics snapshots and replies repaint footer and settings without whole-window damage', () => {
+    const host = lyricsHost();
+    const c = host.context;
+    host.clickHit('HB_TOP_ACTIONS', /^settings$/);
+    host.paint();
+    host.advance(600);
+    host.paint();
+    const calls = [];
+    for (const name of ['repaintBar', 'ssSettingsRepaint', 'repaintAll', 'repaintMain', 'repaintQueue', 'repaintNavAll']) {
+        const original = c[name];
+        c[name] = (...args) => {
+            calls.push(name);
+            if (name === 'repaintMain') assert.equal(args[0], true, 'settings repaint preserves row rasters');
+            return original(...args);
+        };
+    }
+    function damage(action, expected) {
+        calls.length = 0;
+        action();
+        assert.deepEqual([...new Set(calls)].sort(), expected.sort());
+    }
+    const regions = ['repaintBar', 'ssSettingsRepaint', 'repaintMain'];
+    const changed = { ...lyricsDefaults, enabled: true };
+    const incoming = { ...c.ssState, desktop_lyrics: changed };
+    damage(() => c.ssAcceptState(incoming), regions);
+    const omitted = { ...incoming };
+    delete omitted.desktop_lyrics;
+    damage(() => c.ssAcceptState(omitted), []);
+    assert.deepEqual(c.ssState.desktop_lyrics, changed);
+    const updated = { ...changed, mode: 'single' };
+    c.ssSend('desktop_lyrics', { mode: 'single' });
+    damage(() => host.reply(host.request('desktop_lyrics'), { ok: true, desktop_lyrics: updated },
+        { desktop_lyrics: undefined }), regions);
+    assert.deepEqual(JSON.parse(JSON.stringify(c.ssState.desktop_lyrics)), updated);
+    c.ssSend('desktop_lyrics', { mode: 'single' });
+    damage(() => host.reply(host.request('desktop_lyrics', host.writes.length - 1),
+        { ok: true, desktop_lyrics: updated }), []);
+    const playback = { ...updated, visible: true, current_line: '新的一行' };
+    damage(() => c.ssAcceptState({ ...c.ssState, desktop_lyrics: playback }), []);
+    assert.equal(c.ssState.desktop_lyrics.current_line, '新的一行');
+});
+
+test('a queued desktop lyrics reply cannot replace the current native snapshot', () => {
+    const host = lyricsHost({ enabled: true });
+    const c = host.context;
+    c.ssSend('desktop_lyrics', { locked: true });
+    const request = host.request('desktop_lyrics');
+    const live = { ...lyricsDefaults, enabled: true, locked: false, current_line: '新的一行' };
+    host.reply(request, { ok: true, desktop_lyrics: { ...live, locked: true, current_line: '旧的一行' } },
+        { desktop_lyrics: live });
+    assert.equal(c.ssState.desktop_lyrics.locked, false);
+    assert.equal(c.ssState.desktop_lyrics.current_line, '新的一行');
+});
+
+test('desktop lyrics footer renders 词 in its own hitbox and toggles both ways', () => {
+    for (const width of [920, 1360]) {
+        const host = lyricsHost({}, { width });
+        host.resize(width, 880);
+        const boxes = host.context.HB_CTRL;
+        const button = boxes.find(b => b.act === 'desktop_lyrics');
+        assert.ok(button, 'missing desktop_lyrics footer hitbox at ' + width);
+        const glyph = host.labelBox(/^词$/);
+        assert.ok(glyph && glyph.x < button.x1 && glyph.x + glyph.w > button.x0 &&
+            glyph.y < button.y1 && glyph.y + glyph.h > button.y0, 'desktop lyrics glyph inside button');
+        assert.ok(button.x0 >= 0 && button.x1 <= width);
+        for (const other of boxes.filter(b => b !== button))
+            assert.ok(other.x1 <= button.x0 || other.x0 >= button.x1 ||
+                other.y1 <= button.y0 || other.y0 >= button.y1, 'overlap with ' + other.act);
+        assert.ok(boxes.some(b => b.act === 'lyrics'), 'original panel lyrics button remains available');
+        for (const enabled of [true, false])
+            lyricsPatch(host, () => host.clickHit('HB_CTRL', /^desktop_lyrics$/), { enabled });
+    }
+});
+
+test('two desktop lyrics footer clicks queue opposite changes before confirmation', () => {
+    const host = lyricsHost();
+    const from = host.writes.length;
+    host.clickHit('HB_CTRL', /^desktop_lyrics$/);
+    host.clickHit('HB_CTRL', /^desktop_lyrics$/);
+    assert.equal(host.context.ssState.desktop_lyrics.enabled, false);
+    const first = host.request('desktop_lyrics', from);
+    assert.equal(first.enabled, true);
+    const enabled = { ...lyricsDefaults, enabled: true };
+    host.reply(first, { ok: true, desktop_lyrics: enabled }, { desktop_lyrics: enabled });
+    assert.equal(host.request('desktop_lyrics', from + 1).enabled, false);
+});
+
+test('keyboard opens the desktop lyrics menu and activates its settings tab', () => {
+    const host = lyricsHost();
+    const c = host.context;
+    host.paint();
+    const footer = c.ssKeyboardTargets().find(target => target.id === 'control:desktop_lyrics');
+    assert.ok(footer);
+    c.ssKeyboardFocus = footer.id;
+    host.key(121, 16); // Shift+F10
+    assert.ok(c.ssPopup);
+    host.key(27);
+    assert.equal(c.ssPopup, null);
+    host.clickHit('HB_TOP_ACTIONS', /^settings$/);
+    host.paint();
+    const lyrics = c.ssKeyboardTargets().find(target => target.id === 'settings:tab:desktop_lyrics');
+    assert.ok(lyrics);
+    c.ssKeyboardFocus = lyrics.id;
+    host.key(13);
+    assert.equal(c.ssSettingsTab, 'desktop_lyrics');
+});
+
+test('the empty playlist capsule springs when pressed and released', () => {
+    const host = createHost({ playlist: [] });
+    const c = host.context;
+    c.view = 'playlist';
+    c.repaintAll();
+    host.paint();
+    const { x0, x1, y0, y1 } = c.HB_PLADD_FILES;
+    const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+    host.move(x, y);
+    host.paint();
+    host.advance(400);
+    c.on_mouse_lbtn_down(x, y);
+    host.paint();
+    const pressed = c.ssAnimMap['btn:pill:选择文件'];
+    assert.ok(pressed && pressed.mode === 'spring' && pressed.target < 0);
+    host.advance(60);
+    const lifted = c.ssAnimGet('btn:pill:选择文件', 1);
+    c.addFilesToPl = () => {};
+    c.on_mouse_lbtn_up(x, y);
+    host.paint();
+    assert.equal(c.ssAnimGet('btn:pill:选择文件', 1), lifted, 'release continues from the pressed scale');
+    assert.equal(c.ssAnimMap['btn:pill:选择文件'].target, 1);
+});
+
+test('desktop lyrics right-click menu shows current selections and sends each command', () => {
+    const host = lyricsHost();
+    const c = host.context;
+    function menuItems() {
+        host.paint();
+        const b = c.HB_CTRL.find(box => box.act === 'desktop_lyrics');
+        assert.ok(b, 'missing desktop lyrics context target');
+        c.on_mouse_rbtn_up((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+        assert.ok(c.ssPopup, 'right click opens a menu');
+        const items = c.ssPopup.levels[0].items;
+        return Array.from(items).flatMap(item => item.children ? Array.from(item.children) : [item]);
+    }
+    function choose(label, expected, checked) {
+        const item = menuItems().find(it => label.test(it.label));
+        assert.ok(item, 'missing menu action ' + label);
+        if (checked !== undefined) assert.equal(!!item.checked, checked, String(label));
+        lyricsPatch(host, () => c.ssPopupChoose(item), expected);
+    }
+    choose(/开启桌面歌词/, { enabled: true }, false);
+    choose(/关闭桌面歌词/, { enabled: false }, true);
+    choose(/锁定鼠标穿透/, { locked: true }, false);
+    choose(/解锁鼠标穿透/, { locked: false }, true);
+    for (const [field, entries] of [['mode', lyricsModes], ['color_preset', lyricsColors]]) {
+        for (const [value, label] of [...entries.slice(1), entries[0]]) {
+            const items = menuItems();
+            for (const [key, match] of entries) {
+                const item = items.find(it => match.test(it.label));
+                assert.ok(item, 'missing menu option ' + match);
+                assert.equal(!!item.checked, key === c.ssState.desktop_lyrics[field], String(match));
+            }
+            lyricsPatch(host, () => c.ssPopupChoose(items.find(it => label.test(it.label))), { [field]: value });
+        }
+    }
+    choose(/字号增大/, { font_size: 30 });
+    choose(/字号减小/, { font_size: 28 });
+    choose(/重置.*位置/, { reset_position: true });
+});

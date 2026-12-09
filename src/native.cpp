@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include "scanner.hpp"
 #include "lyrics_host.hpp"
+#include "desktop_lyrics.hpp"
 #include "menu_bridge.hpp"
 #include "settings.hpp"
 #include "recycle.hpp"
@@ -42,6 +43,7 @@ VALIDATE_COMPONENT_FILENAME("foo_smartshuffle.dll")
 namespace {
 using json=nlohmann::json;
 namespace fs=std::filesystem;
+namespace dl=native_ss::desktop_lyrics;
 using Clock=std::chrono::steady_clock;
 unsigned privateFontCount=0;
 constexpr auto Managed="__smartshuffle__";
@@ -212,6 +214,23 @@ public:
     native_ss::mini_player::Controller miniPlayer;
     native_ss::hotkeys::Config hotkeyConfig=native_ss::hotkeys::default_config();
     native_ss::hotkeys::GlobalHotkeys globalHotkeys;
+    dl::Config desktopLyricsConfig;
+    std::unique_ptr<dl::DesktopLyricsWindow> desktopLyrics;
+    HANDLE lyricsWatch=INVALID_HANDLE_VALUE;
+    struct LyricsTrack {
+        fs::path audio;
+        std::string artist,title;
+        std::vector<std::string> embedded;
+        metadb_handle_ptr fullMetadata;
+        int64_t durationMs=0;
+    };
+    metadb_handle_ptr lyricsTrack;
+    std::future<dl::LyricsDocument> lyricsLookup;
+    std::shared_ptr<abort_callback_impl> lyricsAbort;
+    uint64_t lyricsGeneration=0,lookupGeneration=0;
+    bool lyricsLookupPending=false,lyricsSeeked=false;
+    std::optional<int64_t> lyricsSeekPosition;
+    Clock::time_point nextWatchAttempt{},lyricsLookupDue{};
     uint64_t hotkeyNoticeSeq=0;
     json hotkeyNotice=nullptr;
     std::shared_ptr<std::atomic_bool> alive=std::make_shared<std::atomic_bool>(true);
@@ -245,6 +264,7 @@ public:
         themeAppearance=j.value("appearance",std::string("light"))=="dark"?"dark":"light";
         uiLayoutReset=j.value("layout_reset",uint64_t(0));
         hotkeyConfig=native_ss::hotkeys::load_config(j);
+        desktopLyricsConfig=dl::load_config(j.value("desktop_lyrics",json::object()));
         if(!loadBackupStatus)return; // A restore keeps the local export timestamp and destination.
         const auto backup=j.find("backup");
         auto status=[&](const char* key)->std::string{
@@ -361,6 +381,24 @@ public:
         catch(const std::exception& e){storeReady=false;error=std::string("恢复轮次失败，已保留原文件：")+e.what();}
         try{auto j=readjson(root/L"features.json");if(j.is_object())cache=std::move(j);}catch(...){error="音频特征缓存无法读取，将重新分析";}
         lyrics=std::make_unique<native_ss::LyricsHost>();
+        dl::Callbacks lyricsCallbacks;
+        lyricsCallbacks.on_transport=[this](const std::string& command){
+            using native_ss::Transport;
+            if(command=="previous"||command=="prev")transport(Transport::previous);
+            else if(command=="play_pause")transport(Transport::play_pause);
+            else if(command=="next")transport(Transport::next);
+            changed=true;publish();
+        };
+        lyricsCallbacks.on_config_changed=[this](const dl::Config& config){
+            apply_desktop_lyrics_config(config);
+            publish();
+        };
+        lyricsCallbacks.on_close_requested=[this]{
+            dispatch({{"version",1},{"op","desktop_lyrics"},{"enabled",false}});
+            publish();
+        };
+        desktopLyrics=std::make_unique<dl::DesktopLyricsWindow>(std::move(lyricsCallbacks),core_api::get_main_window());
+        desktopLyrics->apply_config(desktopLyricsConfig);
 
         metadata=std::make_unique<native_ss::MetadataWorker>(root);
         auto hasTheme=fs::exists(root.parent_path()/L"verdant"/L"main.js");
@@ -403,6 +441,9 @@ public:
     ~Engine(){
         alive->store(false);
         globalHotkeys.shutdown();
+        if(lyricsAbort)lyricsAbort->abort();
+        close_lyrics_watch();
+        desktopLyrics->shutdown();
         coverAbort.abort();
         if(miniPlayer.enabled())try{miniPlayer.apply(core_api::get_main_window(),false,{});}
         catch(const std::exception& e){console::print(e.what());}
@@ -735,6 +776,7 @@ public:
             {"return_source",returnSource},{"return_source_name",returnSourceName},{"rounds",rounds},
             {"temporary_sources",temporarySources},{"layout_reset",uiLayoutReset},{"recent",recent},
             {"lifetime",lifetime},{"round_audio",roundAudio},{"scanPaused",scanPaused},{"appearance",themeAppearance},
+            {"desktop_lyrics",dl::save_config(desktopLyricsConfig)},
             {"global_hotkeys",native_ss::hotkeys::save_config(hotkeyConfig)}};
     }
     void save(bool strict=false){
@@ -854,6 +896,7 @@ public:
         j["personal"]["resume_favorite"]=personal.contains("favorites",target);
         j["personal"]["resume_later"]=personal.contains("later",target);
         j["mini_player"]=miniPlayer.snapshot();
+        j["desktop_lyrics"]=desktopLyrics->snapshot();
         j["shortcuts"]=shortcut_list();
         j["global_hotkeys"]=globalHotkeys.snapshot();
         if(!hotkeyNotice.is_null())j["hotkey_notice"]=hotkeyNotice;
@@ -1075,8 +1118,119 @@ public:
         if(pi!=~size_t(0)&&pi<pm->get_playlist_count())e.playlist=internal(pi)?Managed:guidstr(pm->playlist_get_guid(pi));
         events.push_back(std::move(e));
     }
+    void close_lyrics_watch(){
+        if(lyricsWatch!=INVALID_HANDLE_VALUE)FindCloseChangeNotification(lyricsWatch);
+        lyricsWatch=INVALID_HANDLE_VALUE;
+    }
+    void reset_lyrics_lookup(){
+        ++lyricsGeneration;
+        if(lyricsAbort)lyricsAbort->abort();
+        lyricsLookupPending=desktopLyricsConfig.enabled && lyricsTrack.is_valid();
+        nextWatchAttempt={};
+        lyricsLookupDue={};
+        close_lyrics_watch();
+        desktopLyrics->set_document({});
+    }
+    static int64_t lyrics_milliseconds(double seconds){
+        if(!std::isfinite(seconds)||seconds<=0)return 0;
+        return static_cast<int64_t>(std::min(seconds,1e12)*1000);
+    }
+    static std::vector<std::string> lyrics_tags(const file_info& info){
+        std::vector<std::string> values;
+        for(auto key:{"LYRICS","UNSYNCEDLYRICS","UNSYNCED LYRICS"}){
+            if(const auto* value=info.meta_get(key,0);value&&*value){
+                const std::string_view text=value;
+                if(text.size()<=1024*1024)values.emplace_back(text);
+            }
+        }
+        return values;
+    }
+    static bool local_lyrics_path(const fs::path& path){
+        if(path.empty())return false;
+        auto root=path.root_path().native();
+        const auto& native=path.native();
+        if(native.starts_with(L"\\\\?\\")&&native.size()>=7&&native[5]==L':'&&native[6]==L'\\')
+            root=native.substr(4,3);
+        const auto type=GetDriveTypeW(root.c_str());
+        return type==DRIVE_FIXED||type==DRIVE_REMOVABLE||type==DRIVE_CDROM||type==DRIVE_RAMDISK;
+    }
+    LyricsTrack lyrics_track_data(const metadb_handle_ptr& handle) const {
+        LyricsTrack track;
+        const std::string path=handle->get_path();
+        if(path.starts_with("file://")||path.starts_with("file-relative://")||path.find("://")==std::string::npos)
+            track.audio=local_path(path.c_str());
+        track.title=lastTrack.value("title",std::string{});
+        track.artist=lastTrack.value("artist",std::string{});
+        track.durationMs=lyrics_milliseconds(lastTrack.value("duration",0.0));
+        metadb_info_container::ptr cached;
+        if(handle->get_info_ref(cached)){
+            track.embedded=lyrics_tags(cached->info());
+            if(cached->isInfoPartial())track.fullMetadata=handle;
+        }else{
+            track.fullMetadata=handle;
+        }
+        return track;
+    }
+    void remember_lyrics_track(const metadb_handle_ptr& handle){
+        lyricsTrack=handle;
+        lyricsSeeked=true;
+        lyricsSeekPosition.reset();
+        reset_lyrics_lookup();
+    }
+    void tick_desktop_lyrics(){
+        if(desktopLyricsConfig.enabled && lyricsTrack.is_valid()){
+            auto pc=playback_control::get();
+            const auto seek=std::exchange(lyricsSeekPosition,std::nullopt);
+            const auto time=seek?*seek:lyrics_milliseconds(pc->playback_get_position());
+            desktopLyrics->set_playback(pc->is_playing(),pc->is_paused(),time,std::exchange(lyricsSeeked,false));
+        }
+        if(lyricsLookup.valid() && lyricsLookup.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            lyricsAbort.reset();
+            try{
+                auto doc=lyricsLookup.get();
+                if(lyricsGeneration==lookupGeneration)desktopLyrics->set_document(std::move(doc));
+            }catch(const std::exception& e){console::print((std::string("Smart Shuffle lyrics: ")+e.what()).c_str());}
+        }
+        if(desktopLyrics->take_state_changed())changed=true;
+        if(!desktopLyricsConfig.enabled || !lyricsTrack.is_valid())return;
+        if(!desktopLyrics->needs_profile_watch()){
+            close_lyrics_watch();
+            lyricsLookupPending=false;
+            return;
+        }
+        const auto dir=root.parent_path()/L"lyrics";
+        const auto now=Clock::now();
+        if(lyricsWatch==INVALID_HANDLE_VALUE && now>=nextWatchAttempt){
+            lyricsWatch=FindFirstChangeNotificationW(dir.c_str(),TRUE,
+                FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_SIZE);
+            nextWatchAttempt=now+std::chrono::seconds(1);
+            // A downloader can create the directory and its first file between ticks.
+            if(lyricsWatch!=INVALID_HANDLE_VALUE)lyricsLookupPending=true;
+        }
+        if(lyricsWatch!=INVALID_HANDLE_VALUE && WaitForSingleObject(lyricsWatch,0)==WAIT_OBJECT_0){
+            if(!FindNextChangeNotification(lyricsWatch))close_lyrics_watch();
+            if(!lyricsLookupPending)lyricsLookupDue=now+std::chrono::milliseconds(150);
+            lyricsLookupPending=true;
+        }
+        if(lyricsLookupPending && now>=lyricsLookupDue && !lyricsLookup.valid()){
+            lookupGeneration=lyricsGeneration;
+            lyricsAbort=std::make_shared<abort_callback_impl>();
+            lyricsLookup=std::async(std::launch::async,[track=lyrics_track_data(lyricsTrack),dir,abort=lyricsAbort]{
+                const bool local=local_lyrics_path(track.audio);
+                auto load_embedded=[&]() -> std::vector<std::string> {
+                    if(!local||!track.fullMetadata.is_valid())return {};
+                    try{return lyrics_tags(track.fullMetadata->get_full_info_ref(*abort)->info());}
+                    catch(const std::exception&){return {};}
+                };
+                return dl::resolve_local_lyrics(local?track.audio:fs::path{},dir,track.artist,track.title,
+                    track.embedded,track.durationMs,load_embedded,[&]{return abort->is_aborting();});
+            });
+            lyricsLookupPending=false;
+        }
+    }
     void on_playback_starting(play_control::t_track_command c,bool paused)override{trackStarting=true;trackStartingSince=Clock::now();accrue();startCommand=c;accountingPaused=paused;if(managedRequested){managedContext=true;managedRequested=false;}else if(c!=play_control::track_command_default&&c!=play_control::track_command_next)managedContext=false;}
     void on_playback_new_track(metadb_handle_ptr h)override{trackStarting=false;accrue();close_personal(startCommand==play_control::track_command_default?"completed":idof(h)==nowId?"replayed":"switched");personalAwaitingStart=false;if(personalHistory&&personalReady){personal.begin(personal_track(h),epoch());personalDirty=true;}nowId=idof(h);resumeReady=false;lastTrack=personal_track(h);
+        remember_lyrics_track(h);
         size_t pi,at;auto pm=playlist_manager_v5::get();
         if(pm->get_playing_item_location(&pi,&at)&&pi<pm->get_playlist_count()){
             size_t savedPi=pi,savedAt=at;
@@ -1090,8 +1244,27 @@ public:
         }
         lastTrack["seconds"]=(pendingSeek&&pendingSeek->id==nowId)?pendingSeek->seconds:playback_control::get()->playback_get_position();
         if(pendingSeek&&pendingSeek->id!=nowId)pendingSeek.reset();listened=0;statsCounted=false;auto t=describe(h);duration=t.duration;countAtStart=t.play_count;clock=Clock::now();queue_event(h);startCommand=play_control::track_command_default;accountingPlaying=true;accountingPaused=playback_control::get()->is_paused();}
-    void on_playback_stop(play_control::t_stop_reason r)override{if(r!=play_control::stop_reason_starting_another){trackStarting=false;queuedStarts.clear();}accrue();if(r==play_control::stop_reason_starting_another)personalAwaitingStart=personal.active();else{close_personal(r==play_control::stop_reason_eof?(personalAwaitingStart||personal.active_seconds()<.1?"failed":"completed"):r==play_control::stop_reason_shutting_down?"interrupted":"stopped");personalAwaitingStart=false;}if(r!=play_control::stop_reason_starting_another)pendingSeek.reset();accountingPlaying=false;if(r==play_control::stop_reason_eof){ended=true;eofManaged=managedContext&&!historyTarget;eofRevision=revision;eofSource=source;eofRound=source.empty()?0:round().number;eofRemaining=source.empty()?std::vector<std::string>{}:round().remaining;}}
-    void on_playback_seek(double seconds)override{accrue();if(lastTrack.is_object())lastTrack["seconds"]=seconds;}
+    void on_playback_stop(play_control::t_stop_reason r)override{
+        lyricsTrack.release();
+        lyricsSeekPosition.reset();
+        reset_lyrics_lookup();
+        desktopLyrics->set_playback(false,false,0);
+        if(r!=play_control::stop_reason_starting_another){trackStarting=false;queuedStarts.clear();}
+        accrue();
+        if(r==play_control::stop_reason_starting_another)personalAwaitingStart=personal.active();
+        else{
+            close_personal(r==play_control::stop_reason_eof?(personalAwaitingStart||personal.active_seconds()<.1?"failed":"completed"):r==play_control::stop_reason_shutting_down?"interrupted":"stopped");
+            personalAwaitingStart=false;
+            pendingSeek.reset();
+        }
+        accountingPlaying=false;
+        if(r==play_control::stop_reason_eof){ended=true;eofManaged=managedContext&&!historyTarget;eofRevision=revision;eofSource=source;eofRound=source.empty()?0:round().number;eofRemaining=source.empty()?std::vector<std::string>{}:round().remaining;}
+    }
+    void on_playback_seek(double seconds)override{
+        accrue();if(lastTrack.is_object())lastTrack["seconds"]=seconds;
+        lyricsSeeked=true;
+        lyricsSeekPosition=lyrics_milliseconds(seconds);
+    }
     void on_playback_pause(bool p)override{accrue();accountingPaused=p;}
     void on_items_added(t_size p,t_size,const pfc::list_base_const_t<metadb_handle_ptr>&,const bit_array&)override{markdirty(p);}
     void on_items_removed(t_size p,const bit_array&,t_size,t_size)override{markdirty(p);}
@@ -1639,6 +1812,8 @@ public:
     }
 
     void reload_after_restore(){
+        desktopLyrics->apply_config(desktopLyricsConfig);
+        reset_lyrics_lookup();
         lastStatePayload.clear();
         personalDirty=true;personalError.clear();
         metadb_handle_ptr playing;
@@ -1690,6 +1865,14 @@ public:
                 emit_hotkey_notice(action,nextStrat=="free"?"已切换为自由随机":"已切换为整轮随机");
                 publish();return;
             }
+            if(action=="desktop_lyrics_toggle"||action=="desktop_lyrics_lock"){
+                toggle_desktop_lyrics(action=="desktop_lyrics_lock");
+                const char* message=action=="desktop_lyrics_lock"
+                    ? (desktopLyricsConfig.locked?"已锁定桌面歌词":"已解锁桌面歌词")
+                    : (desktopLyricsConfig.enabled?"已开启桌面歌词":"已关闭桌面歌词");
+                emit_hotkey_notice(action,message);
+                publish();return;
+            }
             if(action=="play_pause"||action=="next"||action=="previous"){
                 using native_ss::Transport;
                 auto t=action=="play_pause"?Transport::play_pause:action=="next"?Transport::next:Transport::previous;
@@ -1702,6 +1885,21 @@ public:
     }
     void require_readable_profile() const {
         if(profileBlocked||!storeReady||!personalReady)throw std::runtime_error("配置文件无法读取，请选择覆盖恢复");
+    }
+    void apply_desktop_lyrics_config(const dl::Config& config){
+        if(profileBlocked||!storeReady)throw std::runtime_error("配置文件无法读取，请选择覆盖恢复");
+        if(dl::save_config(config)==dl::save_config(desktopLyricsConfig))return;
+        auto previous=desktopLyricsConfig;
+        desktopLyricsConfig=config;
+        try{save(true);}
+        catch(...){desktopLyricsConfig=std::move(previous);save();throw;}
+        if(config.enabled!=previous.enabled)reset_lyrics_lookup();
+        desktopLyrics->apply_config(config);
+        changed=true;
+    }
+    void toggle_desktop_lyrics(bool lock){
+        dispatch({{"version",1},{"op","desktop_lyrics"},
+            {lock?"locked":"enabled",lock?!desktopLyricsConfig.locked:!desktopLyricsConfig.enabled}});
     }
     void flush_profile_for_export(){
         require_readable_profile();
@@ -1972,6 +2170,12 @@ public:
             response["in_library"]=inLibrary;
             response["warning"]=warning;
             changed=true;
+        }
+        else if(op=="desktop_lyrics"){
+            auto config=desktopLyricsConfig;
+            dl::apply_patch(config,req);
+            apply_desktop_lyrics_config(config);
+            response["desktop_lyrics"]=desktopLyrics->snapshot();
         }
         else if(op=="global_hotkeys"){
             auto next=hotkeyConfig;
@@ -2768,6 +2972,7 @@ public:
         if(updater->poll()){changed=true;auto u=updater->status();if(!updateNotified&&u.value("automatic",true)&&u.value("available",false)){updateNotified=true;native_ss::open_updates();}}
         for(auto& result:metadata->results()){auto task=result.value("task",std::string{});if(metadataState[task].value("id",std::string{})==result.value("id",std::string{})){metadataState[task]=std::move(result);changed=true;}}
         if(quitting||inside)return;
+        tick_desktop_lyrics();
         if(readerAction.is_null()&&reader.next(readerAction))changed=true;
         auto now=Clock::now();accrue();
         if(historyTarget&&now>=historyDeadline)historyTarget.reset();
@@ -2862,12 +3067,13 @@ initquit_factory_t<Lifecycle> lifecycle;
 const GUID menuGroup={0xe8b61f29,0x598c,0x4a63,{0xa5,0x4c,0xab,0x9f,0x60,0x28,0x82,0xea}};
 mainmenu_group_popup_factory group(menuGroup,mainmenu_groups::playback,mainmenu_commands::sort_priority_base,"随机偏好");
 class Menu:public mainmenu_commands {
-    t_uint32 get_command_count()override{return 15;}
+    t_uint32 get_command_count()override{return 17;}
 public:
     static GUID command_guid(t_uint32 i){return {0x35f6ca00+i,0x949e,0x4405,{0xbc,0x90,0xc3,0x88,0x46,0x31,0xd2,0xa9}};}
 private:
     GUID get_command(t_uint32 i)override{return command_guid(i);}
     void get_name(t_uint32 i,pfc::string_base& out)override{
+        if(i==15||i==16){out=i==15?"开关桌面歌词":"锁定／解锁桌面歌词";return;}
         if(i==7){out=native_ss::integration_original()?"一键启用新版界面（重启）":"一键停用改动，切换原版（重启）";return;}
         const char* names[]={"调整随机偏好","智能均衡随机","常听优先","重新开始一轮","暂停或继续音频分析","启用或关闭智能调度","检查更新…",""};
         out=i>=8?shortcutLabels[i-8]:names[i];
@@ -2880,6 +3086,10 @@ private:
             disabled=engine->profileBlocked||!engine->personalReady||engine->edition!="full"||
                 !native_ss::personal_library_enabled()||engine->current_personal_id().empty();
         flags=disabled?flag_disabled:0;
+        if(engine&&(i==15||i==16)){
+            if(engine->profileBlocked||!engine->storeReady)flags|=flag_disabled;
+            if(i==15?engine->desktopLyricsConfig.enabled:engine->desktopLyricsConfig.locked)flags|=flag_checked;
+        }
         return true;
     }
     bool get_description(t_uint32 i,pfc::string_base& out)override{
@@ -2891,6 +3101,10 @@ private:
         using native_ss::Transport;
         try{
             if(i==7){native_ss::integration_switch();return;}
+            if(i==15||i==16){
+                if(engine){engine->toggle_desktop_lyrics(i==16);engine->publish();}
+                return;
+            }
             if(i>=12){
                 if(!engine||engine->profileBlocked)return;
                 json command={{"version",1}};

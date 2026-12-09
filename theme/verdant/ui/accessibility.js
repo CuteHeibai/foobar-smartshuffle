@@ -60,13 +60,15 @@ function ssReaderTree(){
   var title=NP?npTitleStr:resume&&resume.title,artist=NP?npArtistStr:resume&&resume.artist;
   add('player:status','text',[status,title,artist].filter(Boolean).join('，'),{x0:0,y0:R.barY,x1:R.barInfoW,y1:H},null);
   var labels={prev:'上一首',next:'下一首',play:fb.IsPlaying&&!fb.IsPaused?'暂停':'播放',playback_mode:'播放模式，'+ssPlaybackModeIndicator().title,
-    lyrics:'歌词',viz:'频谱',queue:'播放队列',fullscreen:fsMode?'退出全屏':'进入全屏',output:'音频输出',favorite:'收藏',later:'稍后听',preference:'智能随机偏好'};
+    lyrics:'歌词',desktop_lyrics:'桌面歌词',viz:'频谱',queue:'播放队列',fullscreen:fsMode?'退出全屏':'进入全屏',output:'音频输出',favorite:'收藏',later:'稍后听',preference:'智能随机偏好'};
   var personal=ssState&&ssState.personal||{};
   var trackKey=NP&&typeof ssTrackID==='function'?ssTrackID(NP):(ssState&&ssState.now_id)||[title,artist].join('/');
   for(let b of HB_CTRL){
-    let check=b.act==='favorite'||b.act==='later';
+    let personalCheck=b.act==='favorite'||b.act==='later',check=personalCheck||b.act==='desktop_lyrics';
+    let checked=b.act==='desktop_lyrics'?!!(ssState&&ssState.desktop_lyrics&&ssState.desktop_lyrics.enabled):
+      b.act==='favorite'?!!personal.now_favorite:!!personal.now_later;
     add('control:'+b.act,check?'checkbox':'button',labels[b.act],b,function(){doCtrl(b.act,b);},
-      {checked:check&&(b.act==='favorite'?!!personal.now_favorite:!!personal.now_later)},check||b.act==='play'?trackKey:'');
+      {checked:check&&checked},personalCheck||b.act==='play'?trackKey:'');
   }
   if(fb.PlaybackLength>0)add('slider:seek','slider','播放进度（秒）',HB_SEEK,function(kind,value){fb.PlaybackTime=value;},
     {min:0,max:fb.PlaybackLength,value:Math.floor(fb.PlaybackTime),smallChange:5,largeChange:30},trackKey);

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hk = native_ss::hotkeys;
@@ -140,9 +141,13 @@ static void test_win32_registration_conflict_and_dispatch() {
 #endif
 }
 
-int main() {
+int main(int argc, char** argv) {
     test_parse_and_format();
     test_store_compat();
+    if (argc == 2 && std::string_view(argv[1]) == "--windowless") {
+        std::cout << "hotkeys_tests: parsing and store checks passed\n";
+        return 0;
+    }
     test_win32_registration_conflict_and_dispatch();
     std::cout << "hotkeys_tests: ALL PASSED\n";
     return 0;

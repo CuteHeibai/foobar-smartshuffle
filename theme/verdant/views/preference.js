@@ -59,11 +59,12 @@ function ssGlideDraftTo(tx,ty){
     var checkDone=function(){
       if(ssBallVis&&!ssAnimHas('pref:ballX')&&!ssAnimHas('pref:ballY'))ssBallVis.active=false;
     };
-    ssAnimSpring('pref:ballX',tx,{from:startX,omega:22,epsilon:0.002,zone:'pref',
+    ssAnimSpring('pref:ballX',tx,{from:startX,omega:22,damping:0.82,epsilon:0.002,zone:'pref',
       onUpdate:function(v){if(ssBallVis)ssBallVis.x=v;},
       onDone:function(){if(ssBallVis)ssBallVis.x=tx;checkDone();}
     });
-    ssAnimSpring('pref:ballY',ty,{from:startY,omega:22,epsilon:0.002,zone:'pref',
+    ssBallVis.active=true;
+    ssAnimSpring('pref:ballY',ty,{from:startY,omega:22,damping:0.82,epsilon:0.002,zone:'pref',
       onUpdate:function(v){if(ssBallVis)ssBallVis.y=v;},
       onDone:function(){if(ssBallVis)ssBallVis.y=ty;checkDone();}
     });

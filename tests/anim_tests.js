@@ -84,6 +84,77 @@ test('critically damped spring is framerate-independent and preserves velocity o
   assert.strictEqual(h1.c.ssAnimMap['s'].velocity, beforeVel, 'retargeting preserves continuous velocity');
 });
 
+test('underdamped springs overshoot once visibly, settle exactly, and retain velocity on reversal', () => {
+  const h = makeHarness();
+  const samples = [];
+  const opts = { from: 0, omega: 28, damping: 0.8, epsilon: 0.0001, onUpdate: v => samples.push(v) };
+  h.c.ssAnimSpring('s', 1, opts);
+  for (let i = 0; i < 100; i++) h.step(8);
+  const peak = Math.max(...samples);
+  assert.ok(peak > 1.014 && peak < 1.016, 'peak matches the analytical damping ratio');
+  assert.strictEqual(samples.at(-1), 1);
+  assert.strictEqual(h.activeIntervals, 0);
+  h.c.ssAnimSpring('s', 1, opts);
+  h.step(40);
+  const {value, velocity} = h.c.ssAnimMap.s;
+  h.c.ssAnimSpring('s', 0, opts);
+  assert.strictEqual(h.c.ssAnimMap.s.value, value);
+  assert.strictEqual(h.c.ssAnimMap.s.velocity, velocity);
+  h.c.ssReducedMotion = true;
+  h.step(16);
+  assert.strictEqual(samples.at(-1), 0);
+  assert.strictEqual(h.activeIntervals, 0);
+});
+
+test('analytical spring uses elapsed time even after a delayed frame', () => {
+  for (const damping of [0.8, 1]) {
+    const a = makeHarness(), b = makeHarness();
+    const opts = { from: 0, omega: 20, damping, epsilon: 1e-8 };
+    for (const h of [a, b]) h.c.ssAnimSpring('s', 1, opts);
+    a.step(128);
+    for (let n = 0; n < 8; n++) b.step(16);
+    assert.ok(Math.abs(a.c.ssAnimMap.s.value - b.c.ssAnimMap.s.value) < 1e-10);
+    assert.ok(Math.abs(a.c.ssAnimMap.s.velocity - b.c.ssAnimMap.s.velocity) < 1e-10);
+    if (damping === 1) {
+      for (let n = 0; n < 120; n++) {
+        assert.ok(b.c.ssAnimGet('s', 1) <= 1);
+        b.step(16);
+      }
+    }
+  }
+});
+
+test('settings switches, segments and tabs share the localized spring clock', () => {
+  const h = makeHarness();
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'views/settings.js'), 'utf8'), h.c);
+  h.c.view = 'settings';
+  const keys = ['sw-auto', 'seg-crossfade', 'tab'];
+  const damaged = new Set();
+  h.c.ssSettingsQueueWidgets = ids => { ids.forEach(id => damaged.add(id)); return true; };
+  for (const key of keys) h.c.ssSettingsAnimStart(key, 0, 1, 175);
+  const entries = Object.values(h.c.ssAnimMap);
+  assert.strictEqual(entries.length, 3);
+  assert.ok(entries.every(e => e.mode === 'spring' && e.omega === 26 && e.damping === 0.82));
+  h.step(48);
+  for (const key of keys) {
+    const val = h.c.ssSettingsAnimVal(key, 1);
+    assert.ok(val > 0 && val < 1);
+    assert.ok(damaged.has(key));
+  }
+  assert.strictEqual(h.activeIntervals, 1);
+  assert.strictEqual(h.repaints.invalidations, 0);
+});
+
+test('settings controls honor both motion switches immediately', () => {
+  for (const h of [makeHarness(0, false), makeHarness(1, true)]) {
+    vm.runInContext(fs.readFileSync(path.join(THEME, 'views/settings.js'), 'utf8'), h.c);
+    h.c.view = 'settings';
+    h.c.ssSettingsAnimStart('seg-crossfade', 0, 2, 175);
+    assert.strictEqual(h.c.ssSettingsAnimVal('seg-crossfade', 2), 2);
+    assert.strictEqual(h.activeIntervals, 0);
+  }
+});
+
 test('cubic-bezier(0.25,0.1,0.25,1) is smooth and monotonic on [0,1]', () => {
   const h = makeHarness();
   assert.strictEqual(h.c.ssAnimEaseCurve(0), 0);
@@ -130,7 +201,7 @@ test('fs_lyrics zone repaints only fullscreen lyrics rect instead of repaintAll'
   assert.strictEqual(h.repaints.all, 0);
 });
 
-test('page transition composites offscreen bitmaps with 240ms slide+fade without re-running views', () => {
+test('page transition composites offscreen bitmaps with spring slide+fade without re-running views', () => {
   const h = makeHarness();
   const motionSrc = fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8');
   vm.runInContext(motionSrc, h.c, { filename: 'motion.js' });
@@ -159,15 +230,64 @@ test('page transition composites offscreen bitmaps with 240ms slide+fade without
   assert.ok(sceneSlide && sceneSlide.dy > 44 && sceneSlide.dy <= 54, 'new view slides up by <=10px inside main rect');
   assert.ok(sceneSlide.alpha > 0 && sceneSlide.alpha < 255, 'new view fades in smoothly');
   assert.strictEqual(h.activeIntervals, 1, 'uses unified ssAnim manager');
-  h.step(200); // past 240ms
+  h.step(600); // settled
+  assert.strictEqual(h.activeIntervals, 0, 'settled transition releases the clock even if its final paint is delayed');
   draws.length = 0;
   h.c.ssDrawTransitions(gr);
-  assert.strictEqual(h.c.ssTransImg, null, 'transition cleans up after 240ms');
+  assert.strictEqual(h.c.ssTransImg, null, 'transition cleans up after settling');
   assert.strictEqual(h.activeIntervals, 0);
   assert.strictEqual(rowInvalidations, 0, 'transition never invalidates row rasters');
 });
 
-test('popup open (120ms), hover (80ms local rect, 0 repaintAll), and close (80ms) animate via ssAnim', () => {
+test('an interrupted page transition starts from the last painted composite', () => {
+  const h = makeHarness();
+  const c = h.c;
+  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8'), c, { filename: 'motion.js' });
+  const main = { x: 240, y: 44, w: 600, h: 660 };
+  Object.assign(c, { view: 'home', viewArtist: '', rightTab: 'queue', ssRightOpen: true,
+    R: { main }, plman: { ActivePlaylist: 0 }, gdi: { CreateImage() {} } });
+  function graphics(layers) {
+    return { SetInterpolationMode() {}, DrawImage(image, x, y, ...rest) {
+      assert.equal(image.disposed, undefined, 'all sources must stay alive through compositing');
+      layers.push([image.tag, x, y, ...rest]);
+    } };
+  }
+  const scene = { tag: 'A', Clone(x, y, w, ht) {
+    assert.deepStrictEqual([x, y, w, ht], [main.x, main.y, main.w, main.h]);
+    const layers = [['base', this.tag]];
+    return { tag: this.tag, layers, GetGraphics: () => graphics(layers), ReleaseGraphics() {},
+      Dispose() { assert.equal(this.disposed, undefined); this.disposed = true; } };
+  } };
+  c.ssSceneImage = scene; c.ssSceneW = c.W; c.ssSceneH = c.H;
+  c.ssSceneKey = c.ssSceneTransitionKey();
+  c.view = 'playlist';
+  c.ssCaptureTransition();
+  const first = c.ssTransImg;
+  scene.tag = 'B';
+  h.step(60);
+  const painted = [];
+  c.ssDrawTransitions(graphics(painted));
+  assert.deepStrictEqual(painted.map(layer => layer[0]), ['A', 'B']);
+  h.step(20); // The next repaint is pending. The monitor still shows the last sampled pixels.
+
+  c.view = 'settings';
+  c.ssCaptureTransition();
+  const replacement = c.ssTransImg;
+  const layers = painted.map(([tag, x, y, ...rest]) => [tag, x-main.x, y-main.y, ...rest]);
+  assert.deepStrictEqual(replacement.layers, [['base', 'B'], ...layers], 'the new source reproduces the screen with the same slide and alpha');
+  assert.strictEqual(first.disposed, true);
+  scene.tag = 'C';
+  const start = [];
+  c.ssDrawTransitions(graphics(start));
+  assert.deepStrictEqual(start.map(layer => layer[0]), [replacement.tag], 'the first frame displays the composite source at full opacity');
+  h.step(400);
+  c.ssDrawTransitions(graphics([]));
+  assert.strictEqual(replacement.disposed, true);
+  assert.strictEqual(h.activeIntervals, 0);
+  assert.strictEqual(h.repaints.invalidations, 0);
+});
+
+test('popup spring open, hover (80ms local rect, 0 repaintAll), and close (80ms) animate via ssAnim', () => {
   const h = makeHarness();
   vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/menus.js'), 'utf8'), h.c, { filename: 'menus.js' });
   h.c.W = 1200; h.c.H = 800; h.c.TBH = 40; h.c.UISCALE = 1; h.c.mx = -1; h.c.my = -1;
@@ -204,7 +324,12 @@ test('popup open (120ms), hover (80ms local rect, 0 repaintAll), and close (80ms
   draws.length = 0;
   h.c.ssDrawPopup(gr);
   assert.ok(draws.length === 1 && draws[0].dw < draws[0].sw && draws[0].alpha > 0 && draws[0].alpha < 255, 'open scales 0.96->1 and fades 0->255');
-  h.step(40); h.step(40); h.step(40); // finish 120ms open
+  h.step(140); // first overshoot
+  assert.ok(h.c.ssPopupOpenT > 1);
+  draws.length = 0;
+  h.c.ssDrawPopup(gr);
+  assert.ok(draws.length === 1 && draws[0].alpha === 255);
+  h.step(500);
   assert.strictEqual(h.c.ssPopupOpenT, 1);
   // Hover move within same level must NOT trigger repaintAll()
   h.repaints.all = 0;
@@ -305,7 +430,7 @@ test('floating overlay scrollbar widens smoothly on hover and fades out 1s after
   assert.strictEqual(h.repaints.main, 0, 'only repaints scrollbar strip');
 });
 
-test('play button smoothly eases hover scale (1.0->1.06) and press scale (0.96) over 120ms', () => {
+test('play button smoothly eases hover scale (1.0->1.06) and press scale (0.96) with a spring', () => {
   const h = makeHarness();
   assert.strictEqual(h.c.ssBtnAnim('play', 1.0, 120, 'bar'), 1.0);
   // Hover -> 1.06
@@ -313,14 +438,14 @@ test('play button smoothly eases hover scale (1.0->1.06) and press scale (0.96) 
   h.step(50);
   const midHover = h.c.ssBtnAnim('play', 1.06, 120, 'bar');
   assert.ok(midHover > 1.005 && midHover < 1.059, 'hover eases smoothly between 1.0 and 1.06');
-  h.step(40); h.step(40);
+  h.step(460);
   assert.strictEqual(h.c.ssBtnAnim('play', 1.06, 120, 'bar'), 1.06);
   // Press -> 0.96
   h.c.ssBtnAnim('play', 0.96, 120, 'bar');
   h.step(50);
   const midPress = h.c.ssBtnAnim('play', 0.96, 120, 'bar');
   assert.ok(midPress < 1.05 && midPress > 0.96, 'press eases smoothly toward 0.96');
-  h.step(40); h.step(40);
+  h.step(460);
   assert.strictEqual(h.c.ssBtnAnim('play', 0.96, 120, 'bar'), 0.96);
   assert.strictEqual(h.repaints.all, 0, 'button easing uses zone repaint instead of repaintAll');
   assert.strictEqual(h.activeIntervals, 0, 'timer stops once settled');
@@ -556,7 +681,7 @@ test('preference modal pops in over 250ms and glass ball springs without delayin
   h.c.ssPaintModal(gr, false);
   const panelDraw = draws.find(d => d.sw === 600);
   assert.ok(panelDraw && panelDraw.dw < 600 && panelDraw.alpha > 0 && panelDraw.alpha < 255, 'modal panel pops in with scale and alpha');
-  for (let i = 0; i < 10; i++) h.step(20); // past 250ms
+  for (let i = 0; i < 25; i++) h.step(20); // settled
   assert.strictEqual(h.c.ssModalOpenT, 1);
   // Glass ball spring on click/keyboard updates ssDraft IMMEDIATELY while animating visually
   h.c.ssGlideDraftTo(0.8, -0.6);

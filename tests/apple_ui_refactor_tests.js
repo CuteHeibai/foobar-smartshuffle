@@ -216,7 +216,7 @@ test('AntiAlias renders bold and CJK text smoothly without ClearType fringes or 
   assert.deepEqual([c.ssCjkFont(c.FONT.title).Name,c.ssCjkFont(c.FONT.title).Style],['DengXian',1],'bare Windows falls back to sleeker DengXian Bold');
 });
 
-test('concentric capsules and Settings animations glide smoothly within 200ms and stop cleanly',()=>{
+test('concentric capsules and Settings springs repaint locally and stop cleanly',()=>{
   const {c,load}=context();
   let now=1000,timers=new Map(),nextId=0,mainRepaints=0,fullRepaints=0,barRepaints=0,lastMs=0;
   const dirtyRects=[],ellipses=[];
@@ -232,6 +232,7 @@ test('concentric capsules and Settings animations glide smoothly within 200ms an
   g.FillEllipse=(x,y,w,h,col)=>ellipses.push({x,y,w,h,col});
   c.ssSceneImage={Width:1280,Height:800,GetGraphics:()=>g,ReleaseGraphics(){}};
   c.dirtyAll=false;c.anyDirty=()=>false;c.ssModal=false;c.ssPopup=null;c.fsMode=false;
+  load('ui/anim.js');
   load('views/settings.js');
   assert.equal(typeof c.ssFillCapsule,'function','true circular capsule primitive exists');
   c.ssOpenSettings(false);
@@ -247,8 +248,8 @@ test('concentric capsules and Settings animations glide smoothly within 200ms an
   assert.ok(dirtyRects.length>0,'mid-animation uses localized dirty-rect RepaintRect instead of redrawing the entire page');
   assert.ok(dirtyRects.at(-1).w<300,'localized rail dirty rect stays much narrower than the whole main panel');
   assert.equal(c.ssPaintSettingsDamage(g),true,'fast-path painter services localized Settings damage directly');
-  now+=160;for(const fn of Array.from(timers.values()))fn();
-  assert.equal(timers.size,0,'animation timer stops automatically after <=200ms');
+  now+=420;for(const fn of Array.from(timers.values()))fn();
+  assert.equal(timers.size,0,'tab spring settles and releases the shared timer');
 
   // Async native toggle must glide immediately on click before C++ ssState ack arrives, with a pure circular knob
   c.drawSettings(g,{x:260,y:40,w:980,h:680});
@@ -262,15 +263,15 @@ test('concentric capsules and Settings animations glide smoothly within 200ms an
   assert.equal(mainRepaints,0,'toggle click paints via localized dirty rect without full Settings page redraw');
   assert.ok(dirtyRects.length>0&&dirtyRects.at(-1).w<80&&dirtyRects.at(-1).h<50,'toggle dirty rect covers only the switch');
   now+=60;
+  for(const fn of Array.from(timers.values()))fn();
   const mid=c.ssSettingsAnimVal('sw-personal',0);
   assert.ok(mid>0.3,'async toggle animates smoothly toward optimistic target even before native ack (got '+mid+')');
-  for(const fn of Array.from(timers.values()))fn();
   assert.equal(c.ssPaintSettingsDamage(g),true,'toggle mid-flight frame paints on fast path');
   const whiteKnobs=ellipses.filter(e=>e.col===c.RGB(255,255,255));
   assert.ok(whiteKnobs.length>0,'toggle knob draws as a crisp native FillEllipse circle');
   assert.ok(whiteKnobs.every(e=>Math.abs(e.w-e.h)<0.01),'toggle knob stays a pure circle with zero deformation');
-  now+=180;for(const fn of Array.from(timers.values()))fn();
-  assert.equal(timers.size,0,'toggle animation stops cleanly <=200ms');
+  now+=440;for(const fn of Array.from(timers.values()))fn();
+  assert.equal(timers.size,0,'toggle spring settles and releases the shared timer');
 
   // Turning Reduced Motion ON immediately stops all timers and plays ZERO animation
   const appBtn=c.HB_SETTINGS.find(b=>b.act==='tab'&&b.val==='appearance');

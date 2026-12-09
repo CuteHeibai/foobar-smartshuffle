@@ -59,11 +59,11 @@ function ssShowPopup(items,x,y,token,nativeMenu,kind,anchor,below){
   var now=Date.now();
   ssPopupRestore=false;ssPopup={serial:++ssPopupSerial,x:x,y:y,token:token||'',nativeMenu:!!nativeMenu,kind:kind,openedAt:now,
     anchor:anchor,below:!!below,context:kind==='context',clickSubmenus:kind==='playback',levels:[{items:items,scroll:0,selected:-1,hover:-1,prevHover:-1,hoverT:1,openedAt:now}]};
-  var animOn=typeof ssAnimEase==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled();
+  var animOn=typeof ssAnimSpring==='function'&&typeof ssAnimEnabled==='function'&&ssAnimEnabled();
   ssPopupOpenT=animOn?0:1;
   applyKeyMode();repaintAll();
   if(animOn){
-    ssAnimEase('popup:open',1,120,{from:0,onUpdate:function(v){
+    ssAnimSpring('popup:open',1,{from:0,omega:30,damping:0.85,epsilon:0.004,onUpdate:function(v){
       ssPopupOpenT=v;if(ssPopup)ssRepaintPopupRect(ssPopupUnionRect());
     },onDone:function(){
       ssPopupOpenT=1;if(ssPopup)ssRepaintPopupRect(ssPopupUnionRect());
@@ -304,7 +304,7 @@ function ssDrawPopup(gr,ox,oy){
   var widths=ssPopup.levels.map(function(level,d){return ssPopupMenuWidth(gr,level,d?childRow:rootRow,uiScale,style,d>0);});
   var first=ssPopupFirstVisible();
   var contentBottom=context&&typeof R!=='undefined'&&R.barY>TBH+80?R.barY:H;
-  var openT=recording&&ssPopupOpenT<1?Math.max(0,Math.min(1,ssPopupOpenT)):1;
+  var openT=recording?ssPopupOpenT:1;
   for(var d=first;d<ssPopup.levels.length;d++){
     var secondary=d>0,rh=secondary?childRow:rootRow,pad=Math.round(7*menuScale),inset=Math.round(13*menuScale),separator=Math.round(11*menuScale);
     var edge=secondary?SS_SUBMENU_EDGE:8,topBound=TBH+(secondary?SS_SUBMENU_EDGE:4);
@@ -335,9 +335,9 @@ function ssDrawPopup(gr,ox,oy){
     level.max=Math.max(0,total+header-height+scrollBand*2);level.scroll=Math.max(0,Math.min(level.scroll,level.max));level.rect={x:x,y:y,w:width,h:height};
     level.rowHeight=rh;level.offsets=offsets;level.visibleHeight=height-2*(pad+scrollBand)-header;
     var rItem=typeof ssRad==='function'?ssRad('sm'):6;
-    // Animate open via offscreen bitmap (alpha 0->1, scale 0.96->1) so glyphs never twitch on subpixels.
+    // Animate open via offscreen bitmap (alpha 0->1, scale 0.95->1) so glyphs never twitch on subpixels.
     var animImg=null,tgr=gr,aMargin=SS_SUBMENU_EDGE;
-    if(openT<1&&typeof gdi!=='undefined'&&gdi&&typeof gdi.CreateImage==='function'){
+    if(recording&&(openT!==1||(typeof ssAnimHas==='function'&&ssAnimHas('popup:open')))&&typeof gdi!=='undefined'&&gdi&&typeof gdi.CreateImage==='function'){
       try{
         animImg=gdi.CreateImage(width+aMargin*2,height+aMargin*2);
         tgr=animImg.GetGraphics();
@@ -405,7 +405,7 @@ function ssDrawPopup(gr,ox,oy){
     }
     if(animImg){
       animImg.ReleaseGraphics(tgr);
-      var bw=width+aMargin*2,bh=height+aMargin*2,sc=0.96+0.04*openT;
+      var bw=width+aMargin*2,bh=height+aMargin*2,sc=0.95+0.05*openT;
       var dw=Math.max(1,Math.round(bw*sc)),dh=Math.max(1,Math.round(bh*sc));
       var dx=Math.round((x-aMargin)+(bw-dw)/2),dy=Math.round((y-aMargin)+(bh-dh)/2);
       var alpha=Math.max(0,Math.min(255,Math.round(255*openT)));

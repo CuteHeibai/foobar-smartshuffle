@@ -5,7 +5,7 @@
 var ssSettingsScroll=0,ssSettingsScrollT=0,SS_SETTINGS_MAX=0,HB_SETTINGS=[];
 var ssSettingsBackView='home',ssSettingsOutputName='',ssSettingsTab='appearance';
 var ssSettingsFeedback='',ssSettingsFeedbackAt=0,ssSettingsDown='',ssSettingsHoverId='';
-var ssSettingsAnim={},ssSettingsAnimTimer=0,ssSettingsPending={};
+var ssSettingsAnim=Object.create(null),ssSettingsPending={};
 var ssSettingsWidgets=Object.create(null),ssSettingsDamage=null,ssSettingsScale=1;
 var SS_SETTINGS_TABS=[
   {id:'appearance',label:'外观',icon:'sun'},
@@ -13,6 +13,7 @@ var SS_SETTINGS_TABS=[
   {id:'personal',label:'个人与统计',icon:'heart'},
   {id:'updates',label:'软件更新',icon:'refresh'},
   {id:'advanced',label:'高级',icon:'tools'},
+  {id:'desktop_lyrics',label:'桌面歌词',icon:'lyric'},
   {id:'shortcuts',label:'快捷键',icon:'keyboard'},
   {id:'duplicates',label:'重复文件体检',icon:'duplicates'}
 ];
@@ -26,8 +27,11 @@ var SS_GLOBAL_HOTKEY_DEFAULTS=[
   {id:'play_pause',label:'播放 / 暂停',key:'',registered:false,error:''},
   {id:'next',label:'下一首',key:'',registered:false,error:''},
   {id:'previous',label:'上一首',key:'',registered:false,error:''},
-  {id:'shuffle_strategy',label:'切换整轮 / 自由偏好',key:'',registered:false,error:''}
+  {id:'shuffle_strategy',label:'切换整轮 / 自由偏好',key:'',registered:false,error:''},
+  {id:'desktop_lyrics_toggle',label:'开关桌面歌词',key:'',registered:false,error:''},
+  {id:'desktop_lyrics_lock',label:'锁定 / 解锁桌面歌词',key:'',registered:false,error:''}
 ];
+var SS_DESKTOP_LYRICS_TOGGLE_FIELDS={enabled:'enabled',locked:'locked',karaoke:'karaoke_fill'};
 function ssFormatCapturedHotkey(vkey){
   var name='';
   if(vkey>=65&&vkey<=90)name=String.fromCharCode(vkey);
@@ -163,40 +167,39 @@ function ssSettingsQueueWidgets(keys){
   if(!queued.length)return false;
   if(!ssSettingsDamage)ssSettingsDamage=[];
   for(var j=0;j<queued.length;j++){
-    if(ssSettingsDamage.indexOf(queued[j])<0)ssSettingsDamage.push(queued[j]);
+    if(ssSettingsDamage.indexOf(queued[j])>=0)continue;
+    ssSettingsDamage.push(queued[j]);
     var b=queued[j].bounds;
     if(b&&b.w>0&&b.h>0&&typeof window!=='undefined'&&typeof window.RepaintRect==='function')
       window.RepaintRect(Math.floor(b.x),Math.floor(b.y),Math.ceil(b.w),Math.ceil(b.h),false);
   }
   return true;
 }
-function ssSettingsAnimStop(){
-  if(ssSettingsAnimTimer){try{window.ClearInterval(ssSettingsAnimTimer);}catch(e){}ssSettingsAnimTimer=0;}
-  ssSettingsAnim={};
+function ssSettingsAnimCancel(key){
+  delete ssSettingsAnim[key];
+  if(typeof ssAnimCancel==='function')ssAnimCancel('settings:'+key);
 }
-function ssSettingsAnimTick(){
-  if(view!=='settings'||(typeof fsMode!=='undefined'&&fsMode)){ssSettingsAnimStop();return;}
-  var now=Date.now(),active=false,keys=[];
-  for(var k in ssSettingsAnim){
-    keys.push(k);
-    if(now-ssSettingsAnim[k].t0<ssSettingsAnim[k].dur){active=true;}
-    else delete ssSettingsAnim[k];
-  }
-  if(!active){if(ssSettingsAnimTimer){try{window.ClearInterval(ssSettingsAnimTimer);}catch(e){}ssSettingsAnimTimer=0;}}
-  if(!ssSettingsQueueWidgets(keys))ssSettingsRepaint();
+function ssSettingsAnimStop(){
+  Object.keys(ssSettingsAnim).forEach(ssSettingsAnimCancel);
 }
 function ssSettingsAnimStart(key,from,to,dur){
-  if((typeof ssReducedMotion!=='undefined'&&ssReducedMotion)||Math.abs(to-from)<0.0005){delete ssSettingsAnim[key];return;}
-  ssSettingsAnim[key]={from:from,to:to,t0:Date.now(),dur:Math.min(130,dur||115)};
-  if(!ssSettingsAnimTimer)ssSettingsAnimTimer=window.SetInterval(ssSettingsAnimTick,8);
+  if(typeof ssAnimEnabled!=='function'||!ssAnimEnabled()){
+    ssSettingsAnimCancel(key);return;
+  }
+  var id='settings:'+key;
+  if(Math.abs(to-from)<0.0005&&!ssAnimHas(id))return;
+  var opts={from:from,onUpdate:function(){
+    if(view==='settings'&&!(typeof fsMode!=='undefined'&&fsMode)&&
+       !ssSettingsQueueWidgets([key])&&!ssSettingsMainDirty())ssSettingsRepaint();
+  },onDone:function(){delete ssSettingsAnim[key];}};
+  ssSettingsAnim[key]=true;
+  if(key==='tab'||/^(sw|seg)-/.test(key)){
+    opts.omega=26;opts.damping=0.82;
+    ssAnimSpring(id,to,opts);
+  }else ssAnimEase(id,to,Math.min(130,dur||115),opts);
 }
 function ssSettingsAnimVal(key,target){
-  var a=ssSettingsAnim[key];
-  if(!a)return target;
-  var p=Math.max(0,Math.min(1,(Date.now()-a.t0)/Math.max(1,a.dur)));
-  if(p>=1){delete ssSettingsAnim[key];return target;}
-  var ease=1-Math.pow(1-p,4);
-  return a.from+(a.to-a.from)*ease;
+  return ssSettingsAnim[key]&&ssAnimEnabled()?ssAnimGet('settings:'+key,target):target;
 }
 function ssSettingsSetPending(key,val){
   ssSettingsPending[key]={val:val,expires:Date.now()+900};
@@ -286,6 +289,10 @@ function ssSettingsLiveToggleVal(animKey){
     var gh=st.global_hotkeys||{};
     return ssSettingsResolve('sw-global-hotkeys',gh.enabled!==false);
   }
+  if(animKey.indexOf('sw-dly-')===0){
+    var cfg=st.desktop_lyrics||{};
+    return !!cfg[SS_DESKTOP_LYRICS_TOGGLE_FIELDS[animKey.slice(7)]];
+  }
   return false;
 }
 function ssSettingsLiveEqPreset(){
@@ -309,8 +316,21 @@ function ssSettingsLiveSegVal(animKey){
     return ssSettingsResolve('seg-crossfade',rawCf);
   }
   if(animKey==='seg-strategy')return ssSettingsResolve('seg-strategy',st.shuffle_strategy==='free'?'free':'round');
+  if(animKey==='seg-dly-mode')return st.desktop_lyrics?st.desktop_lyrics.mode:'bilingual';
   var raw=st.enabled?'smart':String(typeof st.native_order==='number'?st.native_order:0);
   return ssSettingsResolve('seg-mode',raw);
+}
+function ssSettingsAnimateDesktopLyrics(previous,next){
+  if(ssSettingsTab!=='desktop_lyrics'||!previous||!next)return;
+  Object.keys(SS_DESKTOP_LYRICS_TOGGLE_FIELDS).forEach(function(id){
+    var field=SS_DESKTOP_LYRICS_TOGGLE_FIELDS[id],key='sw-dly-'+id;
+    if(previous[field]!==next[field])ssSettingsAnimStart(key,ssSettingsAnimVal(key,previous[field]?1:0),next[field]?1:0);
+  });
+  if(previous.mode!==next.mode){
+    var modes=SS_DESKTOP_LYRICS_MODES.map(function(item){return item[0];});
+    var key='seg-dly-mode',from=Math.max(0,modes.indexOf(previous.mode)),to=Math.max(0,modes.indexOf(next.mode));
+    ssSettingsAnimStart(key,ssSettingsAnimVal(key,from),to);
+  }
 }
 // Clean macOS toggle switch: true circular-arc capsule + crisp pure FillEllipse circle (zero deformation).
 function ssDrawToggleSwitch(gr,x,y,on,disabled,s,animKey,actId){
@@ -318,7 +338,7 @@ function ssDrawToggleSwitch(gr,x,y,on,disabled,s,animKey,actId){
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var hot=!disabled&&hv(x,y,x+w,y+h);
   var pressed=!disabled&&ssSettingsDown===actId&&hot;
-  var t=Math.max(0,Math.min(1,ssSettingsAnimVal(animKey,on?1:0)));
+  var slide=ssSettingsAnimVal(animKey,on?1:0),t=Math.max(0,Math.min(1,slide));
   var hoverT=disabled?0:ssSettingsAnimVal('h-'+actId,hot?1:0);
   var pressT=disabled?0:ssSettingsAnimVal('p-'+actId,pressed?1:0);
 
@@ -333,7 +353,7 @@ function ssDrawToggleSwitch(gr,x,y,on,disabled,s,animKey,actId){
   }
 
   var d=h-pad*2;
-  var kx=x+pad+(w-pad*2-d)*t,ky=y+pad;
+  var kx=x+pad+(w-pad*2-d)*Math.max(-0.07,Math.min(1.07,slide)),ky=y+pad;
   gr.FillEllipse(kx,ky+1,d,d,RGBA(0,0,0,34));
   gr.FillEllipse(kx,ky,d,d,RGB(255,255,255));
   return {x0:x,y0:y,x1:x+w,y1:y+h};
@@ -388,7 +408,7 @@ function ssDrawSegmented(gr,x,y,w,h,items,activeVal,s,pushHit,animKey){
   var subInk=COL.textSecondary||COL.text2;
   for(var i=0;i<items.length;i++){
     var sx=Math.round(x+pad+i*segW),sw=i===items.length-1?(x+w-pad-sx):Math.round(segW);
-    var segId=items[i].act+':'+items[i].val;
+    var segId=ssSettingsControlId(items[i].act,items[i].val);
     var segHot=hv(sx,y+pad,sx+sw,y+h-pad);
     var segHoverT=ssSettingsAnimVal('h-'+segId,segHot?1:0);
     var prox=Math.max(0,1-Math.abs(curIdx-i));
@@ -396,6 +416,9 @@ function ssDrawSegmented(gr,x,y,w,h,items,activeVal,s,pushHit,animKey){
     tC(gr,items[i].label,FONT.plSub,textCol,sx,y+pad,sw,thumbH);
     if(pushHit)pushHit({x0:sx,y0:y+pad,x1:sx+sw,y1:y+h-pad},items[i].act,true,items[i].val,animKey,activeIdx,i);
   }
+}
+function ssSettingsControlId(act,val){
+  return val!==undefined&&act.indexOf(':')<0?act+':'+val:act;
 }
 // Miniature macOS window preview card with concentric radii & exterior selection ring.
 function ssDrawAppearanceCard(gr,x,y,w,h,label,darkMode,active,s,actId){
@@ -499,9 +522,11 @@ function ssDrawSettingsTabNav(gr,originX,bodyTop,totalW,wide,available,s,recordH
     }
     return {x:originX-2,y:bodyTop-2,w:railW+4,h:SS_SETTINGS_TABS.length*(tabH+tabGap)+4};
   }
-  // The small strip keeps the five main categories with proportional measured widths so longer labels never clip.
-  var stripCount=5;
+  // The small strip keeps the main categories, with widths proportional to their labels.
+  var dlyAvailable=typeof ssDesktopLyricsConfig==='function'&&ssDesktopLyricsConfig(ssState);
+  var stripCount=ssSettingsTabIndex(dlyAvailable?'desktop_lyrics':'advanced')+1;
   if(curTabIdx>=stripCount)animTabIdx=ssSettingsTabIndex('advanced');
+  animTabIdx=Math.min(stripCount-1,animTabIdx);
   var stripH=Math.round(32*s),gapP=Math.round(5*s),availW=Math.max(stripCount,totalW-gapP*(stripCount-1));
   var weights=[],sumW=0;
   for(var wi=0;wi<stripCount;wi++){
@@ -607,6 +632,10 @@ function drawSettings(gr,r){
 
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
   var upd=st.update||{};
+  var dly=typeof ssDesktopLyricsConfig==='function'?ssDesktopLyricsConfig(st):null;
+  var ghState=st.global_hotkeys||{},ghActions=ghState.actions;
+  if(!Array.isArray(ghActions)||!ghActions.length)
+    ghActions=dly?SS_GLOBAL_HOTKEY_DEFAULTS:SS_GLOBAL_HOTKEY_DEFAULTS.slice(0,6);
   var available=!!upd.available;
   var bodyTop=titleY+titleH+Math.round(16*s);
 
@@ -651,9 +680,10 @@ function drawSettings(gr,r){
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
   var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
   if(ssSettingsTab==='duplicates')estH=(ssDuplicateRows.length+2)*rowH;
-  if(ssSettingsTab==='shortcuts')estH=14*rowH+3*secH+Math.round(90*s);
+  if(ssSettingsTab==='shortcuts')estH=(7+ghActions.length)*rowH+3*secH+Math.round(90*s);
   if(ssSettingsTab==='personal')estH=6*rowH+3*secH;
   if(ssSettingsTab==='playback')estH+=Math.round(236*s);
+  if(ssSettingsTab==='desktop_lyrics'&&dly)estH=9*rowH+Math.round(16*s);
   SS_SETTINGS_MAX=Math.max(0,estH-viewH);
   ssSettingsScroll=clampPx(ssSettingsScroll,SS_SETTINGS_MAX);
   ssSettingsScrollT=clampPx(ssSettingsScrollT,SS_SETTINGS_MAX);
@@ -664,7 +694,7 @@ function drawSettings(gr,r){
   function pushHit(box,act,enabled,val,animKey,fromIdx,toIdx){
     if(enabled===false)return;
     var y0=Math.max(bodyTop,box.y0),y1=Math.min(bottom,box.y1);
-    var id=val!==undefined?(act+':'+val):act;
+    var id=ssSettingsControlId(act,val);
     if(y1>y0)HB_SETTINGS.push({id:id,x0:box.x0,y0:y0,x1:box.x1,y1:y1,act:act,val:val,animKey:animKey,fromIdx:fromIdx,toIdx:toIdx});
   }
   function regIfVisible(keys,desc){
@@ -685,7 +715,7 @@ function drawSettings(gr,r){
   function drawSegRow(sx,sy,sw,sh,items,activeVal,animKey){
     ssDrawSegmented(g,sx,sy,sw,sh,items,activeVal,s,pushHit,animKey);
     var keys=[animKey];
-    for(var si=0;si<items.length;si++)keys.push(items[si].act+':'+items[si].val);
+    for(var si=0;si<items.length;si++)keys.push(ssSettingsControlId(items[si].act,items[si].val));
     regIfVisible(keys,{kind:'segmented',x:sx,y:sy,w:sw,h:sh,items:items,s:s,animKey:animKey,bg:COL.elev,bounds:{x:sx-2,y:sy-2,w:sw+4,h:sh+5}});
   }
   function drawGroupBox(h){
@@ -836,6 +866,49 @@ function drawSettings(gr,r){
       }
       if(backup.last_backup_path)tL(g,backup.last_backup_path,FONT.plSub,COL.textSecondary||COL.text2,detailX,y,detailW,secH);
       if(ssBackupDetail)tL(g,ssBackupDetail,FONT.plSub,COL.textSecondary||COL.text2,detailX,y+secH,detailW,secH);
+    }else if(ssSettingsTab==='desktop_lyrics'){
+      if(!dly){
+        tL(g,'桌面歌词需要支持此功能的智能随机组件。',FONT.pl,COL.text,detailX,y,detailW,secH);
+      }else{
+        var dy=drawGroupBox(9*rowH),controlRight=detailX+detailW-pad;
+        var toggleRows=[
+          {id:'enabled',label:'开启桌面歌词',desc:'在播放器之外显示当前歌曲的同步歌词'},
+          {id:'locked',label:'锁定鼠标穿透',desc:'锁定时可在这里或底栏右键菜单解锁'},
+          {id:'karaoke',label:'卡拉 OK 染色',desc:'随播放进度高亮歌词'}
+        ];
+        toggleRows.forEach(function(row,i){
+          var ry=dy+i*rowH,key='sw-dly-'+row.id;
+          if(i)drawSep(ry);
+          drawRow(ry,row.label,row.desc,swW);
+          drawToggleRow(controlRight-swW,ry+Math.round((rowH-swH)/2),ssSettingsLiveToggleVal(key),false,key,'toggle-dly-'+row.id);
+        });
+        var modeY=dy+3*rowH,modeW=Math.min(Math.round(detailW*.55),Math.round(234*s));
+        var modes=SS_DESKTOP_LYRICS_MODES.map(function(item){return {label:item[1],val:item[0],act:'dly-mode:'+item[0]};});
+        drawSep(modeY);
+        drawRow(modeY,'显示模式','',modeW);
+        drawSegRow(controlRight-modeW,modeY+(rowH-segH)/2,modeW,segH,modes,ssSettingsLiveSegVal('seg-dly-mode'),'seg-dly-mode');
+        var stepW=Math.round(36*s),stepGap=Math.round(6*s),stepPair=stepW*2+stepGap;
+        function desktopLyricsStepRow(ry,label,detail,field,stem){
+          var value=dly[field],bounds=SS_DESKTOP_LYRICS_STEPS[field],btnY=ry+(rowH-btnH)/2;
+          drawSep(ry);
+          drawRow(ry,label,detail,stepPair);
+          drawBtnRow(controlRight-stepPair,btnY,stepW,btnH,'−',false,value<=bounds.min,'dly-'+stem+'-down');
+          drawBtnRow(controlRight-stepW,btnY,stepW,btnH,'+',false,value>=bounds.max,'dly-'+stem+'-up');
+        }
+        desktopLyricsStepRow(dy+4*rowH,'字号',dly.font_size+' pt','font_size','font');
+        var colorY=dy+5*rowH,colorGap=Math.round(6*s);
+        var colorW=Math.floor((detailW-pad*2-colorGap*(SS_DESKTOP_LYRICS_COLORS.length-1))/SS_DESKTOP_LYRICS_COLORS.length);
+        drawSep(colorY);
+        drawRow(colorY,'高亮配色','',0);
+        SS_DESKTOP_LYRICS_COLORS.forEach(function(item,i){
+          drawBtnRow(detailX+pad+i*(colorW+colorGap),colorY+rowH+(rowH-btnH)/2,colorW,btnH,item[1],dly.color_preset===item[0],false,'dly-color-'+item[0]);
+        });
+        desktopLyricsStepRow(dy+7*rowH,'时间偏移',(dly.offset_ms>0?'+':'')+(dly.offset_ms/1000)+' 秒','offset_ms','offset');
+        var resetY=dy+8*rowH,resetW=Math.min(Math.round(detailW*.43),Math.round(112*s));
+        drawSep(resetY);
+        drawRow(resetY,'窗口位置','',resetW);
+        drawBtnRow(controlRight-resetW,resetY+(rowH-btnH)/2,resetW,btnH,'重置位置',false,false,'dly-reset-position');
+      }
     }else if(ssSettingsTab==='shortcuts'){
       tL(g,'应用内快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH+Math.round(12*s);
       var shortcutsY=drawGroupBox(2*rowH);
@@ -870,9 +943,7 @@ function drawSettings(gr,r){
       drawBtnRow(detailX+pad,bindingsY+3*rowH+(rowH-btnH)/2,148*s,btnH,'打开快捷键设置',false,false,'open-shortcuts');
 
       tL(g,'后台全局快捷键',FONT.sect2,COL.text,detailX,y,detailW,secH);y+=secH+Math.round(12*s);
-      var ghState=st.global_hotkeys||{};
       var ghEnabled=ssSettingsLiveToggleVal('sw-global-hotkeys');
-      var ghActions=Array.isArray(ghState.actions)&&ghState.actions.length?ghState.actions:SS_GLOBAL_HOTKEY_DEFAULTS;
       var ghY=drawGroupBox(rowH*(1+ghActions.length));
       drawRow(ghY,'启用后台全局快捷键','切到其他应用或最小化时也能响应；点击右侧按键可改为 Ctrl+L 等任意组合',swW);
       drawToggleRow(detailX+detailW-pad-swW,ghY+Math.round((rowH-swH)/2),ghEnabled,false,'sw-global-hotkeys','toggle-global-hotkeys');
@@ -1018,6 +1089,20 @@ function ssSettingsClick(x,y){
     if(b.val==='duplicates')ssScanDuplicates();
     ssSettingsRepaint();return true;
   }
+  if(b.act.indexOf('toggle-dly-')===0){
+    ssDesktopLyricsToggle(SS_DESKTOP_LYRICS_TOGGLE_FIELDS[b.act.slice(11)]);
+    if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();
+    return true;
+  }
+  if(b.act.indexOf('dly-')===0){
+    var step=b.act.match(/^dly-(font|offset)-(up|down)$/);
+    if(step)ssDesktopLyricsStep(step[1]==='font'?'font_size':'offset_ms',step[2]==='up'?1:-1);
+    else if(b.act.indexOf('dly-mode:')===0)ssSend('desktop_lyrics',{mode:b.val});
+    else if(b.act.indexOf('dly-color-')===0)ssSend('desktop_lyrics',{color_preset:b.act.slice(10)});
+    else if(b.act==='dly-reset-position')ssSend('desktop_lyrics',{reset_position:true});
+    if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();
+    return true;
+  }
   if(b.act==='toggle-global-hotkeys'){
     ssShortcutCapture='';
     if(typeof applyKeyMode==='function')applyKeyMode();
@@ -1116,9 +1201,9 @@ function ssSettingsClick(x,y){
         delete ssSettingsPending['seg-crossfade'];
         delete ssSettingsPending['sw-eq'];
         delete ssSettingsPending['eq-preset'];
-        delete ssSettingsAnim['seg-crossfade'];
-        delete ssSettingsAnim['sw-eq'];
-        for(var k in ssSettingsAnim)if(k.indexOf('a-eq-')===0)delete ssSettingsAnim[k];
+        ssSettingsAnimCancel('seg-crossfade');
+        ssSettingsAnimCancel('sw-eq');
+        Object.keys(ssSettingsAnim).forEach(function(k){if(k.indexOf('a-eq-')===0)ssSettingsAnimCancel(k);});
         ssSettingsRepaint();
       }
     });
@@ -1152,7 +1237,7 @@ function ssSettingsClick(x,y){
     if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();return true;
   }
   if(b.act==='output-picker'){
-    delete ssSettingsAnim['p-'+id];
+    ssSettingsAnimCancel('p-'+id);
     if(typeof ssDropSceneImage==='function')ssDropSceneImage();
     if(typeof ssShowOutputs==='function'){ssShowOutputs(b.x0,b.y1,b);return true;}
   }
@@ -1184,7 +1269,7 @@ function ssSettingsClick(x,y){
     if(!ssSettingsQueueWidgets(['sw-sig-score']))ssSettingsRepaint();return true;
   }
   if(b.act==='open-preference'){
-    delete ssSettingsAnim['p-'+id];
+    ssSettingsAnimCancel('p-'+id);
     if(typeof ssDropSceneImage==='function')ssDropSceneImage();
     if(typeof ssOpen==='function'){ssOpen();return true;}
   }
