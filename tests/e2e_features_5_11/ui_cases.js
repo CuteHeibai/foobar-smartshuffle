@@ -153,11 +153,20 @@ function expectNoPlayback(host, from, calls) {
     assert.ok(!host.calls.slice(calls).some(([kind]) => ['play', 'play-pause', 'play-item', 'next'].includes(kind)));
 }
 function playCompact(host) {
-    const from = host.writes.length;
+    const from = host.writes.length, callStart = host.calls.length;
+    const activeTrack = host.fb.IsPlaying || host.fb.IsPaused;
     miniAction(host, /^play$/);
     host.acknowledgeHandshake();
     const requests = host.writes.slice(from).filter(item => playOps.includes(item.op));
-    assert.equal(requests.length, 1, 'compact Play must issue one transport request');
+    const direct = host.calls.slice(callStart).filter(([action]) => ['play-pause','play','play-item','next'].includes(action));
+    if (activeTrack) {
+        assert.equal(host.fb.GetNowPlaying()?.id, host.track.id);
+        assert.deepEqual(direct, [['play-pause']], 'resume the existing track exactly once');
+        assert.equal(requests.length, 0, 'do not start the active song again through the bridge');
+        return;
+    }
+    assert.deepEqual(direct, []);
+    assert.equal(requests.length, 1, 'compact cold start must issue one transport request');
     const [request] = requests;
     playbackRequest(host, request, host.track.id);
     host.reply(request);
@@ -287,7 +296,7 @@ test(1, 6, 'compact resize paints resumed title and artist in its actual viewpor
     const title = host.labelBox(/Echoes under glass/);
     const artist = host.labelBox(/Quartet North/);
     assert.ok(title && artist && title.y < 120 && artist.y < 120);
-    assert.ok(!host.labels().some(label => /^唱片室$/.test(label)));
+    assert.ok(!host.labels().some(label => /^首页$/.test(label)));
 });
 
 test(1, 6, 'compact pin keeps mini active and asks Bridge for topmost', () => {
@@ -306,7 +315,7 @@ test(1, 6, 'restore sends disabled and normal draw returns after state confirmat
     host.reply(request, { ok: true, mini_player: { enabled: false, always_on_top: false } },
         { mini_player: { enabled: false, always_on_top: false } });
     host.resize(1360, 880);
-    host.expectText(/^唱片室$/);
+    host.expectText(/^首页$/);
 });
 
 test(1, 6, 'compact cold-start play resumes the saved track', () => {
@@ -401,7 +410,7 @@ test(4, 6, 'repeated compact enter/pin/restore cycles preserve the normal shell'
         const normal = { enabled: false, always_on_top: false };
         host.reply(restore, { ok: true, mini_player: normal }, { mini_player: normal });
         host.resize(1360, 880);
-        host.expectText(/^唱片室$/);
+        host.expectText(/^首页$/);
     }
 });
 
@@ -670,6 +679,8 @@ const jazzPreset = /^(?:爵士|Jazz)$/i;
 function selectionColors(host, control) {
     host.move(1, 1);
     host.advance(300);
+    // A hover-only paint contains just the changed region. Measure a complete settings frame.
+    host.context.repaintAll();
     const label = host.labelBox(control);
     assert.ok(label, 'missing DSP control ' + control);
     const x = label.x + label.w / 2, y = label.y + label.h / 2;
@@ -723,14 +734,14 @@ function compactPlaybackRoundTrip(host) {
     const restore = host.request('mini_player', fromRestore);
     assert.equal(restore.enabled, false);
     confirmMini(host, restore);
-    host.expectText(/^唱片室$/);
+    host.expectText(/^首页$/);
 }
 
 function expectDspRetained(host, selected) {
     settings(host, /^播放与音频$/);
-    for (let page = 0; page < 5 && !host.labelBox(shortCrossfade); ++page) host.scroll(-2);
     for (const { label, colors } of selected) {
         const exact = new RegExp('^' + label + '$');
+        for (let page = 0; page < 5 && !host.labelBox(exact); ++page) host.scroll(-2);
         assert.deepEqual(selectionColors(host, exact), colors, label + ' lost its selection');
     }
 }

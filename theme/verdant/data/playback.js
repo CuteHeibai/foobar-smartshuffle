@@ -18,8 +18,8 @@ function applyPlaybackOrder(){ setOrder(pbRepeat===2?2:(pbRepeat===1?1:0)); }
 function syncOrderFromFb(){ var o=readOrder(); pbRepeat=o===2?2:(o===1?1:0); }
 function toggleShuffle(){ ssSend('enable',{enabled:!pbShuffle}); repaintAll(); }
 function cycleRepeat(){ pbRepeat=(pbRepeat+1)%3; applyPlaybackOrder(); }
-var ROUTE='__verdant_np__', SHUF='__smartshuffle__';
-function isHiddenPl(nm){ return nm===SHUF||nm===ROUTE||nm==='__smartshuffle_library__'||nm==='__smartshuffle_artist__'||nm==='__smartshuffle_album__'||nm==='__smartshuffle_radio__'||nm==='__smartshuffle_smart__'; }
+var ROUTE='__verdant_np__', SHUF='__smartshuffle__', LIBRARY_ROUTE='__smartshuffle_library__';
+function isHiddenPl(nm){ return nm===SHUF||nm===ROUTE||nm===LIBRARY_ROUTE||nm==='__smartshuffle_artist__'||nm==='__smartshuffle_album__'||nm==='__smartshuffle_radio__'||nm==='__smartshuffle_smart__'; }
 function ssStartSimilarRadio(trackId,limit){
   if(!trackId)return false;
   if(typeof rightTab!=='undefined')rightTab='queue';
@@ -42,17 +42,23 @@ function ssPlayOrPause(){
   ssSend('play_pause');
 }
 // A playlist action resumes its native saved round; row actions remain explicit track choices.
-function playPlaylist(pl){
+function ssSetListPlayMode(mode){
+  if(mode==='smart')ssSend('playback_mode',{mode:'smart'});
+  else if(mode==='native')ssSend('playback_mode',{mode:'native',order:0});
+}
+function playPlaylist(pl,mode){
   if(pl<0||pl>=plman.PlaylistCount) return false;
   var lists=ssState&&ssState.playlists||[],info=null;
   for(var i=0;i<lists.length;i++)if(lists[i].index===pl){info=lists[i];break;}
   // GUID identity prevents a pending click from starting another playlist after a reorder.
   if(!info||!info.guid||isHiddenPl(info.name)||isHiddenPl(plman.GetPlaylistName(pl)))return false;
+  ssSetListPlayMode(mode);
   ssSend('play_playlist',{playlist_guid:info.guid});return true;
 }
 // Read the library in the SDK; never serialize the entire collection through the theme bridge.
-function playLibrary(){
+function playLibrary(mode){
   if(!songsTracks||!songsTracks.length)return false;
+  ssSetListPlayMode(mode);
   ssSend('play_library');return true;
 }
 function playArtist(name){

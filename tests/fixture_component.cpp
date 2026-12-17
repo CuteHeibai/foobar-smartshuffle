@@ -1,5 +1,6 @@
 // Disposable-host fixture only. Never included in the user installation or delivery payload.
 #include <foobar2000/SDK/foobar2000.h>
+#include <foobar2000/SDK/console_manager.h>
 #include "json.hpp"
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@ namespace {
 using json=nlohmann::json;namespace fs=std::filesystem;
 fs::path root;UINT_PTR timer;std::string last;
 HWND languageDialog=nullptr;
+preferences_page_instance::ptr eslyricSources;
 class SettingsCallback:public preferences_page_callback {public:void on_state_changed()override{}};
 std::wstring wide(const std::string& s){int n=MultiByteToWideChar(CP_UTF8,0,s.c_str(),-1,nullptr,0);std::wstring r(n,0);MultiByteToWideChar(CP_UTF8,0,s.c_str(),-1,r.data(),n);r.pop_back();return r;}
 COLORREF sample_background(HWND w, UINT message) {
@@ -102,6 +104,81 @@ void CALLBACK run(HWND,UINT,UINT_PTR,DWORD){try{
         metadb_handle_list list;pm->playlist_get_all_items(q.at("playlist").get<size_t>(),list);r["items"]=json::array();
         for(auto& h:list)r["items"].push_back(std::string(h->get_path())+"|"+std::to_string(h->get_subsong_index()));
     }
+    else if(op=="eslyric_trace"){
+        constexpr std::string_view marker="Smart Shuffle offline fixture invoked: ";
+        r["titles"]=json::array();
+        r["log"]=json::array();
+        const auto lines=console::getLines();
+        for(const auto& entry:lines->softTyped<fb2k::string>()){
+            const std::string_view line=entry->c_str();
+            const auto start=line.find(marker);
+            if(start!=line.npos)r["titles"].push_back(line.substr(start+marker.size()));
+            if(line.starts_with("[ESLyric]")||line.starts_with("[eslyric]")||start!=line.npos)r["log"].push_back(line);
+        }
+    }
+    else if(op=="eslyric_sources_apply"){
+        if(eslyricSources.is_empty())throw std::runtime_error("Expected the disposable ESLyric source page");
+        eslyricSources->apply();
+        DestroyWindow(eslyricSources->get_wnd());
+        eslyricSources.release();
+    }
+    else if(op=="eslyric_preferences"||op=="eslyric_disable_local_source"){
+        const bool settingSource=op=="eslyric_disable_local_source";
+        service_enum_t<preferences_page> pages;
+        preferences_page::ptr base;
+        while(pages.next(base)){
+            const std::string_view name=base->get_name();
+            const bool sources=name=="歌词来源"||name=="Lyric Sources";
+            const bool saving=name=="保存设置"||name=="Save Settings";
+            const bool options=name=="歌词选项"||name=="Lyric Options";
+            if(settingSource?!sources:!saving&&!options)continue;
+            preferences_page_v3::ptr page;
+            if(!(page &= base))continue;
+            auto callback=fb2k::service_new<SettingsCallback>();
+            auto instance=page->instantiate(core_api::get_main_window(),callback);
+            const HWND window=instance->get_wnd();
+            if(sources){
+                const HWND list=GetDlgItem(window,1008);
+                const HWND header=FindWindowExW(list,nullptr,L"SysHeader32",nullptr);
+                RECT bounds{};
+                GetClientRect(header,&bounds);
+                if(bounds.bottom>0){
+                    // ESLyric 1.0.6.7 lists Local File third in a fresh profile.
+                    const int rowHeight=bounds.bottom;
+                    const auto point=MAKELPARAM(rowHeight/2,3*rowHeight+rowHeight/2);
+                    SendMessageW(list,WM_LBUTTONDOWN,MK_LBUTTON,point);
+                    SendMessageW(list,WM_LBUTTONUP,0,point);
+                    // The list posts the toggle. Apply from the next SDK fixture request.
+                    eslyricSources=instance;
+                    r["source_change_queued"]=true;
+                    break;
+                }
+            }else if(options){
+                const HWND onPlayback=GetDlgItem(window,1005);
+                if(onPlayback&&SendMessageW(onPlayback,BM_GETCHECK,0,0)==BST_CHECKED){
+                    SendMessageW(onPlayback,BM_CLICK,0,0);
+                }
+                instance->apply();
+                r["playback_search_disabled"]=onPlayback&&SendMessageW(onPlayback,BM_GETCHECK,0,0)==BST_UNCHECKED;
+            }else{
+                const HWND mode=GetDlgItem(window,1009);
+                for(int index=0;index<SendMessageW(mode,CB_GETCOUNT,0,0);++index){
+                    const auto length=SendMessageW(mode,CB_GETLBTEXTLEN,index,0);
+                    if(length<0)continue;
+                    std::wstring label(static_cast<size_t>(length)+1,L'\0');
+                    SendMessageW(mode,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(label.data()));
+                    label.resize(length);
+                    if(label!=L"加载后自动保存"&&label!=L"Auto-save on load")continue;
+                    SendMessageW(mode,CB_SETCURSEL,index,0);
+                    SendMessageW(window,WM_COMMAND,MAKEWPARAM(1009,CBN_SELCHANGE),reinterpret_cast<LPARAM>(mode));
+                    instance->apply();
+                    r["auto_save"]=true;
+                    break;
+                }
+            }
+            DestroyWindow(window);
+        }
+    }
     else if(op=="window"){
         auto action=q.value("action",std::string("status"));
         if(action!="status"){
@@ -155,6 +232,12 @@ void CALLBACK run(HWND,UINT,UINT_PTR,DWORD){try{
 }catch(const std::exception& e){std::ofstream out(root/L"fixture-response.json",std::ios::trunc);out<<json({{"id",last},{"ok",false},{"error",e.what()}}).dump();}}
 class Life:public initquit{
  void on_init()override{pfc::string8 p;filesystem::g_get_native_path(core_api::get_profile_path(),p);root=wide(p.c_str());timer=SetTimer(nullptr,0,100,run);}
- void on_quit()override{KillTimer(nullptr,timer);}
+ void on_quit()override{
+    KillTimer(nullptr,timer);
+    if(eslyricSources.is_valid()){
+        DestroyWindow(eslyricSources->get_wnd());
+        eslyricSources.release();
+    }
+ }
 };initquit_factory_t<Life> life;
 }

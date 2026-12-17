@@ -7,14 +7,14 @@ var ssOwnOpen={}, ssApplyId='', ssMessage='', ssError='', ssLastJSON='', ssOpenD
 var ssStarted=false,ssStarting=false,ssPrevSigs=null;
 var ssDraftDue=0;
 var SS_DESKTOP_LYRICS_MODES=[['bilingual','双语'],['double','双行'],['single','单行']];
-var SS_DESKTOP_LYRICS_COLORS=[['apple_blue','Apple 蓝'],['apple_white','纯白'],['gold','琥珀金'],['mint','薄荷绿'],['netease_red','网易云红']];
-var SS_DESKTOP_LYRICS_STEPS={font_size:{min:18,max:56,step:2},offset_ms:{min:-10000,max:10000,step:500}};
+var SS_DESKTOP_LYRICS_COLORS=[['apple_blue','清透蓝'],['apple_white','简约白'],['cover','跟随封面'],['gold','琥珀金'],['mint','薄荷绿'],['netease_red','网易云红']];
+var SS_DESKTOP_LYRICS_STEPS={font_size:{min:18,max:56,step:2},offset_ms:{min:-10000,max:10000,step:100}};
 function ssDesktopLyricsConfig(state){
   var cfg=state&&state.desktop_lyrics;
   return cfg&&typeof cfg.enabled==='boolean'?cfg:null;
 }
 function ssDesktopLyricsTarget(field){
-  // Commands are serialized. Use queued intent for repeated clicks, while drawing confirmed state.
+  // Commands are serialized. Use queued intent for repeated clicks, and draw the same intent until the reply arrives.
   for(var i=ssOut.length-1;i>=0;i--){
     if(ssOut[i].op==='desktop_lyrics'&&ssOut[i][field]!==undefined)return ssOut[i][field];
   }
@@ -40,7 +40,7 @@ function ssStateSignatures(s){
   var p=s.personal||{},dly=ssDesktopLyricsConfig(s);
   return {
     queue:JSON.stringify([s.enabled,s.shuffle_strategy,s.source,s.source_name,s.round,s.remaining_count,s.remaining_truncated,s.native_order,s.order_name,s.now_id,s.point,s.remaining,s.queue,s.native_next,s.native_next_count,s.radio,s.smart_collection,s.return_source,s.resume]),
-    scan:JSON.stringify(s.scan||null),
+    signals:JSON.stringify(s.preference_signals||null),
     personalMeta:JSON.stringify([p.enabled,p.history_enabled,p.revision,p.error]),
     personalNow:JSON.stringify([p.now_favorite,p.now_later,p.resume_favorite,p.resume_later]),
     personalProgress:JSON.stringify(p.current||null),
@@ -48,8 +48,9 @@ function ssStateSignatures(s){
     update:JSON.stringify(s.update||null),
     metadata:JSON.stringify(s.metadata||null),
     theme:JSON.stringify([s.theme&&s.theme.appearance,s.ui_layout_reset,s.mini_player]),
-    settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.global_hotkeys,s.preference_signals]),
+    settings:JSON.stringify([s.dsp,s.backup,s.shortcuts,s.global_hotkeys]),
     desktopLyrics:JSON.stringify(dly&&[dly.enabled,dly.locked,dly.mode,dly.karaoke_fill,dly.font_size,dly.color_preset,dly.offset_ms]),
+    desktopLyricsSearch:JSON.stringify(dly&&[dly.experimental_lyrics,!!dly.auto_search_eslyric,!!dly.online_lyrics,!!dly.align_lyrics]),
     error:JSON.stringify([s.error||'',ssError||'',ssMessage||'']),
     tagEdit:JSON.stringify(s.tag_edit||null)
   };
@@ -107,12 +108,13 @@ function ssSend(op,args,onReply){
   if(onReply)r.onReply=onReply;
   ssOut.push(r); ssPump(); return r.id;
 }
+var ssBridgeTimeout='组件尚未回应，正在等待当前请求完成。';
 function ssPump(){
   if(ssFlight||!ssOut.length) return;
   ssFlight=ssOut.shift(); ssFlight.sentAt=Date.now();
   if(ssFlight.op==='mini_player'&&ssFlight.enabled&&typeof ssApplyWindowMinimum==='function')ssApplyWindowMinimum();
   try{
-    var wire={}; for(var k in ssFlight) if(k!=='sentAt'&&k!=='onReply') wire[k]=ssFlight[k];
+    var wire={}; for(var k in ssFlight) if(k!=='sentAt'&&k!=='onReply'&&k!=='retried') wire[k]=ssFlight[k];
     if(utils.WriteTextFile(SS_ROOT+'request.json',JSON.stringify(wire),false)===false) throw Error('无法写入请求文件');
     ssError='';
   }catch(e){ ssError='请求未发送：'+e.message+'。请检查 smartshuffle 目录和组件。'; ssOut.unshift(ssFlight); ssFlight=null; }
@@ -133,6 +135,8 @@ function ssAcceptState(s){
     if(done.op==='recycle_prepare'&&s.response.ok&&confirmDel&&confirmDel.request===done.id&&confirmDel.shared_file){
       s.response.recycle.shared_file=true;
     }
+    if(ssError===ssBridgeTimeout)ssError='';
+    if(typeof ssToast!=='undefined'&&ssToast&&ssToast.text===ssBridgeTimeout&&typeof ssToastTick==='function')ssToastTick();
     ssFlight=null;
   }
   var previous=ssState&&ssState.pid===s.pid?ssState:{};
@@ -147,6 +151,12 @@ function ssAcceptState(s){
     else if(ssDesktopLyricsConfig(previous))s.desktop_lyrics=previous.desktop_lyrics;
   }
   ssState=s;
+  if(typeof fsMode!=='undefined'&&fsMode&&fsView==='lyrics'&&(previous.lyrics_instrumental||s.lyrics_instrumental)&&
+     (previous.lyrics_revision!==s.lyrics_revision||previous.lyrics_instrumental!==s.lyrics_instrumental))repaintAll();
+  else if(typeof ssLyricRefresh==='function'&&typeof NP!=='undefined'&&NP&&
+     (previous.lyrics_revision!==s.lyrics_revision||previous.lyrics_loading!==s.lyrics_loading||
+      previous.lyrics_eslyric!==s.lyrics_eslyric||previous.lyrics_alignment!==s.lyrics_alignment||previous.lyrics_upgrading!==s.lyrics_upgrading||
+      JSON.stringify(previous.lyrics_search)!==JSON.stringify(s.lyrics_search)||previous.now_id!==s.now_id))ssLyricRefresh();
   if(previous.mini_player&&previous.mini_player.enabled&&s.mini_player&&!s.mini_player.enabled){
     // Native exit has already restored the user's placement, including on a compact startup.
     window.SetProperty('SmartShuffle: proportional window initialized',true);
@@ -166,6 +176,8 @@ function ssAcceptState(s){
   }
   if(typeof s.enabled==='boolean') pbShuffle=s.enabled;
   if(done&&done.onReply)done.onReply(s.response);
+  // Retire a potentially large lyrics reply from the polled snapshot once consumed.
+  if(done&&done.op==='lyrics_document'&&!ssFlight&&!ssOut.length)ssSend('state');
   if(typeof ssAcceptTrackEdit==='function')ssAcceptTrackEdit(done,s);
   if(s.response&&s.response.error&&!s.response.message)s.response.message=s.response.error;
   if(done&&done.op==='recycle_apply'&&s.response.ok&&typeof ssSettingsTab!=='undefined'&&view==='settings'&&ssSettingsTab==='duplicates')ssScanDuplicates();
@@ -210,7 +222,10 @@ function ssAcceptState(s){
     repaintPanes();return;
   }
   if(ssModal&&typeof ssRepaintPreference==='function'){ssRepaintPreference();return;}
-  if(wasModal&&!ssModal){repaintAll();return;}
+  if(wasModal&&!ssModal){
+    if(typeof ssDropModalImage==='function')ssDropModalImage();
+    repaintAll();return;
+  }
   var fullOverlay=(typeof fsMode!=='undefined'&&fsMode)||(typeof confirmDel!=='undefined'&&confirmDel)||
     (typeof ssPopup!=='undefined'&&ssPopup)||(typeof ssTrackInfo!=='undefined'&&ssTrackInfo);
   var fullOp=done&&['menu_open','recycle_prepare','recycle_apply','update_tags','update_cover','mini_player','theme_appearance','reset_layout','autoplaylist_folder'].indexOf(done.op)>=0;
@@ -219,7 +234,7 @@ function ssAcceptState(s){
   }
   var curView=typeof view!=='undefined'?view:'';
   var queueChanged=sigs.queue!==prevSigs.queue;
-  var scanChanged=sigs.scan!==prevSigs.scan;
+  var signalsChanged=sigs.signals!==prevSigs.signals;
   var personalMetaChanged=sigs.personalMeta!==prevSigs.personalMeta;
   var personalNowChanged=sigs.personalNow!==prevSigs.personalNow;
   var personalProgressChanged=sigs.personalProgress!==prevSigs.personalProgress;
@@ -228,21 +243,37 @@ function ssAcceptState(s){
   var metadataChanged=sigs.metadata!==prevSigs.metadata;
   var settingsChanged=sigs.settings!==prevSigs.settings;
   var desktopLyricsChanged=sigs.desktopLyrics!==prevSigs.desktopLyrics;
+  var desktopLyricsSearchChanged=sigs.desktopLyricsSearch!==prevSigs.desktopLyricsSearch;
   var errorChanged=sigs.error!==prevSigs.error;
   var sourceChanged=s.source!==previous.source||s.source_name!==previous.source_name||s.enabled!==previous.enabled;
   var personalToggleChanged=(!!(previous.personal&&previous.personal.enabled))!==(!!(s.personal&&s.personal.enabled));
 
   if(curView==='settings'&&typeof ssSettingsRepaint==='function'&&
-     (scanChanged||updateChanged||settingsChanged||desktopLyricsChanged||
+     (signalsChanged||updateChanged||settingsChanged||desktopLyricsChanged||
+      (done&&done.op==='desktop_lyrics'&&!s.response.ok)||
+      (desktopLyricsSearchChanged&&typeof ssSettingsTab!=='undefined'&&ssSettingsTab==='desktop_lyrics')||
       (done&&['dsp_update','dsp_state','library_duplicates','backup_export','backup_import','open_shortcuts','global_hotkeys','update_check','update_config','update_install','scan_pause','scan_retry','personal_config','listening_stats_config','shuffle_strategy','preference_signals'].indexOf(done.op)>=0))){
-    if(desktopLyricsChanged&&typeof ssSettingsAnimateDesktopLyrics==='function')
-      ssSettingsAnimateDesktopLyrics(ssDesktopLyricsConfig(previous),ssDesktopLyricsConfig(s));
-    ssSettingsRepaint();
+    var widgetOnly=false;
+    if((desktopLyricsChanged||desktopLyricsSearchChanged||(done&&done.op==='desktop_lyrics'&&!s.response.ok))&&typeof ssSettingsAnimateDesktopLyrics==='function')
+      widgetOnly=ssSettingsAnimateDesktopLyrics(ssDesktopLyricsConfig(previous),ssDesktopLyricsConfig(s),done);
+    var tab=typeof ssSettingsTab==='undefined'?'':ssSettingsTab;
+    var op=done&&done.op;
+    // A scan tick has no visible counter here. Keep isolated acknowledgements local,
+    // but fall back to a full paint when a second section changes in the same packet.
+    if(!desktopLyricsChanged&&!desktopLyricsSearchChanged&&typeof ssSettingsQueueWidgets==='function'){
+      if(tab==='playback'&&op==='preference_signals')
+        widgetOnly=ssSettingsQueueWidgets(['sw-sig-fav','sw-sig-score']);
+      else if(tab==='personal'&&op==='listening_stats_config'&&!signalsChanged)
+        widgetOnly=ssSettingsQueueWidgets(['sw-stats']);
+    }
+    if(!widgetOnly||updateChanged||settingsChanged||(signalsChanged&&op!=='preference_signals')||
+       (op&&['desktop_lyrics','preference_signals','listening_stats_config'].indexOf(op)<0))ssSettingsRepaint();
   }
   var needMain=false,needMainScrollOnly=false;
   if(playlistsChanged&&(curView==='home'||curView==='playlist'))needMain=true;
   if(metadataChanged&&(curView==='artist'||curView==='album'||curView==='home'))needMain=true;
-  if(personalToggleChanged||(done&&['personal_list','personal_flags','personal_set','listening_stats','smart_collections','tracks_transfer','tracks_remove','track_reorder'].indexOf(done.op)>=0))needMain=true;
+  if(personalToggleChanged||(done&&['personal_list','personal_flags','personal_set','smart_collections','tracks_transfer','tracks_remove','track_reorder'].indexOf(done.op)>=0))needMain=true;
+  if(done&&done.op==='listening_stats'&&(curView==='stats'||(typeof fsMode!=='undefined'&&fsMode&&fsView==='stats')))needMain=true;
   if(personalMetaChanged&&((typeof ssIsPersonal==='function'&&ssIsPersonal(curView))||curView==='stats'))needMain=true;
   if(!needMain&&personalProgressChanged&&curView==='history'){needMain=true;needMainScrollOnly=true;}
 
@@ -264,11 +295,17 @@ function ssPoll(){
   var choosingFile=ssFlight&&ssFlight.browse&&
     (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover'||ssFlight.op==='autoplaylist_folder');
   var nativePending=ssFlight&&ssFlight.id&&ssState&&ssState.pending_request_id===ssFlight.id;
+  // Never replay a mutating command. Retry reads with the same identity.
+  if(ssFlight&&!nativePending&&!ssFlight.retried&&Date.now()-ssFlight.sentAt>3000&&
+     (ssFlight.op==='state'||ssFlight.op==='lyrics_document')){
+    ssFlight.retried=true;ssOut.unshift(ssFlight);ssFlight=null;ssPump();
+  }
   if(ssFlight&&!choosingFile&&!nativePending&&Date.now()-ssFlight.sentAt>6000){
-    var msg='组件尚未回应。请确认智能随机组件已加载，再重新打开播放器。';
+    var msg=ssBridgeTimeout;
     if(ssError!==msg){ ssError=msg; if(typeof ssShowToast==='function')ssShowToast(msg,'error'); repaintAll(); }
   }
   if(!ssFlight&&ssOut.length) ssPump();
+  if(typeof ssTickLyricLine==='function')ssTickLyricLine();
 }
 function ssStart(){
   if(ssStarted) return;
@@ -283,6 +320,8 @@ function ssStart(){
 function ssStop(){ if(typeof ssReaderTimer!=='undefined'&&ssReaderTimer)window.ClearTimeout(ssReaderTimer); if(ssPollTimer) window.ClearInterval(ssPollTimer); if(ssDraftTimer) window.ClearTimeout(ssDraftTimer); }
 function ssShow(local){
   if(typeof ssDropModalImage==='function')ssDropModalImage();
+  if(typeof ssDropTransition==='function')ssDropTransition();
+  if(typeof ssReleasePaletteFrame==='function')ssReleasePaletteFrame();
   ssModal=true; ssDragging=false; ssMessage=''; ssApplyId='';
   if(typeof ssSyncMiniWindow==='function')ssSyncMiniWindow();
   if(typeof ssSyncLyricPanel==='function') ssSyncLyricPanel();
@@ -299,11 +338,16 @@ function ssSetDraft(x,y){
   if(!ssModal||ssApplyId) return;
   ssDraft={x:ssClamp(x),y:ssClamp(y)}; ssOpenDraftPending=false; ssMessage='';
   if(typeof ssRecordTrail==='function')ssRecordTrail(ssDraft);
-  ssDraftDue=Date.now()+150;
-  if(!ssDraftTimer)ssDraftTimer=window.SetTimeout(ssCommitDraft,150);
+  if(ssDragging){
+    if(ssDraftTimer){window.ClearTimeout(ssDraftTimer);ssDraftTimer=null;}
+  }else{
+    ssDraftDue=Date.now()+150;
+    if(!ssDraftTimer)ssDraftTimer=window.SetTimeout(ssCommitDraft,150);
+  }
   if(typeof ssRepaintPreference==='function')ssRepaintPreference();else repaintAll();
 }
 function ssCommitDraft(){
+  if(ssDragging)return;
   var remaining=ssDraftDue-Date.now();
   if(remaining>0){ssDraftTimer=window.SetTimeout(ssCommitDraft,remaining);return;}
   ssDraftTimer=null;if(ssModal)ssSend('preview',ssDraft);

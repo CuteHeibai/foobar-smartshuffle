@@ -138,7 +138,7 @@ struct Engine {
     Clock::time_point lastPublish;
     std::string lastStatePayload;
     fs::path root;
-    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest;
+    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest,applyRequest,statsRequest;
     std::map<fs::path,json> readyReplies;
     std::shared_ptr<std::atomic_bool> alive=std::make_shared<std::atomic_bool>(true);
     std::future<json> duplicateWork,coverWork;

@@ -369,6 +369,12 @@ test(2, 6, 'play_match tries the saved playlist and exact subsong before buildin
     assert.match(beforeFallback, /"seek_seconds"/);
 });
 
+test(2, 6, 'idle cleanup retains the selected All Songs playlist and its round', () => {
+    const body = extractBlock(readUtf8(nativeCppPath), /void cleanup_temporary_playlists\(\)/);
+    const beforeRemoval = body.slice(0, body.indexOf('pm->remove_playlist(i)'));
+    assert.match(beforeRemoval, /if\s*\(\s*name\s*==\s*Library\s*&&\s*guid\s*==\s*source\s*\)\s*continue;/);
+});
+
 test(2, 7, 'duplicate metadata lookup, grouping and report creation execute on a worker', () => {
     const native = readUtf8(nativeCppPath);
     const scan = extractBlock(native, /(?:json|void) (?:start_)?library_duplicates\(/);

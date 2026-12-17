@@ -126,6 +126,7 @@ else:
     media = ROOT / 'build/all-songs-play-fixtures' / uuid.uuid4().hex
     media.mkdir(parents=True, exist_ok=True)
     files = []
+    queue_playlist_guid = None
     for n in range(2):
         path = media / f'queue-only-{n}.wav'
         with wave.open(str(path), 'wb') as audio:
@@ -136,6 +137,7 @@ else:
         stop()
         fx('clear_queue')
         queue_playlist = fx('setup', files=files, name='Mode acceptance All Songs queue')['playlist']
+        queue_playlist_guid = next(p['guid'] for p in call('state')['playlists'] if p['index'] == queue_playlist)
         queue_tracks = fx('items', playlist=queue_playlist)['items']
         check(not any(t in library for t in queue_tracks), 'Playlist-only queue tracks are outside the SDK library')
         call('playback_mode', mode='smart')
@@ -220,7 +222,9 @@ else:
     finally:
         stop()
         fx('clear_queue')
-        # Engine owns temporary source cleanup after playback stops.
+        # The active library source survives stop. Selecting a regular source releases it.
+        if queue_playlist_guid:
+            call('set_source', playlist_guid=queue_playlist_guid)
         b.wait(lambda s: all(p['name'] not in ('__verdant_np__', '__smartshuffle_library__', '__smartshuffle__') for p in s['playlists']))
 (ROOT / 'build/host-all-songs-play.json').write_text(json.dumps({'count': len(checks), 'checks': checks, 'library_count': len(library)}, indent=2), encoding='utf-8')
 print(f'{len(checks)} disposable-host All Songs checks passed')

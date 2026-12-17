@@ -38,6 +38,7 @@ def prepare(monitor=None, monitor_pages=False, background=False):
     BACKUP.write_bytes(APP.read_bytes())
     RESULT.unlink(missing_ok=True)
     config = 'var RR_OUTPUT=' + json.dumps(str(OUT) + '\\') + ';\n'
+    config += 'var RR_ISOLATED=' + json.dumps(OUT.name.startswith('isolated-')) + ';\n'
     config += 'var RR_MONITOR=' + json.dumps(monitor) + ';\n'
     config += 'var RR_MONITOR_PAGES=' + json.dumps(monitor_pages) + ';\n'
     config += 'var RR_BACKGROUND=' + json.dumps(background) + ';\n'
@@ -54,6 +55,13 @@ def collect(timeout):
     for capture in result['captures']:
         path = OUT / 'screens' / capture['file']
         assert path.exists() and path.stat().st_size > 1000, path
+    if OUT.name.startswith("isolated-"):
+        from PIL import Image, ImageChops
+        for mode in ("light","dark"):
+            frames=[Image.open(OUT/f"{mode}-word-{i}.png").convert("RGB") for i in range(4)]
+            first,pause,second=[ImageChops.difference(a,b).getbbox() for a,b in zip(frames,frames[1:])]
+            assert first and not pause and second and first[2]<=second[0], (mode,first,pause,second)
+            print("PASS",mode,"separate word highlights and unchanged rest",first,second)
     print('PASS', len(result['checks']), 'checks;', len(result['captures']), 'real GDI screenshots:', OUT)
 
 
@@ -66,6 +74,7 @@ def restore():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--isolated', action='store_true')
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--collect-only', action='store_true')
     parser.add_argument('--restore', action='store_true')
@@ -75,7 +84,7 @@ def main():
     parser.add_argument('--background', action='store_true', help='Render at the monitor dimensions in hidden test bitmaps')
     parser.add_argument('--timeout', type=float, default=150)
     args = parser.parse_args()
-    global OUT, BACKUP, RESULT
+    global OUT, BACKUP, RESULT, APP, SCRIPT
     monitor = None
     if args.background and not (args.monitor_fullscreen or args.monitor_pages):
         parser.error('--background requires --monitor-fullscreen or --monitor-pages')
@@ -85,6 +94,43 @@ def main():
         BACKUP = OUT / 'app.original'
         RESULT = OUT / 'acceptance.json'
         monitor = physical_monitor_size()
+    if args.isolated:
+        if not args.background or args.restore or args.collect_only or args.prepare_only:
+            parser.error('--isolated is for complete background captures')
+        from host_desktop_lyrics import Host, isolated_player, private_desktop, stage, make_wav
+        from uuid import uuid4
+        build = ROOT / 'build'
+        OUT = OUT / ('isolated-' + uuid4().hex)
+        BACKUP, RESULT = OUT / 'app.original', OUT / 'acceptance.json'
+        print(OUT, flush=True)
+        with isolated_player(build) as player, private_desktop() as desktop:
+            profile = stage(player, PLAYER, 'full')
+            APP = profile / 'verdant/app.js'
+            SCRIPT = APP.with_name('record-room-host-check.js')
+            prepare(monitor, args.monitor_pages, True)
+            media = build / 'fixture-media' / OUT.name
+            if media.resolve() != media:
+                raise RuntimeError('Unsafe media path')
+            media.mkdir(parents=True)
+            files = []
+            for i in range(24):
+                path = media / f'晚风与星光 · 第 {i+1:02} 乐章.wav'
+                make_wav(path)
+                path.with_suffix('.lrc').write_text('[00:00]<00:00>Across <00:00.50><00:02>the <00:03>water<00:05>\n[00:00]隔着湖面\n[00:08]Lights on the shore\n[00:08]岸边的灯火\n[00:16]Under the moon\n[00:16]月光下', encoding='utf-8')
+                files.append('file://' + str(path))
+            host = Host(profile, 'full', desktop)
+            try:
+                host.start()
+                host.configure(experimental_lyrics=True)
+                host.fixture('setup', files=files, name='Mode acceptance 春日音乐会 · 现场录音与返场曲目')
+                counts = host.request('listening_stats', **{'from': '2000-01-01', 'to': '2099-12-31',
+                                    'order': 'plays', 'ascending': True, 'limit': 50})['response']['stats']
+                assert counts['total'] >= len(files), counts['total']
+                (OUT / 'ready').touch()
+                collect(args.timeout)
+            finally:
+                host.close()
+        return
     if args.restore:
         restore()
         return

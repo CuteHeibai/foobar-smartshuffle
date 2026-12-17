@@ -144,14 +144,14 @@ test('long queue titles wrap before routing actions and retain the artist and ne
  assert.ok(lines[3].x>lines[2].x&&lines[3].y===lines[2].y);
  assert.ok(lines.every(line=>line.x+line.w<=315&&line.y>=80&&line.y+line.h<=80+height));
 });
-test('playlist header play sits below the cover and every row shows play and more',()=>{
+test('playlist header groups metadata and actions beside the cover and rows reveal play and more on hover',()=>{
  const {c,load}=context();load('data/playback.js');load('views/cards.js');load('views/playlist.js');
  c.M.cpad=24;c.M.artSz=160;c.M.headH=260;c.M.rowH=56;c.ssDensity=1;c.ROW_GATE_MS=0;
  c.activePl=()=>({i:1,name:'B',count:2});c.ensureBuilt=c.gateReady=()=>true;c.metaReady=()=>true;c.metaSteps=c.rowHandlesPl=()=>[];
  c.plChoice=()=>({single:null});c.artHue=()=>1;c.canEditPl=()=>false;c.playingLoc=()=>null;c.npIsShuffleOf=()=>false;
  c.getItems=()=>[{RawPath:'file://A',SubSong:0},{RawPath:'file://B',SubSong:0}];
  c.getMeta=()=>({totalSec:200,title:['Alpha','Beta'],artist:['歌手甲','歌手乙'],album:['同一张很长的专辑名称','同一张很长的专辑名称'],len:['3:00','4:00'],artkey:[0,0]});
- c.getPlOrder=()=>[0,1];c.warmOnce=()=>{};c.firstRow=c.firstRowT=0;c.clampPx=(v)=>v;c.sameHandle=()=>false;c.drawPlCover=()=>{};
+ c.getPlOrder=()=>[0,1];c.warmOnce=()=>{};c.firstRow=c.firstRowT=0;c.clampPx=(v)=>v;c.sameHandle=()=>false;let cover;c.drawPlCover=(g,x,y,size)=>{cover={x,y,size};};
  c.PL_SORTS=[['歌手','artist']];c.plSort=0;c.plSortMenuOpen=false;c.drawSortDirBtn=()=>{};c.drawScrollbar=c.drawSortMenu=()=>{};c.plDropHover=false;
  c.drawDropPill=(g,x,y,w,h)=>({x0:x,y0:y,x1:x+w,y1:y+h});c.hv=()=>false;c.drag=null;c.ssDrawCachedRow=(g,k,x,y,w,h,draw)=>draw(g);
  const g=graphics(),icons=[];g.FillGradRect=()=>{};c.drawIcon=(g,name,col,x,y,w,h)=>icons.push({name,x,y,w,h});
@@ -160,9 +160,11 @@ test('playlist header play sits below the cover and every row shows play and mor
  let sortEnd;c.drawSortDirBtn=(g,x,y,w)=>{sortEnd=x+w;};
  c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});
  assert.equal(sortEnd,1440-24-36);assert.equal(c.HB_PLADD_FOLDER.x1,sortEnd);
- const play=c.HB_PLAYLIST_PLAY,sort=c.HB_PLSORT,coverBottom=16+160;
- assert.ok(play&&play.label);assert.ok(play.y0>=coverBottom,'header play must sit below the cover, not on it');
- assert.equal(play.x0,24);assert.ok(play.x1-play.x0>=32&&play.y1-play.y0>=32);
+ const play=c.HB_PLAYLIST_PLAY,sort=c.HB_PLSORT,coverBottom=cover.y+cover.size;
+ assert.ok(cover.size>=220,'spacious layouts need an album-sized hero');
+ assert.equal(play.x0,labels.find(l=>l.s==='B').x);
+ assert.ok(play&&play.label);assert.ok(play.y1<=coverBottom&&play.x0>=cover.x+cover.size+20,'actions share the metadata column');
+ assert.ok(play.x1-play.x0>=32&&play.y1-play.y0>=32);
  assert.ok(sort.x0>=play.x1,'sort controls follow the play button');
  assert.equal(c.HB_TR.length,2);
  for(const row of c.HB_TR){
@@ -170,9 +172,24 @@ test('playlist header play sits below the cover and every row shows play and mor
   assert.ok(row.more&&row.more.x1-row.more.x0>=20&&row.more.y1-row.more.y0>=20,'every row needs a visible more button');
   assert.ok(row.more.x1<=row.x1&&row.more.x0>=row.x0);
  }
- assert.ok(icons.filter(i=>i.name==='more').length>=2,'the more glyph is drawn without hovering');
- assert.ok(!labels.some(l=>l.s==='专辑'),'the album column heading is gone');
- assert.ok(labels.some(l=>String(l.s).includes('同一张很长的专辑名称')),'the album stays readable on the secondary line');
+ assert.ok(!icons.some(i=>i.name==='more'),'idle list hides more actions');
+ assert.ok(play.shuffle&&play.shuffle.x0>play.x1&&play.shuffle.x1<sort.x0);
+ assert.ok(labels.some(l=>l.s==='顺序播放')&&labels.some(l=>l.s==='智能随机'));
+ const before=c.HB_TR[0].rowY;
+ c.M.rowH=360;c.firstRow=c.firstRowT=64;
+ c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});
+ assert.equal(c.HB_TR[0].rowY,before-64,'header consumes initial scroll distance exactly once');
+ assert.equal(c.HB_PLAYLIST_PLAY.y0,play.y0-64,'header contracts on scroll');
+ const album=labels.find(l=>l.s==='专辑');
+ assert.ok(album&&labels.some(l=>l.s==='同一张很长的专辑名称'&&l.x===album.x),'albums align with their own heading');
+ assert.ok(labels.some(l=>l.s==='时长'));
+ labels.length=0;c.M.rowH=60;c.firstRow=c.firstRowT=0;
+ c.drawPlaylist(g,{x:0,y:0,w:530,h:610});
+ assert.ok(c.HB_PLAYLIST_PLAY.y0>=cover.y+cover.size);
+ labels.length=0;c.drawPlaylist(g,{x:0,y:0,w:380,h:460});
+ const narrowTitle=labels.find(l=>l.s==='B');
+ assert.ok(narrowTitle.w>=65&&narrowTitle.x+narrowTitle.w<=c.HB_PLADD_FOLDER.x0);
+ assert.ok(!labels.some(l=>l.s==='专辑')&&labels.some(l=>String(l.s).includes('同一张很长的专辑名称')),'narrow layout keeps album as detail');
 });
 test('empty queue omits sorting instructions and names the completed round state',()=>{
  const {c,load}=context();load('views/preference.js');c.R={};c.pbShuffle=true;c.ssState={source:'list',round:42,remaining_count:0,remaining:[],queue:[]};c.ssQueueScroll=c.ssQueueScrollT=0;c.HB_Q=[];c.hv=()=>false;c.drag=null;c.drawSBV=()=>null;c.SB_QUEUE={};const words=[];c.NP={};c.tL=c.tR=(g,s)=>words.push(s);
@@ -276,12 +293,53 @@ test('Ctrl left-click toggles songs; right-click keeps its menu and holding left
  c.on_mouse_rbtn_up(20,20);assert.equal(menus,1);
  c.utils.IsKeyPressed=k=>k===1;c.ssSelectionDown(20,20);c.ssSelectionMove(20,120,1);assert.equal(c.ssMainSelect.preview().mode,'pending');h.advance(170);c.ssSelectionMove(20,120,1);assert.equal(c.ssMainSelect.preview().mode,'reorder');assert.deepEqual(Array.from(c.ssMainSelect.selectedIndices()),[0]);
 });
-test('Chinese, kana and Latin titles draw with bold heading faces and regular body faces',()=>{
+test('clipped playback cells and menu buttons cannot catch invisible clicks',()=>{
+ const h=context(),c=h.c;h.app();
+ const row={x0:0,x1:700,y0:120,y1:154,rowY:100,rowH:54,playOnHover:true,pgx0:12,pgx1:52,more:{x0:600,x1:630,y0:112,y1:142}};
+ c.HB_TR=[row];
+ assert.equal(c.ssRowPlayAt(25,125),null);
+ assert.equal(c.ssRowMoreAt(612,125),null);
+ row.y0=100;
+ assert.equal(c.ssRowPlayAt(25,125),row);
+ assert.equal(c.ssRowMoreAt(612,125),row);
+ row.y1=130;
+ assert.equal(c.ssRowPlayAt(25,125),null);
+ assert.equal(c.ssRowMoreAt(612,125),null);
+});
+test('list artwork stays within the expanded header and alternate rows are quieter than playback',()=>{
+ const {c,load}=context();load('views/cards.js');
+ const g=graphics(),images=[],fills=[];
+ g.FillGradRect=()=>{};c.getArt=()=>({Width:400,Height:600});g.DrawImage=(...args)=>images.push(args);
+ c.ssFillContinuousRect=(...args)=>fills.push(args.at(-1));
+ const r={x:320,y:52,w:1650,h:1020},list={x:340,w:1610,rowLeft:334,personalRight:1940};
+ const head=c.ssListHeader(r,list,3000,0,1);
+ c.ssDrawListBackdrop(g,r,list,head,c.COL.green,1,{});
+ assert.equal(images.length,1);
+ const [,x,y,w,h,sx,sy,sw,sh]=images[0];
+ assert.ok(x>=head.tx&&x+w<=r.x+r.w&&y+h<=r.y+head.height);
+ assert.ok(Math.abs(sw/sh-w/h)<.05);
+ fills.length=0;c.ssListRowSurface(g,list,200,54,false,1,true);
+ assert.equal(fills.length,1);assert.equal(fills[0],c.COL.listStripe);
+ c.ssListRowSurface(g,list,254,54,true,1,true);assert.equal(fills.at(-1),c.COL.rowActive);
+});
+test('wide track rows get a distinct artist column without squeezing compact titles',()=>{
+ const {c,load}=context();load('views/cards.js');
+ for(const s of [1,1.25,1.5]){
+  const columns=w=>c.ssListColumns({w:w*s,moreX:(w-100)*s,gap:12*s},110*s,s);
+  const narrow=columns(560),medium=columns(860),wide=columns(1450);
+  assert.ok(!narrow.artistW&&!narrow.albumW);
+  assert.ok(!medium.artistW&&medium.albumW>0);
+  assert.ok(wide.artistW>=180*s&&wide.titleW>420*s);
+  assert.ok(110*s+wide.titleW<wide.artistX&&wide.artistX+wide.artistW<wide.albumX);
+  assert.ok(wide.albumX+wide.albumW<1350*s);
+ }
+});
+test('Chinese, kana and Latin song labels are regular under bold headings',()=>{
  const {c}=context(),g=graphics(),draws=[];g.DrawString=(s,f)=>draws.push({s,f});
  c.tL(g,'歌曲列表',c.FONT.title,1,0,0,400,80);c.tL(g,'夜に駆ける',c.FONT.title,1,0,100,400,80);
  c.tL(g,'Library',c.FONT.title,1,0,200,400,80);c.tL(g,'English song',c.FONT.rowTitle,1,0,300,400,40);
  assert.deepEqual(draws.map(({f})=>[f.Name,f.Style,f.Size]),[
-  ['Microsoft YaHei UI',1,56],['Microsoft YaHei UI',1,56],['Segoe UI',1,56],['Segoe UI',0,28]
+  ['Microsoft YaHei UI',1,56],['Microsoft YaHei UI',1,56],['Segoe UI',1,56],['Segoe UI',0,32]
  ]);
  const mixed=c.ssTextRuns('夜に駆ける / Racing into the Night',c.FONT.rowTitle);
  assert.equal(mixed.length,2);
@@ -361,7 +419,7 @@ test('playback mode menu enlarges and highlights the selected row on a large scr
  const {c,load}=context();load('ui/menus.js');load('views/fullscreen.js');
  c.W=2560;c.H=1440;c.UISCALE=1;c.mx=c.my=-1;c.ssState={enabled:true};c.ssOpen=()=>{};
  const active=[],labels=[],g=graphics();
- c.ssFillContinuousRect=(gr,x,y,w,h,rx,ry,ink)=>{if(ink===c.COL.rowActive&&w>200)active.push({x,y,w,h});};
+ c.ssFillContinuousRect=(gr,x,y,w,h,rx,ry,ink)=>{if(ink===c.COL.accentTint&&w>200)active.push({x,y,w,h});};
  c.tL=(gr,text,font)=>labels.push({text,font});
  c.ssShowPlaybackModes(2210,1200,{x0:2160,y0:1290,x1:2350,y1:1325});c.ssDrawPopup(g);
  const current=c.SS_MENU_HB.find(box=>box.item.checked);
@@ -634,6 +692,13 @@ test('key cards, covers, buttons and notices map cleanly into sm/md/lg tiers',()
  c.drawNavRow(g,80,58,true,false,0,'歌单','10 首歌曲',false);
  assert.equal(fills[0],md,'sidebar playlist row highlight uses md');
  assert.equal(covers[0],sm,'sidebar playlist cover uses sm');
+ const counts=[];c.ssDensity=1;c.tR=(_,text)=>counts.push(text);c.ssMeasureText=()=>145;
+ c.drawNavRow(g,80,46,false,false,0,'Long playlist title',95,false,false);
+ assert.deepEqual(counts,[],'never shorten a name just to fit the count');
+ c.ssMeasureText=()=>65;
+ c.drawNavRow(g,80,46,false,false,0,'Music',95,false,false);
+ c.drawNavRow(g,80,46,false,true,0,'Music',95,false,false);
+ assert.deepEqual(counts,['95'],'hover replaces the count with the menu');
 });
 test('Apple Music typography uses bold headings, centered idle footer and aligned fullscreen bar',()=>{
  const h=context(),c=h.c;h.load('views/bar.js');
@@ -642,7 +707,7 @@ test('Apple Music typography uses bold headings, centered idle footer and aligne
  assert.equal(c.FONT.sect.Style,1,'section heading uses bold weight');
  assert.equal(c.FONT.fsTitle.Style,1,'fullscreen title uses bold weight');
  assert.equal(c.ssCjkFont(c.FONT.title).Style,1,'CJK page title preserves bold weight');
- assert.equal(c.FONT.rowTitle.Style,0,'track row title stays regular');
+ assert.equal(c.FONT.rowTitle.Style,0,'track titles use regular weight');
  assert.equal(c.FONT.pl.Style,0,'sidebar label stays regular');
  c.W=1440;c.H=900;c.ssDensity=1;c.M.barH=96;c.R={barY:804,barInfoW:380,barToolsW:320,barScale:1};
  c.NP=null;c.ssState=null;c.pbShuffle=false;c.drag=null;c.fb={IsPlaying:false,IsPaused:false,PlaybackLength:0,PlaybackTime:0,Volume:0};
@@ -656,6 +721,11 @@ test('Apple Music typography uses bold headings, centered idle footer and aligne
  const fsH=144,fsBy=c.H-fsH,fsScale=1.15;
  c.ssDrawFooterTools(graphics(),fsBy,fsH,fsScale,c.ssFooterToolLayout(fsScale,true),true);
  const viz=c.HB_CTRL.find(b=>b.act==='viz'),exit=c.HB_CTRL.find(b=>b.act==='fullscreen');
+ c.W=2560;c.HB_CTRL=[];
+ const wide=c.ssFooterToolLayout(1.98,true);wide.panelLabelFont=c.FONT.fsSrc;
+ c.ssDrawFooterTools(graphics(),1236,204,1.98,wide,true);
+ const panels=['lyrics','viz','fullscreen'].map(a=>c.HB_CTRL.find(b=>b.act===a));
+ assert.ok(panels[0].x1<panels[1].x0&&panels[1].x1<panels[2].x0,'full screen labels have separate hit areas');
  assert.ok(viz&&exit,'fullscreen tools include viz and exit');
  assert.ok(Math.abs((viz.y0+viz.y1)/2-(exit.y0+exit.y1)/2)<=1,'fullscreen exit button aligns with tools centerline');
 });

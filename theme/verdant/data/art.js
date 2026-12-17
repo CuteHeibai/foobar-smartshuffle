@@ -240,12 +240,34 @@ function coverChoice(key,cov){
    drew the placeholder, and refetched the full image from disk: that is what made row artwork
    visibly "reload" on returning to a big playlist. An evicted source can only ever cost a reload,
    never a wrong pixel, so the derivative is the better authority here. */
-function getThumb(h,key,size){
-  var tk=key+'|'+size;
+function ssSquareCopy(art,size,mask){
+  var res=null;
+  if(art){
+    var img=null;
+    try{
+      if(art.Width===art.Height)img=art.Resize(size,size);
+      else{
+        // Crop directly into the cached thumbnail, without cloning the full-size artwork.
+        var side=Math.min(art.Width,art.Height);
+        img=gdi.CreateImage(size,size);
+        var target=img.GetGraphics();
+        try{
+          if(typeof target.SetInterpolationMode==='function')target.SetInterpolationMode(7);
+          target.DrawImage(art,0,0,size,size,Math.floor((art.Width-side)/2),Math.floor((art.Height-side)/2),side,side,0,255);
+        }finally{img.ReleaseGraphics(target);}
+      }
+      if(mask)img.ApplyMask(mask);
+      res=img;
+    }catch(e){if(img&&typeof img.Dispose==='function')img.Dispose();}
+  }
+  return res;
+}
+function getThumb(h,key,size,rad){
+  var tk=key+'|'+size+(rad?'|r'+rad:'');
   if(thumbCache.hasOwnProperty(tk)) return thumbCache[tk];
   var img=getArtK(h,key);
   if(!artLoaded(key)) return null;             // still loading -> placeholder, don't cache
-  var r=null; if(img){ try{ r=img.Resize(size,size,2); }catch(e){ r=null; } }
+  var r=ssSquareCopy(img,size,img&&rad?roundMask(size,rad):null);
   capPut(thumbCache,thumbOrder,THUMB_CAP,tk,r); return r;
 }
 
@@ -256,7 +278,7 @@ function rowCover(row){
 }
 function drawCover(gr,x,y,sz,rad,h,seed,key){
   var ak=h?(key||albKey(h)):'';
-  var img=h?getThumb(h,ak,sz):null;
+  var img=h?getThumb(h,ak,sz,rad):null;
   var alpha=img?ssArtFadeAlpha(ak):255;
   if(!img||alpha<255){
     if(rad>0){ ssFillContinuousRect(gr,x,y,sz,sz,rad,rad,coverCol(seed)); }
@@ -308,8 +330,7 @@ function maskedArt(h,seed,size,mask,tag){
   if(cArtCache.hasOwnProperty(k)) return cArtCache[k];
   var art=h?getArt(h):null;
   if(h && !artLoaded(albKey(h))) return null;   // still loading -> placeholder, don't cache
-  var res=null;
-  if(art){ try{ var img=art.Resize(size,size); img.ApplyMask(mask); res=img; }catch(e){ res=null; } }
+  var res=ssSquareCopy(art,size,mask);
   capPut(cArtCache,cArtOrder,CART_CAP,k,res); return res;
 }
 function drawCircle(gr,x,y,size,h,seed){
@@ -317,8 +338,9 @@ function drawCircle(gr,x,y,size,h,seed){
   if(ci) gr.DrawImage(ci,x,y,size,size,0,0,ci.Width,ci.Height,0,255);
   else gr.FillEllipse(x,y,size,size,coverCol(seed));
 }
-function drawRounded(gr,x,y,size,rad,h,seed){
-  var ri=maskedArt(h,seed,size,roundMask(size,rad),'r'+rad);
+function drawRounded(gr,x,y,size,rad,h,seed,rasterSize){
+  var source=rasterSize||size;
+  var ri=maskedArt(h,seed,source,roundMask(source,rad),'r'+rad);
   if(ri) gr.DrawImage(ri,x,y,size,size,0,0,ri.Width,ri.Height,0,255);
   else ssFillContinuousRect(gr,x,y,size,size,rad,rad,coverCol(seed));
 }
@@ -363,10 +385,15 @@ function mosaicImg(handles,seed,size,rad){
   }catch(e){ res=null; }
   mosaicCache[key]=res; return res;
 }
-function drawPlCover(gr,x,y,size,rad,pi,seed){
-  var c=plChoice(pi);
-  if(c.list.length>=4){ var mi=mosaicImg(c.list,seed,size,rad); if(mi){ gr.DrawImage(mi,x,y,size,size,0,0,mi.Width,mi.Height,0,255); return; } }
-  drawRounded(gr,x,y,size,rad,c.single,seed);
+// During header collapse resize only the destination, never the raster cache key.
+function ssDrawCollectionCover(gr,x,y,size,rad,choice,seed,rasterSize){
+  var source=rasterSize||size;
+  var image=choice.list.length>=4?mosaicImg(choice.list,seed,source,rad):null;
+  if(image)gr.DrawImage(image,x,y,size,size,0,0,image.Width,image.Height,0,255);
+  else drawRounded(gr,x,y,size,rad,choice.single,seed,source);
+}
+function drawPlCover(gr,x,y,size,rad,pi,seed,rasterSize){
+  ssDrawCollectionCover(gr,x,y,size,rad,plChoice(pi),seed,rasterSize);
 }
 /* Playlist cards are identical between playlist changes, so each is rendered once into a bitmap
    and blitted thereafter -- that removes the rounded rects, cover blits and text layout from
@@ -426,8 +453,6 @@ function libCovers(){
   libCovCache=res; return res;
 }
 function libChoice(){ return coverChoice('__lib__',libCovers()); }
-function drawLibCover(gr,x,y,size,rad){
-  var c=libChoice();
-  if(c.list.length>=4){ var mi=mosaicImg(c.list,'__lib__',size,rad); if(mi){ gr.DrawImage(mi,x,y,size,size,0,0,mi.Width,mi.Height,0,255); return; } }
-  drawRounded(gr,x,y,size,rad,c.single,'__lib__');
+function drawLibCover(gr,x,y,size,rad,rasterSize){
+  ssDrawCollectionCover(gr,x,y,size,rad,libChoice(),'__lib__',rasterSize);
 }

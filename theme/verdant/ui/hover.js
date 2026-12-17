@@ -16,13 +16,18 @@ function ssPaintInteractions(gr,sceneUpdated){
   if(hover)current.push(hover);
   ssMeterDirty=false;
   var all=ssInteractionPainted.concat(current,ssInteractionDamage),rects=[];ssInteractionDamage=[];
+  // The host can clear the union even when the previous row and the new
+  // control belong to different panes. Include any simultaneous scene blit.
+  if(all.length&&Array.isArray(sceneUpdated))all=all.concat(sceneUpdated);
+  var bounds=null;
   for(var i=0;i<all.length;i++){
-    var r=all[i];if(!r||r.w<=0||r.h<=0)continue;r=ssPixelRect(r);var merged=false;
-    // The host can clear the bounding band between disjoint invalidations.
-    // Restore that band, including rows skipped by fast or reversed movement.
-    for(var j=0;j<rects.length;j++){var p=rects[j];if(p.x<r.x+r.w&&r.x<p.x+p.w){var bottom=Math.max(p.y+p.h,r.y+r.h),right=Math.max(p.x+p.w,r.x+r.w);p.y=Math.min(p.y,r.y);p.x=Math.min(p.x,r.x);p.h=bottom-p.y;p.w=right-p.x;merged=true;break;}}
-    if(!merged)rects.push({x:r.x,y:r.y,w:r.w,h:r.h});
+    var r=all[i];if(!r||r.w<=0||r.h<=0)continue;r=ssPixelRect(r);
+    if(!bounds){bounds=r;continue;}
+    var bottom=Math.max(bounds.y+bounds.h,r.y+r.h),right=Math.max(bounds.x+bounds.w,r.x+r.w);
+    bounds.y=Math.min(bounds.y,r.y);bounds.x=Math.min(bounds.x,r.x);
+    bounds.h=bottom-bounds.y;bounds.w=right-bounds.x;
   }
+  if(bounds)rects.push(bounds);
   if(ssSceneImage&&sceneUpdated!==true)for(i=0;i<rects.length;i++){
     r=rects[i];
     if(sceneUpdated&&sceneUpdated.some(function(p){
@@ -79,7 +84,7 @@ function ssDrawMeter(gr){
   if(!ssMeterCell||(view!=='playlist'&&view!=='songs'))return;
   var c=ssMeterCell,r=c.row,s=c.scale,unit=Math.max(2,Math.round(2.5*s));
   var cx=Math.round(c.x+c.w/2),cy=Math.round(r.rowY+r.rowH/2);
-  // The existing play button is already painted in its clickable lead cell.
+  // Hover substitutes the clickable play glyph in the same cell.
   if(ssMeterHovered())return;
   var base=cy+Math.round(6*s),rad=Math.max(1,Math.floor(unit/2));
   for(var i=0;i<3;i++){
@@ -117,7 +122,7 @@ function ssHoverRow(){
       var panel=j?R.queue:R.main;
       var y0=Math.max(r.y0,panel.y),y1=Math.min(r.y1,panel.y+panel.h);
       if(y1>y0)return {x:Math.max(r.x0,panel.x),y:y0,w:Math.min(r.x1,panel.x+panel.w)-Math.max(r.x0,panel.x),h:y1-y0,
-        favoriteAction:r.favoriteAction,pgx0:r.pgx0,pgx1:r.pgx1,playVisible:r.playVisible,queue:j===1,more:j===1&&r.more&&r.more.y0>=y0&&r.more.y1<=y1?r.more:null,remove:j===1&&r.remove&&r.remove.y0>=y0&&r.remove.y1<=y1?r.remove:null,
+        rowBase:r.rowBase,favoriteAction:r.favoriteAction,pgx0:r.pgx0,pgx1:r.pgx1,playVisible:r.playVisible,queue:j===1,quietActions:r.playOnHover&&!r.playVisible,more:(j===1||r.playOnHover&&!r.playVisible)&&r.more&&r.more.y0>=y0&&r.more.y1<=y1?r.more:null,remove:j===1&&r.remove&&r.remove.y0>=y0&&r.remove.y1<=y1?r.remove:null,
         rowY:r.rowY===undefined?r.y0:r.rowY,rowH:r.rowH===undefined?r.y1-r.y0:r.rowH};
     }
   }
@@ -140,14 +145,25 @@ function ssPaintRowHover(gr,restore,row){
   if(row){
     // The original number is hidden only when the complete glyph cell is visible.
     var replaceNumber=!row.playVisible&&row.pgx0!==undefined&&row.y===row.rowY&&row.h===row.rowH;
-    if(replaceNumber)gr.FillSolidRect(row.pgx0,row.y,row.pgx1-row.pgx0,row.h,COL.base);
+    if(replaceNumber&&(typeof ssMeterCell==="undefined"||!ssMeterCell||ssMeterCell.row.pgx0!==row.pgx0||ssMeterCell.row.rowY!==row.rowY))gr.FillSolidRect(row.pgx0,row.y,row.pgx1-row.pgx0,row.h,row.rowBase||COL.base);
     var rSm=typeof ssRad==='function'?ssRad('sm'):4;
     ssFillContinuousRect(gr,row.x,row.y,row.w,row.h,rSm,rSm,COL.rowHover);
-    if(replaceNumber)drawIcon(gr,'play',COL.text,row.pgx0,row.y,row.pgx1-row.pgx0,row.h,14);
+    if(replaceNumber){
+      var cell=row.pgx1-row.pgx0,hotPlay=mx>=row.pgx0&&mx<row.pgx1;
+      var diameter=Math.round(Math.min(cell,row.h)*.76);
+      if(hotPlay&&typeof gr.FillEllipse==='function')gr.FillEllipse(row.pgx0+Math.round((cell-diameter)/2),row.y+Math.round((row.h-diameter)/2),diameter,diameter,COL.accentFill||COL.green);
+      drawIcon(gr,'play',hotPlay?(COL.onAccentFill||COL.onAccent):COL.text,row.pgx0,row.y,cell,row.h,Math.max(12,Math.round(diameter*.5)));
+    }
     var favorite=row.favoriteAction;
-    if(favorite&&inRect(mx,my,favorite))ssDrawPersonalHeart(gr,favorite.x0,favorite.y0,favorite.x1-favorite.x0,favorite.active,true);
+    if(favorite&&(inRect(mx,my,favorite)||row.quietActions&&!favorite.active))
+      ssDrawPersonalHeart(gr,favorite.x0,favorite.y0,favorite.x1-favorite.x0,favorite.active,inRect(mx,my,favorite));
     if(row.remove&&typeof ssDrawQueueRemove==='function')ssDrawQueueRemove(gr,row.remove);
-    if(row.more&&hv(row.more.x0,row.more.y0,row.more.x1,row.more.y1))ssDrawQueueAction(gr,row.more);
+    if(row.more&&row.quietActions){
+      var more=row.more,size=more.x1-more.x0;
+      var moreHot=inRect(mx,my,more);
+      if(moreHot)ssFillContinuousRect(gr,more.x0,more.y0,size,size,rSm,rSm,COL.accentTint||COL.rowActive);
+      drawIcon(gr,'more',moreHot?(COL.accentText||COL.green):COL.text,more.x0,more.y0,size,size,Math.round(size*.75));
+    }else if(row.more&&hv(row.more.x0,row.more.y0,row.more.x1,row.more.y1))ssDrawQueueAction(gr,row.more);
   }
   ssHoverPainted=row;ssHoverDirty=false;
 }

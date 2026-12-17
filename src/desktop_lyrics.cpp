@@ -2,6 +2,8 @@
 
 #include <windowsx.h>
 #include <gdiplus.h>
+#include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -130,8 +132,8 @@ const wchar_t* lyric_font(std::wstring_view line) {
     return L"Segoe UI";
 }
 
-constexpr std::array presets{"apple_blue", "apple_white", "gold", "mint", "netease_red"};
-constexpr std::array<ARGB, presets.size()> accents{0xff60acff, 0xffffffff, 0xffffc46b, 0xff73e2c1, 0xffff6f79};
+constexpr std::array presets{"apple_blue", "apple_white", "cover", "gold", "mint", "netease_red"};
+constexpr std::array<ARGB, presets.size()> accents{0xff74bdff, 0xffffffff, 0xff74bdff, 0xffffc46b, 0xff73e2c1, 0xffff6f79};
 constexpr std::array modes{"bilingual", "double", "single"};
 constexpr std::array mode_labels{L"双语", L"双行", L"单行"};
 
@@ -174,6 +176,13 @@ struct TextShape {
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
         format.SetTrimming(StringTrimmingEllipsisCharacter);
+        // Fit once per row. Preserve a readable minimum and let GDI+ ellipsize extreme tags.
+        Font preferred_size(family, size, style, UnitPixel);
+        RectF extent;
+        if (canvas.MeasureString(text.data(), static_cast<INT>(text.size()), &preferred_size,
+                                 PointF{}, &format, &extent) == Ok && extent.Width > box.Width) {
+            size *= std::max(.72f, box.Width / extent.Width);
+        }
         path.AddString(text.data(), static_cast<int>(text.size()), family, style, size, box, &format);
         path.GetBounds(&bounds);
         if (line_index < 0 || bounds.Width <= 0) return;
@@ -229,7 +238,7 @@ struct TextShape {
         Pen outline(Color(alpha(220, opacity), 18, 19, 22), scale * (secondary ? 1.9f : 2.5f));
         outline.SetLineJoin(LineJoinRound);
         canvas.DrawPath(&outline, &path);
-        SolidBrush text(Color(alpha(secondary ? 194 : 246, opacity), 247, 249, 253));
+        SolidBrush text(Color(alpha(secondary ? 215 : 238, opacity), 239, 244, 252));
         canvas.FillPath(&text, &path);
         if (fill_fraction > 0 && !secondary) {
             const auto tint = Color(accent);
@@ -256,12 +265,47 @@ constexpr std::array controls{
     Control{Action::previous, 28, nullptr}, Control{Action::play, 32, nullptr},
     Control{Action::next, 28, nullptr}, Control{Action::mode, 44, nullptr},
     Control{Action::smaller, 30, L"A−"}, Control{Action::larger, 30, L"A+"},
-    Control{Action::color, 26, nullptr}, Control{Action::earlier, 44, L"−0.5s"},
-    Control{Action::later, 44, L"+0.5s"}, Control{Action::lock, 28, nullptr},
+    Control{Action::color, 26, nullptr}, Control{Action::earlier, 44, L"−0.1s"},
+    Control{Action::later, 44, L"+0.1s"}, Control{Action::lock, 28, nullptr},
     Control{Action::close, 28, nullptr},
 };
 constexpr float controls_width = 362;
 } // namespace
+
+uint32_t cover_accent(const void* bytes, size_t length) {
+    if (!bytes || !length || length > 24 * 1024 * 1024) return 0;
+    GdiplusStartupInput input;
+    ULONG_PTR token{};
+    if (GdiplusStartup(&token, &input, nullptr) != Ok) return 0;
+    struct Session { ULONG_PTR token; ~Session() { GdiplusShutdown(token); } } session{token};
+    auto release = [](IStream* s) { s->Release(); };
+    std::unique_ptr<IStream, decltype(release)> stream(
+        SHCreateMemStream(static_cast<const BYTE*>(bytes), static_cast<UINT>(length)), release);
+    if (!stream) return 0;
+    Bitmap cover(stream.get());
+    if (cover.GetLastStatus() != Ok || uint64_t(cover.GetWidth()) * cover.GetHeight() > 32000000) return 0;
+    Bitmap sample(16, 16);
+    {
+        Graphics g(&sample);
+        g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        if (g.DrawImage(&cover, 0, 0, 16, 16) != Ok) return 0;
+    }
+    // Stronger colors outweigh white borders, lettering and dark neutral backgrounds.
+    double r = 0, g = 0, b = 0;
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+        Color pixel;
+        if (sample.GetPixel(x, y, &pixel) != Ok || pixel.GetA() < 32) continue;
+        const auto [lo, hi] = std::minmax({pixel.GetR(), pixel.GetG(), pixel.GetB()});
+        const double weight = (hi - lo) * (hi - lo);
+        r += weight * pixel.GetR();
+        g += weight * pixel.GetG();
+        b += weight * pixel.GetB();
+    }
+    const double low = std::min({r, g, b}), high = std::max({r, g, b});
+    if (high - low <= .1 * high) return 0;
+    auto channel = [&](double value) { return static_cast<BYTE>(132 + 123 * (value - low) / (high - low)); };
+    return Color(255, channel(r), channel(g), channel(b)).GetValue();
+}
 
 struct DesktopLyricsWindow::Impl {
     explicit Impl(Callbacks handlers, HWND anchor_window)
@@ -276,6 +320,12 @@ struct DesktopLyricsWindow::Impl {
     Surface surface;
     Config config = default_config();
     LyricsDocument document;
+    Clock::time_point search_until{};
+    uint32_t cover_color{};
+    ARGB accent_color() const {
+        if (config.color_preset == "cover" && cover_color) return cover_color;
+        return accents[option_index(presets, config.color_preset)];
+    }
     RECT bounds{};
     UINT dpi = 96;
     bool visible = false, attempted = false, timer = false, dirty = true, state_changed = false;
@@ -430,6 +480,7 @@ struct DesktopLyricsWindow::Impl {
             if (GetCapture() == window && window) ReleaseCapture();
         }
         config = next;
+        if (!config.enabled || !config.auto_search_eslyric) search_until = {};
         attempted = false;
         if (window) {
             const LONG_PTR extended = window_style | (config.locked ? WS_EX_TRANSPARENT : 0);
@@ -446,6 +497,7 @@ struct DesktopLyricsWindow::Impl {
     void set_document(LyricsDocument next) {
         if (document == next) return;
         document = std::move(next);
+        search_until = {};
         line_index = outgoing = -1;
         attempted = false;
         invalidate_shapes();
@@ -456,6 +508,7 @@ struct DesktopLyricsWindow::Impl {
     void set_playback(bool active, bool is_paused, int64_t time, bool discontinuous) {
         const bool changed = playing != active || paused != is_paused;
         playing = active;
+        if (!active) search_until = {};
         paused = is_paused;
         // The host may still report drained audio after a pause. Only a seek can move a paused frame.
         if (!paused || changed || discontinuous) {
@@ -515,7 +568,7 @@ struct DesktopLyricsWindow::Impl {
         round_rect(capsule, panel, panel.Height * .5f);
         SolidBrush capsule_fill(Color(alpha(138, opacity), 12, 15, 21));
         canvas.FillPath(&capsule_fill, &capsule);
-        const auto accent = Color(accents[option_index(presets, config.color_preset)]);
+        const auto accent = Color(accent_color());
         FontFamily family(L"Microsoft YaHei UI");
         const auto* label_family = family.GetLastStatus() == Ok ? &family : FontFamily::GenericSansSerif();
         Font font(label_family, 12 * scale(), FontStyleRegular, UnitPixel);
@@ -601,21 +654,28 @@ struct DesktopLyricsWindow::Impl {
                 draw_controls(canvas, hud);
                 canvas.Restore(base);
             }
-            const auto tint = accents[option_index(presets, config.color_preset)];
-            const bool gradient = config.karaoke_fill && document.synced;
+            const auto tint = accent_color();
+            if (document.lines.empty()) {
+                TextShape status;
+                status.build(canvas, "正在查找歌词…", RectF(0, 43*s, width, height-43*s),
+                             20*s, false, document, -1);
+                status.draw(canvas, s, 0, 1, tint, 0, true);
+                return;
+            }
+            const bool gradient = config.experimental_lyrics && config.karaoke_fill && document.synced;
             const double t = std::clamp(line.value, 0.0, 1.0);
             if (outgoing >= 0) {
                 const auto index = static_cast<std::size_t>(outgoing);
                 const auto& previous = document.lines[index];
                 const auto next = index + 1 < document.lines.size() ? std::string_view(document.lines[index + 1].text) : std::string_view{};
                 prepare_shapes(canvas, *old_shapes, outgoing, previous.text, previous.translation, next);
-                const auto shift = static_cast<float>(-12 * t * s);
+                const auto shift = static_cast<float>(-7 * t * s);
                 old_shapes->primary.draw(canvas, s, shift, 1 - t, tint, 1, false, gradient);
                 old_shapes->secondary.draw(canvas, s, shift, 1 - t, tint, 0, true);
             }
             prepare_shapes(canvas, *current_shapes, lyrics_frame.active_index, lyrics_frame.current_line,
                            lyrics_frame.translation_line, lyrics_frame.next_line);
-            const float shift = static_cast<float>(12 * (1 - line.value) * s);
+            const float shift = static_cast<float>(7 * (1 - t) * s);
             current_shapes->primary.draw(canvas, s, shift, t, tint, current_shapes->primary.fill(progress), false, gradient);
             current_shapes->secondary.draw(canvas, s, shift, t, tint, 0, true);
         });
@@ -624,15 +684,16 @@ struct DesktopLyricsWindow::Impl {
     }
 
     void refresh(bool snap_line = false) {
-        if (!config.enabled || !playing || document.lines.empty()) { hide(); return; }
+        const bool searching = document.lines.empty() && Clock::now() < search_until;
+        if (!config.enabled || !playing || (document.lines.empty() && !searching)) { hide(); return; }
         if (!create_window()) return;
         const auto now = Clock::now();
-        const auto lyrics_frame = evaluate_at(document, position(now), config.offset_ms);
+        const auto lyrics_frame = evaluate_at(document, position(now)+(playing&&!paused?70:0), config.offset_ms);
         if (line_index != lyrics_frame.active_index) {
             const bool advance = animations && !snap_line && !paused && visible && line_index >= 0 &&
                                  lyrics_frame.active_index == line_index + 1;
             outgoing = advance ? line_index : -1;
-            line.snap(advance ? 0 : 1, now);
+            line.snap(advance ? .45 : 1, now);
             line.target = 1;
             line_index = lyrics_frame.active_index;
             state_changed = true;
@@ -641,11 +702,12 @@ struct DesktopLyricsWindow::Impl {
             line.snap(1, now);
             outgoing = -1;
         } else {
-            line.advance(now, 28, .84);
+            line.advance(now, 40, .95);
             if (!line.active()) outgoing = -1;
         }
         if (animations) hover.advance(now, 27, .82); else hover.snap(hover.target, now);
-        const double progress = config.karaoke_fill && document.synced ? lyrics_frame.progress : 1;
+        const bool timed = lyrics_frame.active_index>=0 && !document.lines[lyrics_frame.active_index].words.empty();
+        const double progress = config.experimental_lyrics && config.karaoke_fill && timed ? lyrics_frame.progress : 1;
         const PaintState state{line_index, outgoing, static_cast<int>(std::round(progress * (bounds.right - bounds.left))),
             static_cast<int>(std::round(line.value * 512)), static_cast<int>(std::round(hover.value * 512))};
         if (dirty || !painted || *painted != state) {
@@ -657,8 +719,8 @@ struct DesktopLyricsWindow::Impl {
             state_changed = true;
         }
         const bool timed_lyrics = !paused && document.synced &&
-            (line_index + 1 < static_cast<int>(document.lines.size()) || (config.karaoke_fill && progress < 1));
-        manage_timer(timed_lyrics || hover.active() || line.active() || drag.has_value());
+            (line_index + 1 < static_cast<int>(document.lines.size()) || progress < 1);
+        manage_timer(searching || timed_lyrics || hover.active() || line.active() || drag.has_value());
     }
 
     void request_config(Config next) {
@@ -679,8 +741,8 @@ struct DesktopLyricsWindow::Impl {
         case Action::smaller: next.font_size = std::max(18, config.font_size - 2); break;
         case Action::larger: next.font_size = std::min(56, config.font_size + 2); break;
         case Action::color: next.color_preset = presets[(option_index(presets, config.color_preset) + 1) % presets.size()]; break;
-        case Action::earlier: next.offset_ms = std::max(-10000, config.offset_ms - 500); break;
-        case Action::later: next.offset_ms = std::min(10000, config.offset_ms + 500); break;
+        case Action::earlier: next.offset_ms = std::max(-10000, config.offset_ms - 100); break;
+        case Action::later: next.offset_ms = std::min(10000, config.offset_ms + 100); break;
         case Action::lock: next.locked = true; break;
         case Action::close: next.enabled = false; break;
         default: return;
@@ -879,12 +941,29 @@ DesktopLyricsWindow::DesktopLyricsWindow(Callbacks callbacks, HWND anchor)
 
 DesktopLyricsWindow::~DesktopLyricsWindow() { shutdown(); }
 
+void DesktopLyricsWindow::set_cover_accent(uint32_t color) {
+    if (impl_->cover_color == color) return;
+    impl_->cover_color = color;
+    impl_->dirty = true;
+    impl_->refresh();
+}
+
+void DesktopLyricsWindow::set_searching(bool searching) {
+    if (searching && impl_->config.enabled && impl_->playing && impl_->document.lines.empty())
+        impl_->search_until = Clock::now() + std::chrono::milliseconds(2400);
+    else if (impl_->search_until != Clock::time_point{}) impl_->search_until = {};
+    else return;
+    impl_->dirty = true;
+    impl_->refresh();
+}
+
 void DesktopLyricsWindow::apply_config(const Config& config) { impl_->apply(config); }
 void DesktopLyricsWindow::set_document(LyricsDocument document) { impl_->set_document(std::move(document)); }
 void DesktopLyricsWindow::set_playback(bool playing, bool paused, int64_t position_ms, bool discontinuous) {
     impl_->set_playback(playing, paused, position_ms, discontinuous);
 }
 bool DesktopLyricsWindow::has_lyrics() const { return !impl_->document.lines.empty(); }
+const LyricsDocument& DesktopLyricsWindow::document() const { return impl_->document; }
 bool DesktopLyricsWindow::needs_profile_watch() const {
     return !has_lyrics() || impl_->document.source == "profile_lyrics";
 }

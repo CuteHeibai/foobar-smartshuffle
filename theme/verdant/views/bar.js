@@ -72,12 +72,23 @@ function drawTrackBar(gr,x,y,w,th,trackCol,pos,progCol,bg,key,minY){
   }else ssPaintTrackRail(gr,b,(typeof ssQuietRows==='undefined'||!ssQuietRows)&&!!key&&(drag===key||hv(b.x0,b.y0,b.x1,b.y1)));
   return b;
 }
+function ssSeekPreviewSeconds(b,x){
+  return Math.floor(b.visual.duration*Math.max(0,Math.min(1,(x-b.x)/b.w)));
+}
+function ssPaintSeekPreview(gr,b){
+  var d=b.visual,p=d.preview;
+  if(!p||drag)return;
+  // Use the elapsed-time slot so the preview never covers the play button.
+  gr.FillSolidRect(p.x,p.y,p.w,p.h,p.bg);
+  tR(gr,fmtTime(ssSeekPreviewSeconds(b,mx)),p.font,COL.accentText||COL.green,p.x,p.y,p.w,p.h);
+  gr.FillSolidRect(Math.round(mx)-1,Math.round(d.cy)-5,2,10,COL.text);
+}
 function ssTransportLayout(w,left,right,s){
   var half=80*s,center=Math.round(w/2);
   if(right-left>=half*2)center=Math.round(Math.max(left+half,Math.min(center,right-half)));
   else center=Math.round((left+right)/2);
   var room=Math.max(0,Math.min(center-left,right-center));
-  return {center:center,seekWidth:Math.max(24,Math.min(380*s,room*2-112*s))};
+  return {center:center,seekWidth:Math.max(24,Math.min(500*s,room*2-112*s))};
 }
 function ssResumeTrack(){return (typeof NP==='undefined'||!NP)&&typeof ssState!=='undefined'&&ssState?ssState.resume:null;}
 function ssHasTransportSource(){
@@ -127,18 +138,25 @@ function ssDrawTransport(gr,by,height,s,layout,trackBg,timeFont){
   var seconds=resume?resume.seconds:fb.PlaybackTime;
   var pos=drag==='seek'?dragFrac:clamp01(seconds/len);
   HB_SEEK=drawTrackBar(gr,x,y,w,th,COL.seekbg,pos,COL.green,trackBg,'seek',cy+size/2+1);
+  if(!fsMode&&HB_SEEK&&HB_SEEK.visual){
+    var d=HB_SEEK.visual;
+    d.duration=len;
+    d.preview={x:x-Math.round(54*s),y:y-Math.round(6*s),w:Math.round(46*s),h:Math.round(17*s),bg:trackBg||(COL.footer||COL.black),font:timeFont};
+    var rect=d.bounds,l=Math.min(rect.x,d.preview.x),t=Math.min(rect.y,d.preview.y);
+    d.bounds={x:l,y:t,w:rect.x+rect.w-l,h:Math.max(rect.y+rect.h,d.preview.y+d.preview.h)-t};
+  }
   var timeColor=layout.timeColor||COL.textSecondary||COL.text2;
   tR(gr,fmtTime(drag==='seek'?len*dragFrac:seconds),timeFont,timeColor,x-Math.round(54*s),y-Math.round(6*s),Math.round(46*s),Math.round(17*s));
   tL(gr,fmtTime(len),timeFont,timeColor,x+w+Math.round(10*s),y-Math.round(6*s),Math.round(46*s),Math.round(17*s));
 }
 function ssFooterToolEnd(s){return W-Math.round(26*s);}
-function ssFooterToolY(by,height){return by+Math.round(height*.46);}
+function ssFooterToolY(by,height){return by+Math.round(height*.50);}
 function ssFooterToolLayout(s,fullscreen){
-  var end=ssFooterToolEnd(s),gap=Math.max(38,Math.round((fullscreen?42:40)*s));
+  var end=ssFooterToolEnd(s),gap=Math.max(38,Math.round((fullscreen?(W>=1720?56:42):40)*s));
   var mini=fullscreen?0:end-gap;
   var queue=(fullscreen?end:mini)-gap,lyrics=queue-gap;
   var desktopLyrics=!fullscreen&&typeof ssDesktopLyricsConfig==='function'&&ssDesktopLyricsConfig(ssState)?lyrics-gap:0;
-  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round(26*s)-volW;
+  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round((fullscreen&&W>=1720?34:26)*s)-volW;
   var output=volX-Math.round(24*s),modeWidth=Math.round((W>=1140?(fullscreen?136:126):38)*s);
   var modeLeft=output-Math.round(20*s)-modeWidth;
   return {end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
@@ -180,7 +198,7 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
   var lyricsOn=fullscreen?fsView==='lyrics':typeof ssRightOpen!=='undefined'&&ssRightOpen&&R.queue&&R.queue.w>0&&rightTab==='lyrics';
   var modeH=Math.round(32*s),modeBox={x0:Math.round(tools.modeLeft),y0:Math.round(y-modeH/2),x1:Math.round(tools.modeLeft+tools.modeWidth),y1:Math.round(y-modeH/2)+modeH,act:'playback_mode'};
   var modeHot=hv(modeBox.x0,modeBox.y0,modeBox.x1,modeBox.y1),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  var subCol=COL.textSecondary||COL.text2,accCol=COL.accentText||COL.green,barBg=fullscreen?COL.base:COL.black;
+  var subCol=COL.textSecondary||COL.text2,accCol=COL.accentText||COL.green,barBg=fullscreen?COL.base:(COL.footer||COL.black);
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var modeFill=mode.active
     ?(typeof blend==='function'?blend(barBg,COL.green,modeHot?(isDark?0.24:0.15):(isDark?0.16:0.09)):(modeHot?(COL.accentTint||COL.rowActive):COL.rowActive))
@@ -225,7 +243,7 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
     tools.end-tools.modeLeft+Math.round(18*s),labelH);
   var volTh=Math.max(6,Math.round(6*s/2)*2);
   HB_VOL=drawTrackBar(gr,Math.round(tools.volX),Math.round(y-volTh/2),Math.round(tools.volW),volTh,COL.seekbg,clamp01(vol2pos(fb.Volume)),
-    null,fullscreen?COL.base:COL.black,'vol');
+    null,fullscreen?COL.base:(COL.footer||COL.black),'vol');
   if(ssOutputError||ssError)tL(gr,ssOutputError||ssError,FONT.plSub,COL.error,tools.modeLeft,y+Math.round(20*s),
     Math.max(1,tools.end-tools.modeLeft+Math.round(20*s)),Math.round(20*s));
 }
@@ -264,7 +282,7 @@ function ssDrawMarqueeFade(gr,x,y,w,h,offset,distance){
   var dens=typeof ssDensity==='number'?ssDensity:1;
   var fadeW=Math.min(Math.floor(w*0.25),Math.max(16,Math.min(24,Math.round(20*dens))));
   if(fadeW<4)return;
-  var opaque=ssAlpha(COL.black,255),clear=ssAlpha(COL.black,0);
+  var opaque=ssAlpha((COL.footer||COL.black),255),clear=ssAlpha((COL.footer||COL.black),0);
   if(offset>0)gr.FillGradRect(x,y,fadeW,h,0,opaque,clear);
   if(offset<distance)gr.FillGradRect(x+w-fadeW,y,fadeW,h,0,clear,opaque);
 }
@@ -298,12 +316,12 @@ function ssDrawFooterTitle(gr,text,font,col,x,y,w,h){
   var textW=Math.ceil(ssMeasureText(gr,text,font,h));
   if(textW<=w){ssStopFooterMarquee();tL(gr,text,font,col,x,y,w,h);return;}
   var key=ssFooterTrackKey(),m=ssFooterMarquee;
-  if(!m||m.track!==key||m.text!==text||m.font!==font||m.w!==w||m.h!==h||m.col!==col||m.bg!==COL.black){
+  if(!m||m.track!==key||m.text!==text||m.font!==font||m.w!==w||m.h!==h||m.col!==col||m.bg!==(COL.footer||COL.black)){
     ssStopFooterMarquee();
     var image=gdi.CreateImage(textW+2,h),g=image.GetGraphics();
-    g.FillSolidRect(0,0,textW+2,h,COL.black);
+    g.FillSolidRect(0,0,textW+2,h,(COL.footer||COL.black));
     ssText(g,text,font,col,0,0,textW+2,h,0,false);image.ReleaseGraphics(g);
-    m=ssFooterMarquee={track:key,text:text,font:font,x:x,y:y,w:w,h:h,col:col,bg:COL.black,image:image,
+    m=ssFooterMarquee={track:key,text:text,font:font,x:x,y:y,w:w,h:h,col:col,bg:(COL.footer||COL.black),image:image,
       distance:textW+2-w,speed:24*ssDensity,started:Date.now(),offset:0};
     if(typeof ssAnimRegister==='function'){
       ssFooterMarqueeTimer=true;
@@ -333,7 +351,7 @@ function ssDrawIdleRecord(gr,x,y,size){
 }
 function ssDrawFooterTool(gr,x,y,s,act,icon,active,label,labelFont){
   var panel=act==='queue'||act==='lyrics'||act==='desktop_lyrics'||act==='fullscreen'||act==='viz'||act==='mini_player';
-  var size=panel?Math.max(36,Math.round((labelFont?44:38)*s)):Math.max(34,Math.round(34*s)),r=size/2;
+  var size=panel?Math.max(36,Math.round((labelFont?52:38)*s)):Math.max(34,Math.round(34*s)),r=size/2;
   var box={x0:x-r,y0:y-r,x1:x+r,y1:y+r,act:act};
   var hot=hv(box.x0,box.y0,box.x1,box.y1),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   if(hot||(panel&&active))ssFillContinuousRect(gr,box.x0,box.y0,size,size,rMd,rMd,panel&&active?(COL.accentTint||COL.rowActive):COL.rowHover);
@@ -374,11 +392,12 @@ function drawBar(gr){
   HB_CTRL=[];HB_BAR_TRACK=null;
   var by=R.barY;
   var s=ssDensity;
-  gr.FillSolidRect(0,by,W,M.barH,COL.black);
+  gr.FillSolidRect(0,by,W,M.barH,COL.footer||COL.black);
+  gr.FillSolidRect(0,by,W,1,COL.line);
   // left: cover + title/artist
-  var compactInfo=R.barInfoW<240*s,cs=Math.round((compactInfo?44:64)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
+  var compactInfo=R.barInfoW<240*s,cs=Math.round((compactInfo?44:70)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
   ssBarCoverRect={x:cx,y:cy,size:cs,w:W,h:typeof H==='number'?H:(by+M.barH)};
-  var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),rCovSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
+  var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),rCovSm=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   if(cover){
     drawCover(gr,cx,cy,cs,rCovSm,cover,'np');
     if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function'){
@@ -391,12 +410,12 @@ function drawBar(gr){
   var personalSpace=R.barInfoW-tx>=216*s&&activeTrack&&typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()?56*s:0;
   var titleW=Math.max(20,R.barInfoW-tx-12*s-personalSpace),idleTitle=!NP&&!resume;
   if(activeTrack)HB_BAR_TRACK={x0:cx,y0:by+Math.round(4*s),x1:Math.max(cx+cs,R.barInfoW-personalSpace-Math.round(8*s)),y1:by+M.barH-Math.round(4*s)};
-  var titleY=idleTitle?by+Math.round((M.barH-20*s)/2):by+26*s;
-  ssDrawFooterTitle(gr,NP?npTitleStr:resume?resume.title:'尚未播放',FONT.npTitle,idleTitle?(COL.textSecondary||COL.text2):COL.text,tx,titleY,titleW,20*s);
-  if(!idleTitle)tL(gr,resume?resume.artist:npArtistStr,FONT.npArtist,COL.textSecondary||COL.text2,tx,by+50*s,titleW,18*s);
+  var titleY=idleTitle?by+Math.round((M.barH-20*s)/2):by+23*s;
+  ssDrawFooterTitle(gr,NP?npTitleStr:resume?resume.title:'尚未播放',FONT.npTitle,idleTitle?(COL.textSecondary||COL.text2):COL.text,tx,titleY,titleW,23*s);
+  if(!idleTitle)tL(gr,resume?resume.artist:npArtistStr,FONT.npArtist,COL.textSecondary||COL.text2,tx,by+49*s,titleW,21*s);
   if(ssPlaybackRevealAt&&NP){
     var remaining=Math.max(0,1-(Date.now()-ssPlaybackRevealAt)/140);
-    gr.FillSolidRect(cx,cy,Math.max(cs,R.barInfoW-cx-personalSpace-12*s),cs,ssAlpha(COL.black,Math.round(175*remaining*remaining)));
+    gr.FillSolidRect(cx,cy,Math.max(cs,R.barInfoW-cx-personalSpace-12*s),cs,ssAlpha((COL.footer||COL.black),Math.round(175*remaining*remaining)));
   }
   if(personalSpace){
     var summary=ssState&&ssState.personal||{},fx=R.barInfoW-personalSpace-6*s,fy=by+(M.barH-28*s)/2;
@@ -423,6 +442,6 @@ function drawBar(gr){
   }
   var tools=ssFooterToolLayout(s),transport=ssTransportLayout(W,R.barInfoW,tools.modeLeft-Math.round(8*s),s);
   R.transport=transport;
-  ssDrawTransport(gr,by,M.barH,s,transport,COL.black);
+  ssDrawTransport(gr,by,M.barH,s,transport,(COL.footer||COL.black));
   ssDrawFooterTools(gr,by,M.barH,s,tools,false);
 }

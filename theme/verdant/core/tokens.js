@@ -16,14 +16,15 @@ function ssAccent(a){return ssAlpha(COL.green,a);}
 /* Historical green names remain aliases for the single record-room accent. */
 function ssPalette(mode){
   if(mode==='light')return {
-    black:RGB(244,245,247),base:RGB(255,255,255),elev:RGB(246,247,249),hover:RGB(235,236,240),
-    text:RGB(29,29,31),text2:RGB(90,90,95),text3:RGB(118,118,123),
+    fsBase:RGB(8,13,35),fsInk:RGB(255,255,255),fsVeil:RGB(4,8,29),footer:RGB(255,255,255),
+    black:RGB(245,245,247),base:RGB(255,255,255),elev:RGB(246,247,249),hover:RGB(235,236,240),
+    text:RGB(29,29,31),text2:RGB(90,90,95),text3:RGB(115,115,120),
     textSecondary:RGB(82,82,88),textMuted:RGB(108,108,114),
     green:RGB(10,110,240),greenC:RGB(10,110,240),greenHover:RGB(0,92,214),
-    playingAccent:RGB(10,110,240),lyricAccent:RGB(10,110,240),buttonAccent:RGB(10,110,240),
-    accentFill:RGB(10,110,240),accentFillHover:RGB(0,92,214),accentFillPress:RGB(0,76,184),onAccentFill:RGB(255,255,255),
-    accentText:RGB(10,110,240),accentTint:RGBA(10,110,240,20),onDisabled:RGB(122,124,132),
-    rowHover:RGBA(16,17,19,10),rowActive:RGBA(10,110,240,18),line:RGB(228,230,234),seekbg:RGB(219,222,227),
+    playingAccent:RGB(10,110,240),lyricAccent:RGB(10,110,240),buttonAccent:RGB(4,85,193),
+    accentFill:RGB(4,85,193),accentFillHover:RGB(0,73,173),accentFillPress:RGB(0,58,146),onAccentFill:RGB(255,255,255),
+    accentText:RGB(10,110,240),accentTint:RGBA(0,122,255,26),onDisabled:RGB(122,124,132),
+    listStripe:RGB(246,248,251),rowHover:RGBA(16,17,19,10),rowActive:RGBA(10,110,240,18),line:RGB(228,230,234),seekbg:RGB(219,222,227),
     splitter:RGB(210,212,218),gridLine:RGBA(16,17,19,40),gridAxis:RGBA(16,17,19,80),
     popup:RGB(255,255,255),popupAlt:RGB(249,250,252),submenuLine:RGB(212,216,224),button:RGB(238,239,243),buttonHover:RGB(228,230,235),
     input:RGB(242,243,246),banner:RGB(246,247,250),cardHover:RGB(242,243,246),skeleton:RGB(236,237,241),
@@ -33,25 +34,34 @@ function ssPalette(mode){
     play:RGB(10,110,240),onPlay:RGB(255,255,255)
   };
   return {
-    black:RGB(15,16,18),base:RGB(22,23,26),elev:RGB(30,31,35),hover:RGB(40,42,47),
-    text:RGB(245,245,247),text2:RGB(174,174,178),text3:RGB(142,142,147),
+    fsBase:RGB(8,13,35),fsInk:RGB(255,255,255),fsVeil:RGB(4,8,29),footer:RGB(30,30,33),
+    black:RGB(24,24,26),base:RGB(30,30,33),elev:RGB(42,42,46),hover:RGB(40,42,47),
+    text:RGB(245,245,247),text2:RGB(205,208,216),text3:RGB(181,185,196),
     textSecondary:RGB(216,218,224),textMuted:RGB(182,186,194),
     green:RGB(64,156,255),greenC:RGB(64,156,255),greenHover:RGB(100,180,255),
-    playingAccent:RGB(64,156,255),lyricAccent:RGB(152,210,255),buttonAccent:RGB(10,104,228),
-    accentFill:RGB(10,104,228),accentFillHover:RGB(14,112,236),accentFillPress:RGB(6,84,196),onAccentFill:RGB(255,255,255),
-    accentText:RGB(152,210,255),accentTint:RGBA(64,156,255,34),onDisabled:RGB(182,186,196),
-    rowHover:RGBA(255,255,255,14),rowActive:RGBA(64,156,255,26),
-    line:RGB(48,50,55),splitter:RGB(48,50,55),gridLine:RGBA(255,255,255,26),gridAxis:RGBA(255,255,255,64),seekbg:RGB(62,65,72),
-    popup:RGB(30,31,35),popupAlt:RGB(36,38,43),submenuLine:RGB(76,79,87),button:RGB(44,46,52),buttonHover:RGB(54,57,64),
+    playingAccent:RGB(64,156,255),lyricAccent:RGB(152,210,255),buttonAccent:RGB(14,101,209),
+    accentFill:RGB(14,101,209),accentFillHover:RGB(9,89,199),accentFillPress:RGB(6,67,161),onAccentFill:RGB(255,255,255),
+    accentText:RGB(152,210,255),accentTint:RGBA(10,132,255,44),onDisabled:RGB(182,186,196),
+    listStripe:RGB(40,40,44),rowHover:RGBA(255,255,255,14),rowActive:RGBA(64,156,255,26),
+    line:RGB(48,50,55),splitter:RGB(55,55,60),gridLine:RGBA(255,255,255,26),gridAxis:RGBA(255,255,255,64),seekbg:RGB(62,65,72),
+    popup:RGB(43,43,47),popupAlt:RGB(54,54,60),submenuLine:RGB(76,79,87),button:RGB(44,46,52),buttonHover:RGB(54,57,64),
     input:RGB(38,40,45),banner:RGB(32,34,39),cardHover:RGB(38,40,45),skeleton:RGB(36,38,43),
     pill:RGB(36,38,43),accentMuted:RGB(34,48,72),onAccent:RGB(8,10,14),onDanger:RGB(255,255,255),
     danger:RGB(198,30,44),dangerHover:RGB(214,42,56),error:RGB(255,120,110),
-    shadow:RGBA(0,0,0,110),scrim:RGBA(0,0,0,150),modalScrim:RGBA(0,0,0,185),
+    shadow:RGBA(0,0,0,110),scrim:RGBA(0,0,0,150),modalScrim:RGBA(6,9,16,88),
     play:RGB(64,156,255),onPlay:RGB(8,10,14)
   };
 }
 var COL=ssPalette(SS_APPEARANCE);
-var M = { pad:8, gap:10, navW:240, queueW:300, barH:96, navTopH:82, rowH:50, cardTextH:52, radius:6, cpad:24, headH:280, artSz:200 };
+var ssStageColors=ssPalette('dark');
+function ssWithStageColors(draw){
+  if(SS_APPEARANCE!=='light'||typeof fsMode==='undefined'||!fsMode||
+     typeof ssFsUseBlurBg!=='function'||!ssFsUseBlurBg())return draw();
+  var saved=COL,mode=SS_APPEARANCE;
+  try{COL=ssStageColors;SS_APPEARANCE='dark';return draw();}
+  finally{COL=saved;SS_APPEARANCE=mode;}
+}
+var M = { pad:8, gap:10, navW:240, queueW:300, barH:96, navTopH:94, rowH:58, cardTextH:52, radius:6, cpad:24, headH:280, artSz:200 };
 var SS_RAD={sm:4,md:8,lg:12,xl:16};
 M.rad=SS_RAD;
 function ssRad(tier,scale){
@@ -105,18 +115,18 @@ function ssUIFont(sz,style){
 }
 function ssCreateFonts(){return {
   // Page titles, sections and artwork captions.
-  title:ssUIFont(28,1), sect2:ssUIFont(18,1), sect:ssUIFont(15,1),
-  card:ssUIFont(14,1), meta:ssUIFont(13), eyebrow:ssUIFont(12),
+  title:ssUIFont(28,1), sect2:ssUIFont(21,1), sect:ssUIFont(17,1),
+  card:ssUIFont(16,1), meta:ssUIFont(14), eyebrow:ssUIFont(14),
   // Navigation, menus and search input.
   searchTxt:ssUIFont(15), tab:ssUIFont(15), lib:ssUIFont(14),
-  pl:ssUIFont(13), plSub:ssUIFont(12), menuPrimary:ssUIFont(13), menu:ssUIFont(12),
+  action:ssUIFont(13,1), nav:ssUIFont(15), navSection:ssUIFont(12), pl:ssUIFont(13), plSub:ssUIFont(12), menuPrimary:ssUIFont(13), menu:ssUIFont(12),
   titleMenu:ssCreateFont('Segoe UI',14),
   // Track lists, lyrics and now playing.
-  rowTitle:ssUIFont(14), rowArtist:ssUIFont(12), rowNum:ssUIFont(13), rowCell:ssUIFont(13),
+  rowTitle:ssUIFont(16), rowArtist:ssUIFont(13), rowNum:ssUIFont(13), rowCell:ssUIFont(14),
   head:ssUIFont(12), qName:ssUIFont(13), qArtist:ssUIFont(12), lyric:ssUIFont(16),
-  npTitle:ssUIFont(14,1), npArtist:ssUIFont(12), time:ssUIFont(12),
+  npTitle:ssUIFont(17,1), npArtist:ssUIFont(14), time:ssUIFont(13),
   // Fullscreen text.
-  fsTitle:ssUIFont(26,1), fsArtist:ssCreateFont('Segoe UI',18),
+  fsCurrent:ssUIFont(40,1), fsTitle:ssUIFont(26,1), fsArtist:ssCreateFont('Segoe UI',18),
   fsSrc:ssCreateFont('Segoe UI',13), fsSrcName:ssCreateFont('Segoe UI',13), fsLyric:ssCreateFont('Segoe UI',28),
   // Fallback symbols.
   icon:ssCreateFont('Segoe MDL2 Assets',15), iconBtn:ssCreateFont('Segoe MDL2 Assets',18),
@@ -184,7 +194,7 @@ function ssCjkFont(font){
   // at UI sizes (<=22px logical, scaled by DPI/density), causing spindly/uneven strokes under GDI+.
   // Always use TrueType-hinted Microsoft YaHei UI for body/card/section/menu sizes; reserve Medium
   // CJK faces for large display titles (> cutoff).
-  if(heading&&size<=ssUiFontCutoff())spec={name:'Microsoft YaHei UI',style:1};
+  if(heading&&size<=ssUiFontCutoff())spec={name:'Microsoft YaHei UI',style:font===FONT.action||SS_APPEARANCE==='dark'?0:1};
   var key=spec.name+'|'+size+'|'+spec.style;
   // Prefer refined Medium/Semibold CJK heading faces over heavy 700 YaHei UI Bold when installed.
   if(!SS_SCRIPT_FONTS[key]){
@@ -205,9 +215,17 @@ function ssTextClusters(text){
   }
   return clusters;
 }
+function ssLatinInk(font){
+  if(SS_APPEARANCE!=='dark'||!font||font.Name!=='Segoe UI'||font.Style||font.Size>24)return font;
+  var key='medium|'+font.Size;
+  if(!SS_SCRIPT_FONTS[key])SS_SCRIPT_FONTS[key]=ssHasFont('Segoe UI Semibold')?gdi.Font('Segoe UI Semibold',font.Size,0):font;
+  return SS_SCRIPT_FONTS[key];
+}
 function ssTextRuns(text,font){
-  if(!SS_CJK.test(text)||SS_BIDI.test(text))return [{text:text,font:font}];
-  var cjk=ssCjkFont(font);
+  if(SS_BIDI.test(text))return [{text:text,font:font}];
+  var original=font;font=ssLatinInk(font);
+  if(!SS_CJK.test(text))return [{text:text,font:font}];
+  var cjk=ssCjkFont(original);
   if(!SS_WESTERN.test(text)||cjk===font)return [{text:text,font:cjk}];
   var runs=[],part='',face=null;
   for(var ch of text){
@@ -278,9 +296,14 @@ function ssMeasureText(gr,text,font,h){
   return width;
 }
 var ssTextRenderingHint=4; // GDI+ AntiAlias (unhinted grayscale): used for large display headings (>22px logical) in light mode.
-var ssTextTransparent=false;
 var ssPaneTextFade=false,ssPaneTextBg=null,ssPaneLabelWidths=new Map(),ssPaneLabelImages=new Map();
+// Store only the final transparent ink, at its display size. The limit is in pixels
+// so one set of long titles cannot pin an unbounded amount of native bitmap memory.
+var ssInkTiles=new Map(),ssInkPixels=0,ssInkFaces=new Map();
+function ssReleaseInk(img){if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e){}}
 function ssClearPaneLabelCaches(){
+  ssInkTiles.forEach(function(item){ssReleaseInk(item.image);});
+  ssInkTiles.clear();ssInkFaces.clear();ssInkPixels=0;
   ssPaneLabelImages.forEach(function(img){if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e){}});
   ssPaneLabelImages.clear();
   ssPaneLabelWidths.clear();
@@ -293,8 +316,7 @@ function ssDrawPaneLabels(gr,draw,bgColor){
 }
 function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
   x=Math.round(x);y=Math.round(y);w=Math.max(1,Math.floor(w));h=Math.max(1,Math.round(h));
-  var bg=ssPaneTextBg;
-  var textKey=JSON.stringify([s,font.Name,font.Size,font.Style||0,h,!!fixed]);
+  var textKey=JSON.stringify([SS_APPEARANCE,s,font.Name,font.Size,font.Style||0,h,!!fixed]);
   var measured=ssPaneLabelWidths.get(textKey);
   if(measured===undefined){
     measured=ssMeasuredRuns(gr,s,font,h,fixed).reduce(function(sum,run){return sum+run.width;},0);
@@ -303,9 +325,9 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
   }
   if(measured<=w+2)return false;
   var fade=Math.max(1,Math.min(Math.floor(w*0.28),Math.round(22*Math.max(1,UISCALE)))),body=w-fade;
-  var useOpaque=bg!==null&&bg!==undefined&&typeof gr.FillGradRect==='function';
-  var textW=useOpaque?w:Math.min(Math.ceil(measured)+3,Math.max(4096,w+3));
-  var imageKey=textKey+'|'+col+'|'+textW+'|'+(useOpaque?bg:'t'),image=ssPaneLabelImages.get(imageKey);
+  // Cache ink only. A pane can contain several opaque, tinted or selected surfaces.
+  var textW=Math.min(Math.ceil(measured)+3,w+Math.ceil(h*2));
+  var imageKey=textKey+'|'+col+'|'+textW,image=ssPaneLabelImages.get(imageKey);
   if(!image){
     if(ssPaneLabelImages.size>=96){
       var oldest=ssPaneLabelImages.keys().next().value,previous=ssPaneLabelImages.get(oldest);
@@ -313,23 +335,8 @@ function ssDrawOverflowLabel(gr,s,font,col,x,y,w,h,fixed){
       ssPaneLabelImages.delete(oldest);
     }
     image=gdi.CreateImage(textW,h);var raster=image.GetGraphics();
-    var prevTrans=ssTextTransparent;
-    if(useOpaque){
-      raster.FillSolidRect(0,0,textW,h,bg);
-      ssTextTransparent=false;
-      try{
-        ssText(raster,s,font,col,0,0,Math.ceil(measured)+4,h,0,false,fixed);
-        if(fade>0&&typeof raster.FillGradRect==='function')raster.FillGradRect(body,0,fade,h,0,ssAlpha(bg,0),bg);
-      }finally{ssTextTransparent=prevTrans;image.ReleaseGraphics(raster);}
-    }else{
-      ssTextTransparent=true;
-      try{ssText(raster,s,font,col,0,0,textW,h,0,false,fixed);}finally{ssTextTransparent=prevTrans;image.ReleaseGraphics(raster);}
-    }
+    try{ssText(raster,s,font,col,0,0,textW,h,0,false,fixed);}finally{image.ReleaseGraphics(raster);}
     ssPaneLabelImages.set(imageKey,image);
-  }
-  if(useOpaque){
-    gr.DrawImage(image,x,y,w,h,0,0,w,h);
-    return true;
   }
   // Copy at 1:1; only the last few source columns lose opacity.
   if(body>0)gr.DrawImage(image,x,y,body,h,0,0,body,h);
@@ -350,16 +357,80 @@ function ssResolveTextHint(fontSize){
   if(isDark||isSmall)return 3;
   return ssTextRenderingHint;
 }
+// Use the actual selected script face at the destination resolution. Measure the same
+// no-wrap run as DrawString, including a small overhang allowance inside the label.
+function ssFitActionInk(gr,text,font,w,h){
+  var available=Math.max(1,Math.floor(w)-4);
+  var fitted=ssFitFont(gr,font,h);
+  var size=ssFontSizeOf(fitted);
+  while(size>SS_MIN_TEXT_SIZE&&Math.max(ssRunWidth(gr,text,fitted),gr.CalcTextWidth(text,fitted))>available)
+    fitted=ssResizeRunFont(font,--size);
+  return fitted;
+}
+function ssPaintSmoothInk(gr,text,font,col,x,y,w,h,format){
+  if(!text||!font||!gr.DrawImage||!gr.CalcTextHeight||typeof gdi.CreateImage!=='function'||font.Name==='Segoe MDL2 Assets'||
+     font.Size>24||h<1||w<1||text.length>180||(col>>>24)!==255||
+     (((col>>>16)&255)<135&&(col&255)<180))return false;
+  // Bright glyphs on dark or coloured surfaces. Let GDI+ handle scrolling fades,
+  // clipped text and very large labels directly when a complete tile cannot fit.
+  if(SS_APPEARANCE!=='dark'&&(col&0xffffff)!==0xffffff)return false;
+  var width=Math.max(1,Math.round(w)),height=Math.max(1,Math.round(h));
+  var align=(format>>>28)&3,faceKey=[font.Name,font.Size,font.Style||0].join('|');
+  var key=[faceKey,col,height,format&0xfffff,text].join('|'),item=ssInkTiles.get(key);
+  if(!item){
+    var face=ssInkFaces.get(faceKey);
+    if(!face){
+      face=gdi.Font(font.Name,Math.round(font.Size*3),font.Style||0);
+      if(ssInkFaces.size>=64)ssInkFaces.clear();
+      ssInkFaces.set(faceKey,face);
+    }
+    var measured=Math.ceil(ssRunWidth(gr,text,face)/3);
+    if(measured>width+1||measured>900)return false;
+    var tw=measured+8,th=Math.max(height,Math.ceil(gr.CalcTextHeight(text,face)/3)+2);
+    if(tw*th>60000)return false;
+    var large=null,ink=null;
+    try{
+      large=gdi.CreateImage(tw*3,th*3);
+      if(!large||typeof large.Resize!=='function')return false;
+      var g=large.GetGraphics();
+      try{
+        g.SetTextRenderingHint(4);
+        g.DrawString(text,face,col,0,0,tw*3,th*3,(1<<28)|(1<<24)|(format&0xfffff));
+      }finally{large.ReleaseGraphics(g);}
+      ink=large.Resize(tw,th,7);
+    }catch(e){return false;}
+    finally{ssReleaseInk(large);}
+    if(!ink)return false;
+    item={image:ink,w:tw,h:th};
+    while(ssInkPixels+tw*th>2097152||ssInkTiles.size>=512){
+      var first=ssInkTiles.keys().next().value,old=ssInkTiles.get(first);
+      ssInkTiles.delete(first);ssInkPixels-=old.w*old.h;ssReleaseInk(old.image);
+    }
+    ssInkPixels+=tw*th;ssInkTiles.set(key,item);
+  }
+  if(item.w-8>width+1)return false;
+  var dw=Math.min(width,item.w-(align===1?0:6)),dh=Math.min(height,item.h);
+  var dx=Math.round(x)+(align===1?Math.round((width-dw)/2):align===2?width-dw:0);
+  var dy=Math.round(y),sx=Math.floor((item.w-dw)/2),sy=Math.floor((item.h-dh)/2);
+  gr.DrawImage(item.image,dx,dy,dw,dh,sx,sy,dw,dh);
+  gr.DrawImage(item.image,dx,dy,dw,dh,sx,sy,dw,dh,0,150);
+  return true;
+}
 function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
   if(w<=0||h<=0)return;
   s=String(s);
-  if(ssPaneTextFade&&ellipsis&&align===0){
+  var action=!fixed&&f===FONT.action;
+  // The blue used for rails and icons is too dim for fine text on raised dark surfaces.
+  if(SS_APPEARANCE==='dark'&&c===COL.green&&f!==FONT.icon&&f!==FONT.iconBtn&&f!==FONT.navIco)c=COL.accentText;
+  if(!action&&ssPaneTextFade&&ellipsis&&align===0){
     if(ssDrawOverflowLabel(gr,s,f,c,x,y,w,h,fixed))return;
     ellipsis=false;
   }
   var runs=ssTextRuns(s,f);
   if(runs.length===1){
     var font=fixed?runs[0].font:ssFitFont(gr,runs[0].font,h);
+    if(action)font=ssFitActionInk(gr,s,font,w,h);
+    if(ssPaintSmoothInk(gr,s,font,c,x,y,w,h,(align<<28)|0x1000))return;
     gr.SetTextRenderingHint(ssResolveTextHint(ssFontSizeOf(font)));
     gr.DrawString(s,font,c,Math.round(x),Math.round(y),Math.max(1,Math.round(w)),Math.max(1,Math.round(h)),
       (align<<28)|(1<<24)|((ellipsis?3:0)<<20)|0x1000);
@@ -373,7 +444,7 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
   for(var run of runs){
     run.width=ssRunWidth(gr,run.text,run.font);width+=run.width;
   }
-  if(width>w&&ellipsis){
+  if(width>w&&ellipsis&&!action){
     var suffix='…',suffixFont=fixed?f:ssFitFont(gr,f,h),suffixW=ssRunWidth(gr,suffix,suffixFont);
     var budget=Math.max(0,w-suffixW),visible=[];
     width=0;
@@ -391,11 +462,19 @@ function ssText(gr,s,f,c,x,y,w,h,align,ellipsis,fixed){
     if(suffixW<=w){visible.push({text:suffix,font:suffixFont,width:suffixW});width+=suffixW;}
     runs=visible;
   }
+  if(action&&width>w-4){
+    var ratio=Math.max(1,w-4)/width;width=0;
+    for(var part of runs){
+      part.font=ssResizeRunFont(part.font,Math.max(SS_MIN_TEXT_SIZE,Math.floor(ssFontSizeOf(part.font)*ratio)));
+      part.width=ssRunWidth(gr,part.text,part.font);width+=part.width;
+    }
+  }
   var offset=align===0?0:Math.max(0,(w-width)/(align===1?2:1));
   for(var run of runs){
     var span=Math.min(w-offset,Math.ceil(run.width)+2);
     if(span<=0)break;
-    gr.DrawString(run.text,run.font,c,Math.round(x+offset),Math.round(y),Math.max(1,Math.round(span)),Math.max(1,Math.round(h)),(1<<24)|SS_RUN_FORMAT);
+    if(!ssPaintSmoothInk(gr,run.text,run.font,c,x+offset,y,span,h,SS_RUN_FORMAT))
+      gr.DrawString(run.text,run.font,c,Math.round(x+offset),Math.round(y),Math.max(1,Math.round(span)),Math.max(1,Math.round(h)),(1<<24)|SS_RUN_FORMAT);
     offset+=run.width;
   }
 }

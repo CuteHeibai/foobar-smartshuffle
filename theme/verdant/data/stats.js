@@ -20,6 +20,13 @@ function ssStatsOpen(){
   ssStats.tab='rank';ssStats.edit=null;
   if(!ssStats.from){var range=ssStatsRange(30);ssStats.from=range[0];ssStats.to=range[1];}
   ssStatsStart();
+  var state=typeof ssState==='undefined'?null:ssState;
+  if(ssStats.data&&ssStats.key===ssStatsFilterKey()&&ssStats.dataRevision===ssStatsRevision(state)){
+    ssStatsScroll=ssStatsScrollT=0;
+    ssStatsRepaint();
+    if(ssStats.dirty||Date.now()>=ssStats.next)ssStatsQuery();
+    return;
+  }
   ssStatsChanged();
 }
 function ssStatsStart(){if(!ssStats.timer)ssStats.timer=window.SetInterval(ssStatsTick,1000);}
@@ -27,15 +34,20 @@ function ssStatsStop(){
   if(ssStats.timer)window.ClearInterval(ssStats.timer);
   ssStats.timer=0;ssStats.edit=null;ssStatsDown=null;
 }
+function ssStatsRevision(state){
+  var st=state||{},p=st.personal||{};
+  return JSON.stringify([st.pid,p.revision,p.history_enabled,st.revision,st.enabled,st.source,st.shuffle_strategy]);
+}
 function ssStatsQuery(){
   if(ssStats.request||!ssStatsActive())return;
+  ssStats.requestRevision=ssStatsRevision(typeof ssState==='undefined'?null:ssState);
   ssStats.dirty=false;ssStats.next=Date.now()+15000;
   ssStats.request=ssSend('listening_stats',{from:ssStats.from,to:ssStats.to,order:ssStats.order,
     ascending:ssStats.ascending,offset:ssStats.offset,limit:ssStats.limit,merge_by_track:!!ssStats.mergeByTrack});
   ssStats.key=ssStatsFilterKey();
 }
 function ssStatsFilterKey(){
-  return [ssStats.from,ssStats.to,ssStats.order,ssStats.ascending,ssStats.offset,ssStats.mergeByTrack?1:0].join('|');
+  return [ssStats.from,ssStats.to,ssStats.order,ssStats.ascending,ssStats.offset,ssStats.limit,ssStats.mergeByTrack?1:0].join('|');
 }
 function ssStatsNormalizeOverview(raw){
   var o=raw&&typeof raw==='object'?raw:{};
@@ -99,7 +111,7 @@ function ssStatsNormalizeOverview(raw){
 }
 function ssStatsChanged(){
   ssStats.error='';ssStats.data=null;ssStats.dirty=true;ssStatsScroll=ssStatsScrollT=0;
-  ssStatsQuery();ssStatsRepaint();
+  ssStatsRepaint();ssStatsQuery();
 }
 function ssStatsTick(){
   if(!ssStatsActive()){ssStatsStop();return;}
@@ -114,7 +126,7 @@ function ssAcceptStats(done,state){
         if(ssStats.offset>=result.total&&ssStats.offset){ssStats.offset=0;ssStatsChanged();}
         else{
           if(result.overview)result.overview=ssStatsNormalizeOverview(result.overview);
-          ssStats.data=result;ssStats.error='';
+          ssStats.data=result;ssStats.dataRevision=ssStats.requestRevision;ssStats.error='';
         }
       }else ssStats.error=state.response&&state.response.message||'当前组件无法读取统计';
     }else if(ssStatsActive()&&ssStats.dirty){
@@ -122,7 +134,7 @@ function ssAcceptStats(done,state){
     }
   }
   if(!ssStatsActive())return;
-  var personal=state.personal||{},key=[personal.revision,personal.history_enabled,state.revision,state.enabled].join('|');
+  var key=ssStatsRevision(state);
   if(ssStats.revision!==null&&ssStats.revision!==key)ssStats.dirty=true;
   ssStats.revision=key;
 }

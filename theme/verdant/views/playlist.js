@@ -12,42 +12,48 @@ function drawPlaylist(gr,r){
     if(skelVisible('meta'+p.i)) drawViewSkeleton(gr,r);
     return;
   }
-  gr.FillGradRect(r.x,r.y,r.w,M.headH,90,ssLibraryHeaderColor(artHue(plChoice(p.i).single,p.name)),COL.base,1.0);
   var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rLg=typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s);
-  var list=ssLibraryTrackLayout(r,s),lx=list.x,rx=list.right,ay=r.y+16*s,art=M.artSz;
-  drawPlCover(gr,lx,ay,art,rMd,p.i,p.name);
-  var button=Math.max(32,Math.round(38*s)),barY=ay+art+Math.round(6*s),playSpace=0;
-  if(p.count>0){HB_PLAYLIST_PLAY=drawPlaylistPlay(gr,lx,barY,button,p.i);playSpace=button+Math.round(10*s);}
+  var list=ssLibraryTrackLayout(r,s),lx=list.x,rx=list.right;
+  var header=ssListHeader(r,list,p.count*Math.round(M.rowH*s),typeof firstRow==='number'?firstRow:0,s),art=header.art;
+  var cover=plChoice(p.i).single,coverRadius=ssDrawListBackdrop(gr,r,list,header,artHue(cover,p.name),s,cover);
+  drawPlCover(gr,lx,header.ay,art,coverRadius,p.i,p.name,header.source);
+  var button=header.button,barY=header.barY,playSpace=header.actionX-lx;
+  if(p.count>0){
+    HB_PLAYLIST_PLAY=ssDrawListActions(gr,header.actionX,barY,button,list.w-playSpace-Math.round(230*s),p.i,s);
+    playSpace=HB_PLAYLIST_PLAY.shuffle.x1-lx+Math.round(12*s);
+  }
   var addNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'添加文件夹',FONT.plSub,Math.round(30*s)))+Math.round(40*s):Math.round(136*s);
-  var addW=Math.round(Math.min(Math.max(Math.round(132*s),addNeed),list.w-art-48*s)),addH=Math.round(30*s),addX=Math.round(rx-addW),addY=Math.round(r.y+10*s),showAdd=canEditPl(p.i)&&addW>82*s;
+  var addH=Math.round(32*s),addW=Math.max(Math.round(132*s),addNeed);
+  var iconOnly=rx-header.tx-addW<156*s;
+  if(iconOnly)addW=addH;
+  var addX=Math.round(rx-addW),addY=Math.round(r.y+12*s),showAdd=canEditPl(p.i)&&addX-header.tx>=64*s;
   if(showAdd){
-    var addHot=hv(addX,addY,addX+addW,addY+addH),addIco=Math.round(14*s);
+    var addHot=hv(addX,addY,addX+addW,addY+addH),addIco=Math.round(16*s);
     ssFillContinuousRect(gr,addX,addY,addW,addH,rMd,rMd,addHot?COL.buttonHover:COL.elev);
     if(typeof strokeRound==='function')strokeRound(gr,addX,addY,addW,addH,rMd,1,addHot?COL.green:COL.line);
-    drawIcon(gr,'add',COL.green,addX+Math.round(10*s),addY,addIco,addH,addIco);
-    tL(gr,'添加文件夹',FONT.plSub,addHot?COL.text:COL.green,addX+Math.round(10*s)+addIco+Math.round(5*s),addY,Math.max(1,addW-addIco-Math.round(20*s)),addH);
+    drawIcon(gr,'add',COL.green,iconOnly?addX:addX+Math.round(10*s),addY,iconOnly?addW:addIco,addH,addIco);
+    if(!iconOnly)tL(gr,'添加文件夹',FONT.plSub,addHot?COL.text:COL.green,addX+Math.round(15*s)+addIco,addY,Math.max(1,addW-addIco-Math.round(20*s)),addH);
     HB_PLADD_FOLDER={x0:addX,y0:addY,x1:addX+addW,y1:addY+addH};
   }
   var sortLabel='排序：'+labelOf(PL_SORTS,plSort,'歌手');
   var sortNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,sortLabel,FONT.pl,button))+Math.round(48*s):Math.round(200*s);
   var sortDirW=Math.round(38*s),sortGap=Math.round(8*s),sortPillW=Math.max(1,Math.min(Math.max(Math.round(196*s),sortNeed),list.w-playSpace-sortDirW-sortGap));
   var sortX=rx-sortDirW-sortGap-sortPillW,sortY=barY;
-  var tx=lx+art+24*s,tw=Math.max(1,rx-tx-(showAdd?addW+10*s:0));
-  var text=ssHeaderBoxes(art,false,s);
-  tL(gr,'歌单',FONT.eyebrow,COL.text,tx,ay+text.eyeY,tw,text.eyeH);
-  tL(gr,p.name,FONT.title,COL.text,tx,ay+text.titleY,tw,text.titleH);
-  var meta0=getMeta(p.i);
-  tL(gr,p.count+' 首歌曲'+(meta0.totalSec>0?(' '+CH_DOT+' '+fmtDur(meta0.totalSec)):''),FONT.meta,SS_APPEARANCE==='dark'?COL.text:COL.text2,tx,ay+text.metaY,tw,text.metaH);
+  var tw=Math.max(1,rx-header.tx-(showAdd?addW+10*s:0)),meta0=getMeta(p.i);
+  var summary=p.count+' 首歌曲'+(meta0.totalSec>0?(' '+CH_DOT+' '+fmtDur(meta0.totalSec)):'');
+  ssDrawListHeading(gr,header,tw,'歌单',p.name,summary,s);
   HB_PLSORT=drawDropPill(gr,sortX,sortY,sortPillW,button,'排序：'+labelOf(PL_SORTS,plSort,'歌手'),plSortMenuOpen);
   drawSortDirBtn(gr,sortX+sortPillW+sortGap,sortY,sortDirW,button);
 
   // track list
-  var listTop=r.y+M.headH+Math.round(8*s);
-  var playW=list.playW,durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
-  var numX=lx+playW+Math.round(4*s),numW=ssTrackNumberWidth(s,p.count);
-  var coverX=numX+numW+cgap,cs=Math.round(40*s),titleX=coverX+cs+cgap,titleW=moreX-cgap-titleX;
+  var listTop=r.y+header.height+Math.round(8*s);
+  var durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
+  var numX=lx,numW=Math.max(list.playW,ssTrackNumberWidth(s,p.count));
+  var coverX=numX+numW+cgap,cs=Math.round(Math.min(40,M.rowH-10)*s),titleX=coverX+cs+cgap;
+  var columns=ssListColumns(list,titleX,s);
+  var colW=columns.albumW,colX=columns.albumX,titleW=columns.titleW;
   var rowsTop=listTop+Math.round(34*s), rh=Math.round(M.rowH*s), cropY=r.y+r.h, viewH=cropY-rowsTop;
-  var contentH=p.count*rh, maxPx=Math.max(0,contentH-viewH);   // firstRow is a PIXEL offset
+  var contentH=p.count*rh, maxPx=header.max;   // firstRow is a PIXEL offset
   if(viewH<1)return;
   PL_MAXPX=maxPx;
   firstRow=clampPx(firstRow,maxPx); firstRowT=clampPx(firstRowT,maxPx);
@@ -56,37 +62,43 @@ function drawPlaylist(gr,r){
   var order=getPlOrder(p.i);   // display position -> native item index
   warmOnce('pl'+p.i,items);
   var parentGr=gr,layer=ssBeginViewport('main-list',gr,r.x,rowsTop,r.w,Math.max(1,viewH));gr=layer.gr;
-  for(var d=Math.floor(firstRow/rh); d<p.count; d++){
-    var ry=rowsTop+d*rh-Math.round(firstRow); if(ry>=cropY) break;
+  var drawScroll=Math.round(firstRow)-header.folded;
+  for(var d=Math.floor(drawScroll/rh); d<p.count; d++){
+    var ry=rowsTop+d*rh-drawScroll; if(ry>=cropY) break;
     var j=order[d]; var h=items[j]; if(!h){ continue; }
     var isPlaying=(loc && loc.IsValid && loc.PlaylistIndex===p.i && loc.PlaylistItemIndex===j)
                   || (shufHere && sameHandle(h,NP));   // playing from this playlist's hidden shuffle copy
     var y0=Math.max(ry,rowsTop),y1=Math.min(ry+rh,cropY),moreY=ry+Math.round((rh-moreW)/2);
     isPlaying=isPlaying&&!ssMeterCell;
-    var isHover=ssRowHover(list.rowLeft,y0,list.personalRight,y1);
+    var striped=d%2===1;
     ssDrawCachedRow(gr,'pl:'+p.i+':'+j+':'+d+(isPlaying?':playing':''),r.x,ry,r.w,rh,function(gr){
-      ssDrawLibraryRowSurface(gr,list,ry,rh,isHover,d%2===1);
-      ssDrawTrackLead(gr,lx,ry,playW,rh,false);
-      if(!isPlaying)tR(gr,String(d+1),FONT.rowNum,COL.text2,numX,ry,numW,rh);
+      ssListRowSurface(gr,list,ry,rh,isPlaying,s,striped);
+      if(!isPlaying)tR(gr,String(d+1),FONT.rowNum,COL.text3,numX,ry,numW,rh);
       var alb=meta.album[j],key=meta.artkey[j],previous=order[d-1],artist=meta.artist[j];
       var repeated=alb&&key&&items[previous]&&alb===meta.album[previous]&&key===meta.artkey[previous];
-      drawCover(gr,coverX,ry+(rh-cs)/2,cs,rSm,h,alb||String(j),key);
-      var detail=alb&&alb!==meta.title[j]&&(!repeated||!artist)?[artist,alb].filter(Boolean).join(' '+CH_DOT+' '):artist;
-      ssDrawTrackLabels(gr,meta.title[j],detail,isPlaying?COL.green:COL.text,titleX,ry,titleW,rh,s);
-      drawIcon(gr,'more',isHover?COL.text:COL.text2,moreX,moreY,moreW,moreW,Math.round(17*s));
-      tR(gr,meta.len[j],FONT.rowCell,COL.text2,rx-durW,ry,durW,rh);
+      drawCover(gr,coverX,ry+Math.round((rh-cs)/2),cs,Math.round(6*s),h,alb||String(j),key);
+      var detail=!colW&&alb&&alb!==meta.title[j]&&(!repeated||!artist)?[artist,alb].filter(Boolean).join(' '+CH_DOT+' '):artist;
+      ssListLabels(gr,isPlaying||striped,function(gr){
+        var separate=columns&&columns.artistW;
+        ssDrawTrackLabels(gr,meta.title[j],separate?'':detail,isPlaying?(COL.accentText||COL.green):COL.text,titleX,ry,titleW,rh,s);
+        if(separate)tL(gr,artist,FONT.rowCell,COL.text2,columns.artistX,ry,columns.artistW,rh);
+        if(colW)tL(gr,alb,FONT.rowCell,COL.text2,colX,ry,colW,rh);
+        tR(gr,meta.len[j],FONT.rowCell,COL.text2,rx-durW,ry,durW,rh);
+      });
     });
-    HB_TR.push({x0:list.rowLeft,y0:y0,x1:list.personalRight,y1:y1,rowY:ry,rowH:rh,pl:p.i,item:j,displayIndex:d,pgx0:lx,pgx1:lx+playW,playOnHover:true,playVisible:true,playId:ssTrackID(h),more:{x0:moreX,y0:moreY,x1:moreX+moreW,y1:moreY+moreW},favoriteX:rx+Math.round(4*s)});
+    HB_TR.push({rowBase:striped&&!isPlaying?COL.listStripe:COL.base,x0:list.rowLeft,y0:y0,x1:list.personalRight,y1:y1,rowY:ry,rowH:rh,pl:p.i,item:j,displayIndex:d,pgx0:lx,pgx1:lx+numW,playOnHover:true,playVisible:false,playId:ssTrackID(h),more:{x0:moreX,y0:moreY,x1:moreX+moreW,y1:moreY+moreW},favoriteX:rx+Math.round(4*s)});
     if(isPlaying)ssMeterCell={row:HB_TR[HB_TR.length-1],x:numX,w:numW,scale:s};
   }
   layer.finish();gr=parentGr;
   if(p.count===0){ drawPlEmpty(gr,r,rowsTop-rh,cropY); drawSortMenu(gr); return; }   // no column headings over a void
-  var headH=Math.round(20*s),clockW=Math.round(16*s),ruleY=listTop+Math.round(26*s);
+  var headH=Math.round(20*s),ruleY=listTop+Math.round(26*s);
   tR(gr,'#',FONT.head,COL.text2,numX,listTop,numW,headH);
   tL(gr,'歌曲',FONT.head,COL.text2,titleX,listTop,titleW,headH);
-  drawIcon(gr,'clock',COL.text2,rx-clockW,listTop,clockW,headH,Math.round(15*s));
+  if(columns&&columns.artistW)tL(gr,'歌手',FONT.head,COL.text2,columns.artistX,listTop,columns.artistW,headH);
+  if(colW)tL(gr,'专辑',FONT.head,COL.text2,colX,listTop,colW,headH);
+  tR(gr,'时长',FONT.head,COL.text2,rx-durW,listTop,durW,headH);
   gr.DrawLine(lx,ruleY,rx,ruleY,1,COL.line);
-  drawScrollbar(gr,r.x+r.w-10,rowsTop,viewH,firstRow,maxPx,viewH,contentH,[r.x,r.y,r.x+r.w,cropY]);
+  drawScrollbar(gr,r.x+r.w-10,rowsTop+header.folded,header.viewport,firstRow,maxPx,header.viewport,contentH,[r.x,r.y,r.x+r.w,cropY]);
   // the empty-state zone isn't on screen here, so outline the list itself as the target
   if(plDropHover){
     var iy=rowsTop-rh, ih=cropY-iy, ix=lx-12, iw=rx-lx+24, ir=Math.min(rLg,iw/2,ih/2);

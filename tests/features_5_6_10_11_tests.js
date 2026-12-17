@@ -247,14 +247,41 @@ for (const surface of ['settings', 'fullscreen', 'modal']) {
         host.reply(restore, { ok: true, mini_player: { enabled: false, always_on_top: false } });
         if (surface === 'settings') host.expectText(/^设置$/);
         if (surface === 'modal') host.expectText(/^随机偏好$/);
-        if (surface === 'fullscreen') host.expectText(/^退出全屏$/);
+        if (surface === 'fullscreen') {
+            host.paint();
+            const exit = host.context.HB_CTRL.find(b => b.act === 'fullscreen');
+            assert.ok(exit && exit.x0 >= 0 && exit.y0 >= 0 && exit.x1 < 1360 / 2 && exit.y1 < 880 / 2);
+            host.move((exit.x0 + exit.x1) / 2, (exit.y0 + exit.y1) / 2);
+            host.expectText(/^退出全屏$/);
+        }
         host.key(27);
-        host.expectText(/^唱片室$/);
+        host.expectText(/^首页$/);
         assert.equal(host.context.ssMiniPlayerActive(), false);
         assert.equal(host.context.ssState.mini_player.always_on_top, false);
         assert.equal(host.writes.filter(r => r.op === 'mini_player').length, 2);
     });
 }
+
+test('fullscreen exit, idle wake and view controls survive both appearance modes', () => {
+    for (const appearance of ['dark', 'light']) {
+        const host = createHost({ track, playing: true });
+        const c = host.context;
+        c.SS_APPEARANCE = appearance;
+        c.COL = c.ssPalette(appearance);
+        host.clickHit('HB_CTRL', /^fullscreen$/);
+        host.clickHit('HB_FS', /^fs-default$/);
+        assert.equal(c.fsView, 'default');
+        host.clickHit('HB_FS', /^fs-lyrics$/);
+        assert.equal(c.fsView, 'lyrics');
+        host.advance(3400);
+        host.paint();
+        assert.equal(c.HB_CTRL.length, 0);
+        host.move(42, 30);
+        host.expectText(/^退出全屏$/);
+        host.clickHit('HB_CTRL', /^fullscreen$/);
+        assert.equal(c.fsMode, false);
+    }
+});
 
 test('native preference opening restores a pinned mini at 200% DPI', () => {
     const host = createHost({ dpi: 192, width: 1900, height: 1080, state: {
@@ -269,7 +296,7 @@ test('native preference opening restores a pinned mini at 200% DPI', () => {
     host.reply(restore, { ok: true, mini_player: { enabled: false, always_on_top: false } });
     host.expectText(/^随机偏好$/);
     host.key(27);
-    host.expectText(/^唱片室$/);
+    host.expectText(/^首页$/);
     assert.equal(host.context.W, 1900);
     assert.equal(host.context.H, 1080);
     assert.equal(host.context.ssState.mini_player.always_on_top, false);
@@ -317,7 +344,9 @@ test('the details editor owns a double-click over a playable row until it closes
     host.openTrackInfo();
     host.clickText(/^编辑信息$/);
     host.paint();
-    const field = c.HB_TRACK_INFO.find(b => b.act === 'field' && b.index === 1);
+    const field = c.HB_TRACK_INFO.find(b => b.act === 'field' &&
+        c.hit(c.HB_TR, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2));
+    assert.ok(field, 'a visible editor field overlaps the list below the responsive cover');
     const x = (field.x0 + field.x1) / 2, y = (field.y0 + field.y1) / 2;
     const row = c.hit(c.HB_TR, x, y);
     assert.ok(row, 'editor must cover a live playlist row');
@@ -665,7 +694,7 @@ const lyricsDefaults = {
     font_size: 28, color_preset: 'apple_blue', offset_ms: 0
 };
 const lyricsColors = [
-    ['apple_blue', /蓝/], ['apple_white', /白/], ['gold', /金/], ['mint', /绿/], ['netease_red', /红/]
+    ['apple_blue', /清透蓝/], ['apple_white', /简约白/], ['cover', /跟随封面/], ['gold', /金/], ['mint', /绿/], ['netease_red', /红/]
 ];
 const lyricsModes = [['bilingual', /双语/], ['double', /双行/], ['single', /单行/]];
 
@@ -683,6 +712,26 @@ function lyricsPatch(host, action, expected) {
     delete config.reset_position;
     host.reply({ op, id }, { ok: true, desktop_lyrics: config }, { desktop_lyrics: config });
 }
+
+test('desktop lyrics can save the ESLyric search preference while the desktop window is disabled', () => {
+    const host = lyricsHost(); // Legacy v1 snapshot omits auto_search_eslyric.
+    const c = host.context;
+    section(host, /^桌面歌词$/);
+    host.expectLine(/用 ESLyric 自动补词/);
+    assert.equal(c.ssSettingsLiveToggleVal('sw-dly-auto-search'), false);
+    const target = c.ssKeyboardTargets().find(item => item.id === 'settings:toggle-dly-auto-search');
+    assert.ok(target, 'the switch is available with desktop lyrics disabled');
+    c.ssKeyboardFocus = target.id;
+    lyricsPatch(host, () => host.key(13), { auto_search_eslyric: true });
+    assert.equal(c.ssSettingsLiveToggleVal('sw-dly-auto-search'), true);
+    lyricsPatch(host, () => host.clickHit('HB_SETTINGS', /^toggle-dly-auto-search$/), { auto_search_eslyric: false });
+    assert.equal(c.ssSettingsLiveToggleVal('sw-dly-auto-search'), false);
+    assert.equal(c.ssState.desktop_lyrics.enabled, false);
+    host.resize(920, 580);
+    host.scroll(-20);
+    host.advance(650);
+    lyricsPatch(host, () => host.clickHit('HB_SETTINGS', /^dly-reset-position$/), { reset_position: true });
+});
 
 test('desktop lyrics settings apply the switches, all modes and colors, bounded steps and position reset', () => {
     const host = lyricsHost();
@@ -703,7 +752,7 @@ test('desktop lyrics settings apply the switches, all modes and colors, bounded 
     for (const [color] of [...lyricsColors.slice(1), lyricsColors[0]])
         click('dly-color-' + color, { color_preset: color });
     for (const [field, stem, step, max, min] of [
-        ['font_size', 'font', 2, 56, 18], ['offset_ms', 'offset', 500, 10000, -10000]
+        ['font_size', 'font', 2, 56, 18], ['offset_ms', 'offset', 100, 10000, -10000]
     ]) {
         for (const [initial, direction, result] of [
             [lyricsDefaults[field], 'up', lyricsDefaults[field] + step],
@@ -772,6 +821,13 @@ test('desktop lyrics snapshots and replies repaint footer and settings without w
     const playback = { ...updated, visible: true, current_line: '新的一行' };
     damage(() => c.ssAcceptState({ ...c.ssState, desktop_lyrics: playback }), []);
     assert.equal(c.ssState.desktop_lyrics.current_line, '新的一行');
+    host.clickText(/^桌面歌词$/);
+    const auto = { ...playback, auto_search_eslyric: true };
+    c.ssSend('desktop_lyrics', { auto_search_eslyric: true });
+    damage(() => host.reply(host.request('desktop_lyrics', host.writes.length - 1),
+        { ok: true, desktop_lyrics: auto }, { desktop_lyrics: undefined }), ['ssSettingsRepaint', 'repaintMain']);
+    damage(() => c.ssAcceptState({ ...c.ssState, desktop_lyrics: undefined }), []);
+    assert.equal(c.ssState.desktop_lyrics.auto_search_eslyric, true);
 });
 
 test('a queued desktop lyrics reply cannot replace the current native snapshot', () => {

@@ -550,7 +550,7 @@ function ssDrawTrackInfoEdit(gr,info){
   var pFill=COL.accentFill||COL.green,pHover=COL.accentFillHover||COL.greenHover,pFg=COL.onAccentFill||COL.onAccent;
   var saveFill=saveDisabled?(COL.accentMuted||COL.button):(saveHot?pHover:pFill);
   ssFillContinuousRect(gr,saveX,lay.by,btnW,lay.bh,rMd,rMd,saveFill);
-  tC(gr,info.saving?'保存中…':'保存',FONT.pl,saveDisabled?disInk:pFg,saveX,lay.by,btnW,lay.bh);
+  tC(gr,info.saving?'保存中…':'保存',FONT.action||FONT.pl,saveDisabled?disInk:pFg,saveX,lay.by,btnW,lay.bh);
   HB_TRACK_INFO.push({x0:saveX,y0:lay.by,x1:saveX+btnW,y1:lay.by+lay.bh,act:'save'});
 }
 function drawTrackInfo(gr){
@@ -653,7 +653,7 @@ function drawTrackInfo(gr){
   var closeHot=hv(closeX,by,closeX+closeW,by+bh);
   var cFill=COL.accentFill||COL.green,cHover=COL.accentFillHover||COL.greenHover,cFg=COL.onAccentFill||COL.onAccent;
   ssFillContinuousRect(gr,closeX,by,closeW,bh,rMd,rMd,closeHot?cHover:cFill);
-  tC(gr,'完成',FONT.pl,cFg,closeX,by,closeW,bh);
+  tC(gr,'完成',FONT.action||FONT.pl,cFg,closeX,by,closeW,bh);
   HB_TRACK_INFO.push({x0:closeX,y0:by,x1:closeX+closeW,y1:by+bh,act:'close'});
 
   var editX=closeX-gap-editW;

@@ -256,9 +256,9 @@ function setSongsGroup(g){
   sgMenuOpen=false; repaintAll();
 }
 function playSongsRow(ti){
-  if(!songsTracks) return;
+  if(!songsTracks||ti<0||ti>=songsTracks.length) return;
   var hs=[]; for(var i=0;i<songsTracks.length;i++) hs.push(songsTracks[i].h);
-  playHandleList(hs,ti);
+  playHandleList(hs,ti,LIBRARY_ROUTE);
 }
 
 var plCacheMap={}, plMetaMap={};

@@ -1,4 +1,4 @@
-﻿/* Desktop home: playback entry, quick playlists and an album selection. */
+﻿/* Desktop home: local recommendation and a compact, responsive album shelf. */
 var HB_HOME_CONTINUE=null,HB_HOME_ALBUMS=null,ssHomeFocus='';
 var ssHomeAlbumSource=null,ssHomeAlbums=[];
 var SS_HOME_ALBUM_LIMIT=9;
@@ -102,70 +102,116 @@ function ssHomeKey(key){
 function ssHomeFocusRing(gr,box,radius){
   if(ssHomeFocus===box.focus)ssStrokeContinuousRect(gr,box.x0-2,box.y0-2,box.x1-box.x0+4,box.y1-box.y0+4,radius,radius,1,COL.green);
 }
+// Keep the first history page independent of the user's position in the History view.
+// Only keep album keys, and ignore replies for replaced sessions and older revisions.
+var ssHomeHistoryKey='',ssHomeHistoryAlbums=[];
+function ssHomeRecent(catalog){
+  var p=typeof ssState!=='undefined'&&ssState&&ssState.personal;
+  if(!p||!p.enabled||!p.history_enabled||!(p.history_count>=5)||catalog.albums.length<5||!catalog.byKey||typeof ssSend!=='function'){
+    ssHomeHistoryKey='';ssHomeHistoryAlbums=[];return [];
+  }
+  var key=ssState.pid+':'+p.revision;
+  if(ssHomeHistoryKey!==key){
+    ssHomeHistoryKey=key;ssHomeHistoryAlbums=[];
+    ssSend('personal_list',{kind:'history',offset:0,limit:50},function(reply){
+      var page=reply&&reply.personal;
+      if(ssHomeHistoryKey!==key||!page||page.kind!=='history'||page.revision!==p.revision)return;
+      var ids=new Set();
+      for(var row of page.items||[]){
+        if(row.album&&row.artist)ids.add(JSON.stringify([row.artist.trim().toLowerCase(),row.album.trim().toLowerCase()]));
+      }
+      ssHomeHistoryAlbums=Array.from(ids);
+      if(typeof view!=='undefined'&&view==='home'&&typeof repaintMain==='function')repaintMain();
+    });
+  }
+  var recent=[];
+  for(var id of ssHomeHistoryAlbums){
+    var album=catalog.byKey.get(id);
+    if(album&&album.named!==false)recent.push(album);
+    if(recent.length===5)break;
+  }
+  return recent;
+}
 function ssDrawHomePrimary(gr,x,y,w,h,album){
-  if(album)HB_HOME_CONTINUE=ssDrawAlbumPlayAction(gr,x,y,w,h,'播放专辑',FONT.pl,true);
-  else HB_HOME_CONTINUE=ssDrawLabeledAction(gr,x,y,w,h,'浏览音乐库','search','browse');
+  if(album){
+    var s=ssDensity,hot=hv(x,y,x+w,y+h),icon=Math.round(16*s),gap=Math.round(7*s);
+    var ink=COL.onAccentFill,face=FONT.action||FONT.pl,tw=Math.ceil(ssMeasureText(gr,'播放',face,h));
+    var label=tw+gap+icon+Math.round(10*s)<=w,left=x+Math.round((w-icon-(label?tw+gap:0))/2);
+    ssFillCapsule(gr,x,y,w,h,hot?COL.accentFillHover:COL.accentFill);
+    drawIcon(gr,'play',ink,left,y,icon,h,icon);
+    if(label)tC(gr,'播放',face,ink,left+icon+gap-4,y,tw+8,h);
+    HB_HOME_CONTINUE={x0:x,y0:y,x1:x+w,y1:y+h,act:'featured'};
+  }else HB_HOME_CONTINUE=ssDrawLabeledAction(gr,x,y,w,h,'浏览音乐库','search','browse');
   HB_HOME_CONTINUE.focus='primary';HB_HOME_CONTINUE.album=album;
-  ssHomeFocusRing(gr,HB_HOME_CONTINUE,typeof ssRad==='function'?ssRad('md'):8);
+  ssHomeFocusRing(gr,HB_HOME_CONTINUE,album?h/2:8);
+}
+function ssDrawHomeBanner(gr,x,y,w,h,album,s){
+  var rad=Math.min(Math.floor(w/2),Math.floor(h/2),typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s));
+  var art=typeof getArt==='function'?getArt(album.handle):null;
+  var tint=COL.accentMuted,base=typeof blend==='function'?blend(COL.base,tint,.62):tint;
+  gr.FillGradRect(x,y,w,h,0,base,tint);
+  if(art&&art.Width>0&&art.Height>0){
+    // Trim printed edges and centre the visible detail. Draw the original cache entry directly,
+    // avoiding a banner-sized copy (and mask) for every pixel of a resize gesture.
+    var dw=Math.round(w*.66),dx=x+w-dw,k=Math.min(art.Width*.91/dw,art.Height/h);
+    var sw=Math.max(1,Math.round(dw*k)),sh=Math.max(1,Math.round(h*k));
+    var filter=typeof gr.SetInterpolationMode==='function';
+    if(filter)gr.SetInterpolationMode(3);
+    try{gr.DrawImage(art,dx,y,dw,h,Math.floor((art.Width-sw)/2),Math.floor((art.Height-sh)*.49),sw,sh,0,255);}
+    finally{if(filter)gr.SetInterpolationMode(5);}
+    gr.FillGradRect(x,y,w-dw+2,h,0,base,tint);
+    gr.FillGradRect(dx+1,y,Math.ceil(dw*.53),h,0,tint,ssAlpha(tint,0));
+  }
+  // Mask only the four small outside corners against the flat page background.
+  var path=ssContinuousRectPoints(x,y,w,h,rad,rad),n=path.length/4;
+  for(var i=0;i<4;i++){
+    var corner=path.slice(i*n,(i+1)*n);
+    corner.push(i<2?x+w:x,i===1||i===2?y+h:y);
+    gr.FillPolygon(COL.base,0,corner);
+  }
+  var pad=Math.min(Math.round(42*s),Math.max(Math.round(14*s),Math.round(w*.039)));
+  var tx=x+pad,tw=Math.max(1,Math.round(w*.46)-pad),compact=h<184*s||w<500*s;
+  var labelH=Math.round(22*s),titleH=Math.round((compact?32:46)*s),subH=Math.round(24*s);
+  var buttonH=Math.round((compact?36:40)*s),gap=Math.round((compact?8:14)*s);
+  var ty=y+Math.round((h-labelH-titleH-subH-buttonH-gap)/2);
+  tL(gr,'今日推荐',FONT.meta,COL.text2,tx,ty,tw,labelH);ty+=labelH;
+  tL(gr,album.album,compact?FONT.sect2:FONT.title,COL.text,tx,ty,tw,titleH);ty+=titleH;
+  tL(gr,ssArtistName(album.artist),FONT.meta,COL.text2,tx,ty,tw,subH);ty+=subH+gap;
+  ssDrawHomePrimary(gr,tx,ty,Math.min(tw,Math.round(106*s)),buttonH,album);
 }
 function drawHome(gr,r){
   HB_CARD=[];HB_HOME_CONTINUE=HB_HOME_ALBUMS=null;SB=SBH=null;
   HOME_MAXROW=HOME_PLMAX=0;HOME_SHELF_Y0=HOME_SHELF_Y1=-1;
-  var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),bottom=r.y+r.h,content=ssLibraryReadingRect(r),x=content.x,w=content.w,right=x+w;
-  var bh=Math.round(38*s),bw=Math.min(w,Math.round(134*s));
-  var selection=ssHomeAlbumSelection(getAlbumCatalog().albums),hasAlbums=selection.length>0,playingRelease=ssHomePlayingRelease();
-  var featured=r.h>=Math.round(245*s)?selection[0]:null,hero=!!featured;
-  selection=selection.filter(function(album){return album!==featured&&(!playingRelease||ssHomeReleaseKey(album.album)!==playingRelease);});
-  var showTitle=r.h>=Math.round(55*s);
-  var normalWidth=typeof W==='number'?W-ssDefaultNavWidth(W)-3*M.gap-2*M.cpad:w;
-  var wide=normalWidth>=Math.round(1100*s),gap=Math.round(24*s),heroGap=Math.round(36*s);
-  var naturalCover=wide?Math.min(Math.round(420*s),Math.round(normalWidth*.29)):
-    Math.round((normalWidth>=970*s?330:normalWidth>=730*s?270:normalWidth>=575*s?204:238)*s);
-  var cover=Math.min(naturalCover,Math.max(1,r.h-Math.round(208*s)));
-  var tile=wide?Math.min(Math.round(280*s),Math.max(Math.round(157*s),
-    Math.floor((normalWidth-cover-heroGap-3*gap)/4))):Math.round(157*s);
-  var split=hero&&selection.length>0&&w>=Math.max(Math.round(575*s),cover+heroGap+tile)&&r.h>=Math.round(400*s);
-  var ty=r.y+Math.round(12*s),titleH=Math.round(43*s),headingH=Math.round(26*s);
-  var artY=r.y+Math.round(64*s),shelfX=x,shelfW=w;
-  gr.FillSolidRect(r.x,r.y,r.w,r.h,COL.base);
-  if(showTitle)tL(gr,'唱片室',FONT.title,COL.text,x,ty,Math.max(1,w-(hero?0:bw+16)),titleH);
-  var homeDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
-  if(split){
-    artY+=Math.min(Math.round(38*s),Math.max(0,Math.round((r.h-590*s)*.24)));
-    var coverY=artY+Math.round(34*s),metaY=coverY+cover+Math.round(12*s);
-    shelfX=x+cover+heroGap;shelfW=right-shelfX;
-    tL(gr,'唱片推荐',FONT.sect,COL.text,x,artY,cover,headingH);
-    drawRounded(gr,x,coverY,cover,rMd,featured.handle,featured.album);
-    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
-      strokeRound(gr,x,coverY,cover,cover,rMd,1,ssInk(homeDark?28:16));
-    tL(gr,featured.album,FONT.sect2,COL.text,x,metaY,cover,Math.round(34*s));
-    tL(gr,ssArtistName(featured.artist),FONT.meta,COL.text2,x,metaY+Math.round(36*s),cover,Math.round(23*s));
-    ssDrawHomePrimary(gr,x,metaY+Math.round(66*s),cover,Math.max(40,Math.round(42*s)),featured);
-  }else if(hero){
-    var y=artY+Math.round(5*s),art=Math.max(1,Math.min(cover,w-Math.round(122*s)));
-    var tx=x+art+Math.round(32*s),tw=Math.max(1,right-tx);
-    var labelY=y+Math.max(0,Math.round((art-116*s)/2));
-    drawRounded(gr,x,y,art,rMd,featured.handle,featured.album);
-    if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function')
-      strokeRound(gr,x,y,art,art,rMd,1,ssInk(homeDark?28:16));
-    tL(gr,'唱片推荐',FONT.eyebrow,COL.text2,tx,labelY,tw,Math.round(20*s));
-    tL(gr,featured.album,FONT.title,COL.text,tx,labelY+Math.round(22*s),tw,Math.round(42*s));
-    tL(gr,ssArtistName(featured.artist),FONT.meta,COL.text2,tx,labelY+Math.round(64*s),tw,Math.round(20*s));
-    var buttonH=Math.max(40,Math.round(42*s));
-    ssDrawHomePrimary(gr,tx,labelY+Math.round(88*s),tw,buttonH,featured);
-    artY=y+Math.max(art,Math.round(88*s)+buttonH)+Math.round(25*s);
-  }else if(ty+bh<=bottom){
-    ssDrawHomePrimary(gr,showTitle?right-bw:x,ty,bw,bh,null);
-  }
-
-  var grid=ssAlbumGrid(shelfW,s,tile/s),size=grid.size,cols=Math.min(split?(wide?4:3):6,grid.cols);
-  var albums=selection.slice(0,Math.min(split?cols*2:6,8));
-  var moving=typeof ssResizeAnimating==='function'&&ssResizeAnimating();
-  var visibleCols=Math.max(1,Math.min(cols,albums.length));
-  var shelfEnd=shelfX+visibleCols*size+(visibleCols-1)*gap;
-  var top=artY+Math.round(34*s),viewportH=bottom-top;
-  if(viewportH<1)return;
+  var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),bottom=r.y+r.h;
+  var content=ssLibraryReadingRect(r),x=content.x,w=content.w,right=x+w;
+  var bh=Math.round(38*s),bw=Math.min(w,Math.round(134*s)),titleH=Math.round(43*s),ty=r.y+Math.round(9*s);
+  var catalog=getAlbumCatalog(),selection=ssHomeAlbumSelection(catalog.albums),hasAlbums=selection.length>0;
+  var featured=r.h>=Math.round(285*s)&&w>=Math.round(180*s)?selection[0]:null;
+  var recent=hasAlbums?ssHomeRecent(catalog):[],useRecent=recent.length===5,playingRelease=ssHomePlayingRelease();
+  var albums=useRecent?recent:selection.filter(function(album){
+    return album!==featured&&(!playingRelease||ssHomeReleaseKey(album.album)!==playingRelease);
+  }).slice(0,5);
+  var gap=Math.max(Math.round(14*s),Math.min(Math.round(30*s),Math.round(w*.025)));
+  var cols=Math.max(1,Math.min(5,Math.floor((w+gap)/(122*s+gap))));
+  var size=Math.max(1,Math.floor((w-gap*(cols-1))/cols)),shelfX=x,shelfW=w;
   var cardH=size+ssAlbumLabelHeight(s,1),rowStep=cardH+Math.round(18*s);
+  var headingH=Math.round(30*s),artY=r.y+Math.round(60*s);
+  gr.FillSolidRect(r.x,r.y,r.w,r.h,COL.base);
+  if(ty+titleH<=bottom&&(featured||w>=bw+70*s))tL(gr,'首页',FONT.title,COL.text,x,ty,featured?w:w-bw-10,titleH);
+  if(featured){
+    var inset=Math.min(Math.round(10*s),Math.floor((r.w-w)/2));
+    var space=Math.max(Math.round(14*s),Math.min(Math.round(26*s),Math.round(r.h*.034)));
+    var available=bottom-artY-space-headingH-Math.round(26*s)-cardH;
+    var bannerH=Math.max(Math.round(144*s),Math.min(available,Math.round(w*.25),Math.round(r.h*.43)));
+    ssDrawHomeBanner(gr,x-inset,artY,w+2*inset,bannerH,featured,s);
+    artY+=bannerH+space;
+  }else if(ty+bh<=bottom){
+    ssDrawHomePrimary(gr,right-bw,ty,bw,bh,null);
+  }
+  var moving=typeof ssResizeAnimating==='function'&&ssResizeAnimating();
+  var shelfEnd=right;
+  var top=artY+headingH+Math.round(12*s),viewportH=bottom-top;
+  if(viewportH<1)return;
   var contentH=albums.length?Math.ceil(albums.length/cols)*rowStep-Math.round(18*s):Math.round(34*s);
   var maxPx=Math.max(0,contentH-viewportH);
   HOME_MAXROW=maxPx;homeScroll=clampPx(homeScroll,maxPx);homeScrollT=clampPx(homeScrollT,maxPx);
@@ -173,16 +219,11 @@ function drawHome(gr,r){
   var cardsGr=layer?layer.gr:gr;
   var leftEdge=false,rightEdge=false,topEdge=false,bottomEdge=false;
   try{
-    var count=moving?Math.min(8,selection.length):albums.length;
+    var count=albums.length;
     for(var i=moving?0:Math.floor(offset/rowStep)*cols;i<count;i++){
-      var album=selection[i],key='album:'+album.id;
-      var ax=shelfX+(i%cols)*(size+gap),ay=top+Math.floor(i/cols)*rowStep-offset;
+      var album=albums[i],key='album:'+album.id;
+      var ax=shelfX+(cols===1?0:Math.round((i%cols)*(w-size)/(cols-1))),ay=top+Math.floor(i/cols)*rowStep-offset;
       if(moving){
-        if(i>=albums.length){
-          var previous=ssResizeFlow.points[key];
-          if(!previous)continue;
-          ax=right;ay=previous.y;
-        }
         var pos=ssResizePosition(key,ax,ay);
         ax=pos.x;ay=pos.y;
       }
@@ -201,7 +242,7 @@ function drawHome(gr,r){
   }
 
   var linkW=hasAlbums?Math.min(Math.round(98*s),Math.floor(shelfW/2)):0;
-  if(albums.length)tL(gr,'专辑选览',FONT.sect,COL.text,shelfX,artY,shelfW-linkW,headingH);
+  if(albums.length)tL(gr,useRecent?'最近播放':'专辑选览',FONT.sect2,COL.text,shelfX,artY,shelfW-linkW,headingH);
   if(linkW){
     var linkX=shelfEnd-linkW,linkY=artY;
     if(moving){

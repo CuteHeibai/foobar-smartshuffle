@@ -276,7 +276,7 @@ test('narrow playback bar recovers title width from personal actions and restore
   const gr={FillSolidRect(){}};c.drawBar(gr);assert.ok(widths[0]>=100);assert.equal(c.HB_CTRL.length,0);
   for(const scale of [1,1.25,1.5,2]){
     c.ssDensity=scale;
-    const threshold=Math.round(16*scale)+Math.round(64*scale)+230*scale;
+    const threshold=Math.round(16*scale)+Math.round(70*scale)+230*scale;
     for(const offset of [-1,0,1,50]){
       c.R.barInfoW=threshold+offset;c.drawBar(gr);
       assert.deepEqual(Array.from(c.HB_CTRL,b=>b.act),offset<0?[]:['favorite','later']);

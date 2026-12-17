@@ -29,7 +29,7 @@ function ssDrawPersonalRowActions(gr){
     var size=28*ssDensity,y=(row.rowY===undefined?row.y0:row.rowY)+((row.actionH||row.rowH||row.y1-row.y0)-size)/2;
     if(y<row.y0||y+size>row.y1)continue;
     var action={x0:row.favoriteX,y0:y,x1:row.favoriteX+size,y1:y+size,kind:'favorites',track_id:id,active:ssPersonalFlag(id).favorite};
-    ssDrawPersonalHeart(gr,row.favoriteX,y,size,action.active);
+    if(action.active||!row.playOnHover||row.playVisible)ssDrawPersonalHeart(gr,row.favoriteX,y,size,action.active);
     row.favoriteAction=action;HB_PERSONAL_ACTIONS.push(action);
   }
   ssPersonalVisible(ids,prefetch?prefetch.ids:[]);
@@ -282,7 +282,7 @@ function drawSmartCollections(gr,r){
   var countLabel=tracks.length+' 首';
   var headingW=ssSmartMeasure(gr,heading,FONT.sect2)+Math.round(4*s);
   var countPillW=ssSmartMeasure(gr,countLabel,FONT.plSub)+Math.round(18*s),countPillH=Math.round(22*s);
-  var pBtnW=Math.max(Math.round(96*s),ssSmartMeasure(gr,'一键播放',FONT.plSub)+Math.round(42*s));
+  var pBtnW=Math.max(Math.round(96*s),ssSmartMeasure(gr,'一键播放',FONT.action||FONT.plSub)+Math.round(42*s));
   var qBtnW=Math.max(Math.round(112*s),ssSmartMeasure(gr,'全部加入队列',FONT.plSub)+Math.round(42*s));
   var actGap=Math.round(8*s),btnH=Math.round(30*s);
   var isMood=sc.selected==='mood';
@@ -333,7 +333,7 @@ function drawSmartCollections(gr,r){
   ssFillContinuousRect(gr,pBtnX,btnY,pBtnW,btnH,rMd,rMd,hasTracks?(pAllHot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green)):COL.seekbg);
   var pFg=hasTracks?(COL.onAccentFill||COL.onAccent):(COL.onDisabled||COL.text3);
   drawIcon(gr,'play',pFg,pBtnX+Math.round(10*s),btnY,btnIco,btnH,btnIco);
-  tL(gr,'一键播放',FONT.plSub,pFg,pBtnX+Math.round(10*s)+btnIco+Math.round(5*s),btnY,Math.max(20,pBtnW-btnIco-Math.round(20*s)),btnH);
+  tL(gr,'一键播放',FONT.action||FONT.plSub,pFg,pBtnX+Math.round(10*s)+btnIco+Math.round(5*s),btnY,Math.max(20,pBtnW-btnIco-Math.round(20*s)),btnH);
   if(hasTracks)HB_SMART_ACTIONS.push({x0:pBtnX,y0:btnY,x1:pBtnX+pBtnW,y1:btnY+btnH,act:'play-all',id:activeId,label:'一键播放 '+heading});
 
   var qAllHot=hasTracks&&hv(qBtnX,btnY,qBtnX+qBtnW,btnY+btnH);

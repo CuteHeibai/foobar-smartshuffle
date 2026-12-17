@@ -82,7 +82,7 @@ function ssFitWidths(left,right,budget,minLeft,minRight){
   return {left:Math.round(left),right:Math.round(right)};
 }
 function ssDefaultNavWidth(w){
-  return Math.max(216,Math.min(264,Math.round(w*.175)));
+  return Math.max(216,Math.min(320,Math.round(w*.178)));
 }
 function ssDefaultQueueWidth(w){
   return Math.min(620,Math.round(w*.26));
@@ -95,13 +95,13 @@ function ssLibraryScales(w,h){
   var dpi=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
   var lw=w/dpi,lh=h/dpi;
   var scale=Math.max(1,Math.round(Math.min(lw/1180,lh/780)*40)/40);
-  return {nav:Math.min(scale,1.18),main:Math.min(scale,1.25)};
+  return {nav:Math.min(scale,1.30),main:Math.min(scale,1.25)};
 }
 function ssLibraryPadding(w){return w<1050?16:24;}
 function ssDesktopBarScale(w,h){
   var dpi=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
   var lw=w/dpi,lh=h/dpi;
-  return Math.max(1,Math.min(1.35,Math.round(Math.min(lw/1180,lh/780)*40)/40));
+  return Math.max(1,Math.min(1.52,Math.round(Math.min(lw/1180,lh/780)*40)/40));
 }
 var ssCompactNavKey='SmartShuffle: compact library width';
 var ssCompactNavWidth=window.GetProperty?Number(window.GetProperty(ssCompactNavKey,0))||0:0;

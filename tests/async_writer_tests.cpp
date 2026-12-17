@@ -140,6 +140,19 @@ void destructor_drain(const fs::path& root) {
     check(read(path) == "committed at shutdown", "Destructor must drain queued writes");
 }
 
+void transient_reader(const fs::path& dir) {
+    const auto path=dir/L"state.json";
+    write_atomic_bytes(path,"old",false);
+    HANDLE reader=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    check(reader!=INVALID_HANDLE_VALUE,"Could not lock snapshot");
+    AsyncWriter writer;
+    writer.enqueue(path,"reply",false);
+    std::this_thread::sleep_for(24ms);
+    CloseHandle(reader);
+    writer.flush(path);
+    check(read(path)=="reply","Lost reply while a theme reader held state.json");
+}
+
 void non_writethrough_commit(const fs::path& root) {
     const auto direct = root / L"state-direct.json";
     write_atomic_bytes(direct, "{\"ok\":true}", false);
@@ -180,13 +193,14 @@ int main() {
             {"in-flight barrier", in_flight_barrier},
             {"error capture and recovery", error_and_recovery},
             {"destructor drain", destructor_drain},
+            {"transient reader", transient_reader},
             {"non-writethrough commit", non_writethrough_commit},
         };
         for (const auto& test : tests) {
             test.run(directory.path);
             std::cout << "PASS " << test.name << '\n';
         }
-        std::cout << "6/6 async writer tests passed\n";
+        std::cout << "7/7 async writer tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;

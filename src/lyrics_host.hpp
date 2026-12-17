@@ -1,8 +1,12 @@
 #pragma once
 #include <memory>
+#include <string_view>
 #include "json.hpp"
 
 namespace native_ss {
+// Queues ESLyric's own asynchronous search for the current track on the main thread.
+bool request_eslyric_search(std::wstring_view title, std::wstring_view artist);
+
 // Construct, update, query, and destroy on foobar2000's main thread.
 class LyricsHost {
 public:

@@ -9,10 +9,14 @@
 var qMetaCache={};
 var ssQueueScroll=0,ssQueueScrollT=0,SS_QUEUE_MAX=0,SS_QUEUE_SB=null;
 var ssQueueTabAnim={tab:'',from:0,to:0,t0:0,timer:0};
+function ssStopQueueTabAnimation(){
+  if(ssQueueTabAnim.timer)window.ClearTimeout(ssQueueTabAnim.timer);
+  ssQueueTabAnim.timer=0;ssQueueTabAnim.t0=0;
+}
 function ssQueueTabPos(qOn){
-  var target=qOn?1:0,reduced=typeof ssReducedMotion!=='undefined'&&ssReducedMotion;
-  if(reduced){ssQueueTabAnim.tab=qOn?'q':'l';ssQueueTabAnim.to=target;ssQueueTabAnim.t0=0;return target;}
-  var key=qOn?'q':'l',now=Date.now(),dur=105;
+  var target=qOn?1:0,reduced=typeof ssAnimEnabled==='function'?!ssAnimEnabled():(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
+  if(reduced){ssStopQueueTabAnimation();ssQueueTabAnim.tab=qOn?'q':'l';ssQueueTabAnim.to=target;return target;}
+  var key=qOn?'q':'l',now=Date.now(),dur=140;
   if(ssQueueTabAnim.tab&&ssQueueTabAnim.tab!==key){
     var p0=ssQueueTabAnim.t0?Math.min(1,(now-ssQueueTabAnim.t0)/dur):1;
     ssQueueTabAnim.from=ssQueueTabAnim.t0?(ssQueueTabAnim.from+(ssQueueTabAnim.to-ssQueueTabAnim.from)*(1-Math.pow(1-p0,4))):ssQueueTabAnim.to;
@@ -22,9 +26,9 @@ function ssQueueTabPos(qOn){
   }
   if(!ssQueueTabAnim.t0)return target;
   var p=(now-ssQueueTabAnim.t0)/dur;
-  if(p>=1){ssQueueTabAnim.t0=0;return target;}
+  if(p>=1){ssStopQueueTabAnimation();return target;}
   if(!ssQueueTabAnim.timer&&typeof window!=='undefined'&&typeof window.SetTimeout==='function'){
-    ssQueueTabAnim.timer=window.SetTimeout(function(){ssQueueTabAnim.timer=0;if(typeof repaintQueue==='function')repaintQueue(true);},8);
+    ssQueueTabAnim.timer=window.SetTimeout(function(){ssQueueTabAnim.timer=0;if(typeof repaintQueue==='function')repaintQueue(true);},16);
   }
   return ssQueueTabAnim.from+(ssQueueTabAnim.to-ssQueueTabAnim.from)*(1-Math.pow(1-p,4));
 }
@@ -48,7 +52,7 @@ function ssQueueDisplayMeta(row,contents){
   return {t:'未知曲目',a:row.artist||''};
 }
 function ssDrawQueueTrackLabels(gr,title,artist,x,y,w,h,metrics,next){
-  var first=title,second='';
+  var first=title,second='',titleColor=next?(COL.accentText||COL.green):COL.text;
   if(ssMeasureText(gr,title,FONT.rowTitle)>w){
     var prefix=ssTitlePrefix(gr,title,w,FONT.rowTitle),space=prefix.lastIndexOf(' ');
     if(space>prefix.length*.72)prefix=prefix.slice(0,space);
@@ -56,10 +60,10 @@ function ssDrawQueueTrackLabels(gr,title,artist,x,y,w,h,metrics,next){
   }
   var height=(second?2:1)*metrics.title+(artist||next?metrics.detail:0);
   var top=y+Math.round((h-height)/2);
-  ssDrawFixedLabel(gr,first,FONT.rowTitle,COL.text,x,top,w,metrics.title);
+  ssDrawFixedLabel(gr,first,FONT.rowTitle,titleColor,x,top,w,metrics.title);
   top+=metrics.title;
   if(second){
-    ssDrawFixedLabel(gr,second,FONT.rowTitle,COL.text,x,top,w,metrics.title);
+    ssDrawFixedLabel(gr,second,FONT.rowTitle,titleColor,x,top,w,metrics.title);
     top+=metrics.title;
   }
   var inset=0;
@@ -91,7 +95,7 @@ function qRow(gr,r,x,qy,rh){
 }
 function ssDrawQueueNext(gr,r,y,h){
   var s=ssDensity,w=Math.round(55*s),x=r.x+r.w-24-w;
-  tR(gr,'下一首',FONT.plSub,COL.text2,x,y,w,h);
+  tR(gr,'下一首',FONT.plSub,COL.accentText||COL.green,x,y,w,h);
   return w+Math.round(8*s);
 }
 // cover + title + artist, the layout every queue entry shares
@@ -99,7 +103,7 @@ function qEntry(gr,r,x,y,cs,h,seed,key,title,artist,tcol,next){
   drawCover(gr,x,y,cs,typeof ssRad==='function'?ssRad('sm'):4,h,seed,key);
   var tx=x+cs+12,tw=r.w-36-cs-12,textH=Math.max(cs,ssTrackTextMetrics(ssDensity,true).height);
   if(next)tw-=ssDrawQueueNext(gr,r,y,textH);
-  ssDrawTrackLabels(gr,title,artist,tcol,tx,y,tw,textH,ssDensity,true);
+  ssDrawTrackLabels(gr,title,artist,next?(COL.accentText||COL.green):tcol,tx,y,tw,textH,ssDensity,true);
 }
 function ssDrawLyricsNotice(gr,r,title,description,detail,canPlay){
   var x=r.x+18,w=r.w-36,y=r.y+64,rMd=typeof ssRad==='function'?ssRad('md'):8;
@@ -111,12 +115,12 @@ function ssDrawLyricsNotice(gr,r,title,description,detail,canPlay){
   tL(gr,description,FONT.meta,COL.text2,x+14,y+47,w-28,26);
   if(detail&&h>=107)tL(gr,detail,FONT.plSub,COL.text2,x+14,y+74,w-28,28);
   if(canPlay&&h>=130){
-    var playLbl='播放音乐',playTextW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,playLbl,FONT.pl,36))+8:76;
+    var playLbl='播放音乐',playTextW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,playLbl,FONT.action||FONT.pl,36))+8:76;
     var bx=x+14,by=y+94,bw=Math.min(w-28,Math.max(118,38+playTextW+8)),bh=36,hot=hv(bx,by,bx+bw,by+bh);
     ssFillContinuousRect(gr,bx,by,bw,bh,rMd,rMd,hot?(COL.accentFillHover||COL.greenHover):(COL.accentFill||COL.green));
     var qFg=COL.onAccentFill||COL.onAccent;
     drawIcon(gr,'play',qFg,bx+6,by,28,bh,16);
-    tL(gr,playLbl,FONT.pl,qFg,bx+38,by,Math.max(1,bw-42),bh);
+    tL(gr,playLbl,FONT.action||FONT.pl,qFg,bx+38,by,Math.max(1,bw-42),bh);
     SS_LYRIC_PLAY={x0:bx,y0:by,x1:bx+bw,y1:by+bh};
   }
 }
@@ -131,7 +135,7 @@ function ssDrawResizeLyrics(gr,r,drag){
       if(noLyrics())tC(g,'松开后继续显示歌词',FONT.meta,COL.text2,0,Math.floor(h/2)-13,width,26);
       else if(lyrics.synced){
         stopLyAnim();lySnap=true;
-        drawRollingLyrics(g,0,0,width,h,FONT.lyric,ssQueueLyricHighlight(),'c',COL.text2);
+        drawRollingLyrics(g,0,0,width,h,FONT.lyric,ssQueueLyricHighlight(),'c',COL.text,FONT.plSub);
       }else drawStaticLyrics(g,0,width,6,h,FONT.lyric,0.45);
     }finally{image.ReleaseGraphics(g);}
     drag.lyricFrame=image;drag.lyricTrack=NP;
@@ -139,13 +143,16 @@ function ssDrawResizeLyrics(gr,r,drag){
   var frame=drag.lyricFrame,w=Math.min(frame.Width,Math.max(0,r.w-36));
   if(w>0)gr.DrawImage(frame,r.x+r.w-18-w,r.y+68,w,h,frame.Width-w,0,w,h);
 }
+var ssLyricStatusBox=null;
 function drawQueue(gr){
+  ssLyricStatusBox=null;
   if(typeof ssScrollGeometry!=='undefined')delete ssScrollGeometry.scrollq;
   if(!R.queue||R.queue.w<=0){HB_TABS=[];HB_Q=[];if(typeof HB_QUEUE_HDR!=='undefined')HB_QUEUE_HDR=[];SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;return;}
   ssDrawQueueContent(gr);
   var r=R.queue;roundBottom(gr,r.x,r.y,r.w,r.h);
 }
 function ssDrawQueueContent(gr){
+  ssLyricStatusBox=null;
   HB_TABS=[]; HB_Q=[]; if(typeof HB_QUEUE_HDR!=='undefined')HB_QUEUE_HDR=[]; SS_LYRIC_BTN=SS_LYRIC_PLAY=null;SS_QUEUE_SB=null;
   var r=R.queue; panelBg(gr,r,COL.base);
   var x=r.x+18,s=typeof ssDensity==='number'?ssDensity:1;
@@ -153,7 +160,7 @@ function ssDrawQueueContent(gr){
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var segPad=Math.max(2,Math.round(3*s)),segH=Math.round(30*s),segY=r.y+Math.round(12*s);
   var tabW=Math.max(Math.round(58*s),typeof ssMeasureText==='function'?Math.ceil(Math.max(ssMeasureText(gr,'歌词',FONT.pl,segH),ssMeasureText(gr,'队列',FONT.pl,segH)))+Math.round(24*s):Math.round(64*s));
-  var maxSegW=Math.max(Math.round(92*s),r.w-(qOn?36:Math.round(112*s)));
+  var maxSegW=Math.max(Math.round(92*s),r.w-36);
   if(tabW*2+segPad*2>maxSegW)tabW=Math.max(Math.round(44*s),Math.floor((maxSegW-segPad*2)/2));
   var segW=tabW*2+segPad*2,tab2X=x+segPad+tabW;
   var rSeg=typeof ssRad==='function'?ssRad('md',s):8,rThumb=Math.max(4,rSeg-2);
@@ -171,21 +178,24 @@ function ssDrawQueueContent(gr){
   var c1=typeof blend==='function'?blend(COL.text2,COL.text,tabPos):(qOn?COL.text:COL.text2);
   tC(gr,'歌词',FONT.pl,c0,x+segPad,segY,tabW,segH);
   tC(gr,'队列',FONT.pl,c1,tab2X,segY,tabW,segH);
-  gr.FillSolidRect(x,r.y+Math.round(49*s),r.w-36,1,COL.line);
+
   HB_TABS.push({x0:x,y0:segY-2,x1:x+segPad+tabW,y1:segY+segH+4,tab:'lyrics'});
   HB_TABS.push({x0:tab2X,y0:segY-2,x1:x+segW,y1:segY+segH+4,tab:'queue'});
 
   if(!qOn){
-    var esW=Math.round(70*s),esH=Math.round(28*s),esY=segY+Math.round((segH-esH)/2);
-    SS_LYRIC_BTN={x0:r.x+r.w-18-esW,y0:esY,x1:r.x+r.w-18,y1:esY+esH};
-    var esHot=hv(SS_LYRIC_BTN.x0,SS_LYRIC_BTN.y0,SS_LYRIC_BTN.x1,SS_LYRIC_BTN.y1);
-    var rBtnMd=typeof ssRad==='function'?ssRad('md',s):8;
-    ssFillContinuousRect(gr,SS_LYRIC_BTN.x0,SS_LYRIC_BTN.y0,esW,esH,rBtnMd,rBtnMd,esHot?COL.buttonHover:COL.elev);
-    if(typeof strokeRound==='function')strokeRound(gr,SS_LYRIC_BTN.x0,SS_LYRIC_BTN.y0,esW,esH,rBtnMd,1,COL.line);
-    tC(gr,'ESLyric',FONT.plSub,esHot?COL.text:COL.text2,SS_LYRIC_BTN.x0,SS_LYRIC_BTN.y0,esW,esH);
     if(typeof NP!=='undefined'&&!NP){
       ssDrawLyricsNotice(gr,r,'尚未播放','播放后在此显示歌词','',ssHasTransportSource());
       return;
+    }
+    if(typeof ssState!=='undefined'&&ssState&&ssState.lyrics_search&&typeof ssLyricStatus==='function'){
+      var sx=x+segW+8,sw=r.x+r.w-18-sx;
+      if(sw>=56*s){
+        var status=ssLyricStatus(ssState);
+        if(typeof ssMeasureText==='function'&&ssMeasureText(gr,status+' ›',FONT.meta,segH)>sw)
+          status=ssState.lyrics_search.state==='running'?'搜索中':'详情';
+        tR(gr,status+' ›',FONT.meta,COL.text2,sx,segY,sw,segH);
+        ssLyricStatusBox={x0:sx,x1:sx+sw,y0:segY,y1:segY+segH};
+      }
     }
     if(ssLyricVisible){ssReleasedLyricFrame=null;return;}
     if(ssReleasedLyricFrame){
@@ -200,11 +210,20 @@ function ssDrawQueueContent(gr){
       ssDrawResizeLyrics(gr,r,ssResizing);return;
     }
     if(noLyrics()){
+      if(typeof ssInstrumentalStage==='function'&&ssInstrumentalStage()){
+        ssDrawLyricsNotice(gr,r,'纯音乐','本曲已跳过自动搜索','右键可以调整歌词选项',false);return;
+      }
+      if(typeof ssState!=='undefined'&&ssState&&ssState.lyrics_policy==='hide'){
+        ssDrawLyricsNotice(gr,r,'已隐藏本曲歌词','右键可恢复自动识别','',false);return;
+      }
+      if(typeof ssLyricWaiting==='function'&&ssLyricWaiting()){
+        ssDrawLyricsNotice(gr,r,'正在查找歌词…','找到后会自动显示','',false);return;
+      }
       ssDrawLyricsNotice(gr,r,'未找到歌词','将 .lrc 保存到歌曲旁，','或播放器的 lyrics 文件夹。',false);
       return;
     }
     var viewTop=r.y+68, viewBot=r.y+r.h-20, maxW=r.w-36;
-    if(lyrics.synced) drawRollingLyrics(gr,r.x+18,viewTop,maxW,viewBot,FONT.lyric,ssQueueLyricHighlight(),'c',COL.text2);
+    if(lyrics.synced) drawRollingLyrics(gr,r.x+18,viewTop,maxW,viewBot,FONT.lyric,ssQueueLyricHighlight(),'c',COL.text,FONT.plSub);
     else drawStaticLyrics(gr,r.x+18,maxW,viewTop+6,viewBot,FONT.lyric,0.45);
     return;
   }

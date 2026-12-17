@@ -91,6 +91,8 @@ test('row more button opens the track menu without starting playback or selectio
   const row={x0:240,y0:300,x1:900,y1:356,playId:'a|0',playOnHover:true,more:{x0:780,y0:316,x1:804,y1:340}};c.HB_TR=[row];c.view='playlist';
   c.on_mouse_lbtn_down(790,328);c.on_mouse_lbtn_up(790,328);
   assert.ok(menu,'more button opens the track menu');assert.equal(menu.row,row);assert.equal(menu.x,780);assert.equal(menu.y,340);assert.equal(h.writes.length,0);
+  menu=null;row.item=1;c.on_mouse_lbtn_down(790,328);row.item=2;c.on_mouse_lbtn_up(790,328);
+  assert.equal(menu,null,'the same file at another playlist position cannot take a pending menu click');
   menu=null;c.on_mouse_lbtn_down(790,328);c.on_mouse_lbtn_up(500,500);assert.equal(menu,null,'release outside cancels the menu');
   c.on_mouse_lbtn_down(790,328);c.view='songs';c.on_mouse_lbtn_up(790,328);assert.equal(menu,null,'changing view cancels the row action');
   c.utils.IsKeyPressed=()=>false;c.on_mouse_lbtn_dblclk(790,328);assert.equal(h.writes.length,0,'double click on more never enqueues');

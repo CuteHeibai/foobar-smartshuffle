@@ -31,7 +31,7 @@ var SS_GLOBAL_HOTKEY_DEFAULTS=[
   {id:'desktop_lyrics_toggle',label:'开关桌面歌词',key:'',registered:false,error:''},
   {id:'desktop_lyrics_lock',label:'锁定 / 解锁桌面歌词',key:'',registered:false,error:''}
 ];
-var SS_DESKTOP_LYRICS_TOGGLE_FIELDS={enabled:'enabled',locked:'locked',karaoke:'karaoke_fill'};
+var SS_DESKTOP_LYRICS_TOGGLE_FIELDS={enabled:'enabled','auto-search':'auto_search_eslyric',experimental:'experimental_lyrics','online':'online_lyrics','align':'align_lyrics',locked:'locked',karaoke:'karaoke_fill'};
 function ssFormatCapturedHotkey(vkey){
   var name='';
   if(vkey>=65&&vkey<=90)name=String.fromCharCode(vkey);
@@ -194,9 +194,9 @@ function ssSettingsAnimStart(key,from,to,dur){
   },onDone:function(){delete ssSettingsAnim[key];}};
   ssSettingsAnim[key]=true;
   if(key==='tab'||/^(sw|seg)-/.test(key)){
-    opts.omega=26;opts.damping=0.82;
+    opts.omega=46;opts.damping=1;
     ssAnimSpring(id,to,opts);
-  }else ssAnimEase(id,to,Math.min(130,dur||115),opts);
+  }else ssAnimEase(id,to,Math.min(85,dur||80),opts);
 }
 function ssSettingsAnimVal(key,target){
   return ssSettingsAnim[key]&&ssAnimEnabled()?ssAnimGet('settings:'+key,target):target;
@@ -291,7 +291,8 @@ function ssSettingsLiveToggleVal(animKey){
   }
   if(animKey.indexOf('sw-dly-')===0){
     var cfg=st.desktop_lyrics||{};
-    return !!cfg[SS_DESKTOP_LYRICS_TOGGLE_FIELDS[animKey.slice(7)]];
+    var field=SS_DESKTOP_LYRICS_TOGGLE_FIELDS[animKey.slice(7)];
+    return !!(typeof ssDesktopLyricsTarget==='function'?ssDesktopLyricsTarget(field):cfg[field]);
   }
   return false;
 }
@@ -320,17 +321,50 @@ function ssSettingsLiveSegVal(animKey){
   var raw=st.enabled?'smart':String(typeof st.native_order==='number'?st.native_order:0);
   return ssSettingsResolve('seg-mode',raw);
 }
-function ssSettingsAnimateDesktopLyrics(previous,next){
+function ssDesktopLyricsToggleRows(dly){
+  var rows=[
+    {id:'enabled',label:'开启桌面歌词',desc:'在播放器之外显示当前歌曲的同步歌词'},
+    {id:'auto-search',label:'用 ESLyric 自动补词',desc:'缺少歌词时搜索，需开启插件的本地自动保存'},
+    {id:'locked',label:'锁定鼠标穿透',desc:'锁定时可在这里或底栏右键菜单解锁'}
+  ];
+  if(dly.experimental_lyrics!==undefined){
+    var hint=dly.experimental_lyrics?'适用于歌词面板、全屏和桌面，部分歌词可能不准':
+      dly.online_lyrics?'当前按句显示，开启将恢复在线搜索与预取':'当前按句显示，开启后恢复原有选项和缓存';
+    rows.push({id:'experimental',label:'逐字歌词与 AI 对齐（实验性）',desc:hint});
+    if(!dly.experimental_lyrics)return rows;
+  }
+  if(dly.online_lyrics!==undefined)rows.push(
+    {id:'online',label:'在线歌词与预取',desc:'按歌名和歌手查询网易云、QQ 音乐、LRCLIB，本地匹配 AMLL'},
+    {id:'align',label:'本地 AI 对齐',desc:'需要本机 Whisper tiny 模型，音频留在本机'});
+  rows.push({id:'karaoke',label:'桌面逐字填色',desc:'有逐字时间时，跟随演唱进度高亮'});
+  return rows;
+}
+function ssSettingsAnimateDesktopLyrics(previous,next,done){
   if(ssSettingsTab!=='desktop_lyrics'||!previous||!next)return;
+  var keys=[];
   Object.keys(SS_DESKTOP_LYRICS_TOGGLE_FIELDS).forEach(function(id){
     var field=SS_DESKTOP_LYRICS_TOGGLE_FIELDS[id],key='sw-dly-'+id;
-    if(previous[field]!==next[field])ssSettingsAnimStart(key,ssSettingsAnimVal(key,previous[field]?1:0),next[field]?1:0);
+    var from=previous[field]?1:0,to=next[field]?1:0;
+    if(from!==to||(done&&done.op==='desktop_lyrics'&&done[field]!==undefined))keys.push(key);
+    if(done&&done.op==='desktop_lyrics'&&done[field]!==undefined){
+      // A rapid second click supersedes the first acknowledgement.
+      var target=ssSettingsLiveToggleVal(key)?1:0;
+      if(target!==to)return;
+      if(target!==(done[field]?1:0))ssSettingsAnimStart(key,ssSettingsAnimVal(key,done[field]?1:0),target);
+      return;
+    }
+    if(from!==to)ssSettingsAnimStart(key,ssSettingsAnimVal(key,from),to);
   });
   if(previous.mode!==next.mode){
     var modes=SS_DESKTOP_LYRICS_MODES.map(function(item){return item[0];});
     var key='seg-dly-mode',from=Math.max(0,modes.indexOf(previous.mode)),to=Math.max(0,modes.indexOf(next.mode));
     ssSettingsAnimStart(key,ssSettingsAnimVal(key,from),to);
+    return false;
   }
+  if(previous.experimental_lyrics!==next.experimental_lyrics||
+     previous.font_size!==next.font_size||previous.offset_ms!==next.offset_ms||
+     previous.color_preset!==next.color_preset||(previous.online_lyrics===undefined)!==(next.online_lyrics===undefined))return false;
+  return keys.length>0&&ssSettingsQueueWidgets(keys);
 }
 // Clean macOS toggle switch: true circular-arc capsule + crisp pure FillEllipse circle (zero deformation).
 function ssDrawToggleSwitch(gr,x,y,on,disabled,s,animKey,actId){
@@ -377,19 +411,19 @@ function ssDrawSettingsActionBtn(gr,x,y,w,h,label,primary,disabled,s,actId){
   var secBg=disabled?COL.elev:(typeof blend==='function'?blend(blend(baseSec,hotSec,hoverT),downSec,pressT):(pressed?COL.hover:(hot?hotSec:baseSec)));
   var priBg=disabled?(COL.accentMuted||COL.seekbg):(typeof blend==='function'?blend(blend(pFill,pHover,hoverT),pPress,pressT):(pressed||hot?pHover:pFill));
   var bg=typeof blend==='function'?blend(secBg,priBg,activeT):(activeT>=0.5?priBg:secBg);
-  var fg=disabled?disFg:(typeof blend==='function'?blend(COL.text,pFg,activeT):(activeT>=0.5?pFg:COL.text));
-  var dy=pressT>0.5?1:0;
+  // Interpolating both inks through grey creates an unreadable midpoint.
+  var fg=disabled?disFg:(isDark||activeT<0.65?(activeT>=.98?pFg:COL.text):pFg);
   if(!disabled&&!isDark){
     var shA=Math.round(15*(1-pressT));
     if(shA>1)ssFillContinuousRect(gr,x,y+1,w,h,rBtn,rBtn,RGBA(0,0,0,shA));
   }
-  ssFillContinuousRect(gr,x,y+dy,w,h,rBtn,rBtn,bg);
+  ssFillContinuousRect(gr,x,y,w,h,rBtn,rBtn,bg);
   if(activeT<0.98&&typeof strokeRound==='function'){
     var borderCol=typeof blend==='function'?blend(COL.line,COL.text3,Math.max(hoverT*0.65,pressT)):(hot?COL.text3:COL.line);
     if(activeT>0.02&&typeof blend==='function')borderCol=blend(borderCol,priBg,activeT);
-    strokeRound(gr,x,y+dy,w,h,rBtn,1,borderCol);
+    strokeRound(gr,x,y,w,h,rBtn,1,borderCol);
   }
-  tC(gr,label,FONT.pl,fg,x+6,y+dy,Math.max(1,w-12),h);
+  tC(gr,label,primary&&FONT.action||FONT.pl,fg,x+6,y,Math.max(1,w-12),h);
   return {x0:x,y0:y,x1:x+w,y1:y+h};
 }
 // macOS recessed-well segmented control with smooth floating pill thumb.
@@ -426,20 +460,20 @@ function ssDrawAppearanceCard(gr,x,y,w,h,label,darkMode,active,s,actId){
   var hot=hv(x,y,x+w,y+h+Math.round(30*s)),pressed=ssSettingsDown===actId&&hot;
   var hoverT=ssSettingsAnimVal('h-'+actId,hot?1:0);
   var pressT=ssSettingsAnimVal('p-'+actId,pressed?1:0);
-  var dy=pressT>0.5?1:0;
-  var shellBg=darkMode?RGB(15,16,18):RGB(242,243,246);
-  var paneBg=darkMode?RGB(26,27,31):RGB(255,255,255);
+  var preview=typeof ssPalette==='function'?ssPalette(darkMode?'dark':'light'):null;
+  var shellBg=preview?preview.black:darkMode?RGB(15,16,18):RGB(242,243,246);
+  var paneBg=preview?preview.base:darkMode?RGB(26,27,31):RGB(255,255,255);
   var cardBg=darkMode?RGB(44,46,52):RGB(230,233,239);
-  var accent=darkMode?RGB(64,156,255):RGB(10,110,240);
+  var accent=preview?preview.accentFill:darkMode?RGB(64,156,255):RGB(10,110,240);
   var lineCol=darkMode?RGB(50,52,58):RGB(222,225,230);
   if(active&&typeof strokeRound==='function')
-    strokeRound(gr,x-3,y-3+dy,w+6,h+6,rOuter+3,2,COL.green);
-  ssFillContinuousRect(gr,x,y+dy,w,h,rOuter,rOuter,shellBg);
+    strokeRound(gr,x-3,y-3,w+6,h+6,rOuter+3,2,COL.green);
+  ssFillContinuousRect(gr,x,y,w,h,rOuter,rOuter,shellBg);
   var tbH=Math.round(15*s),dot=Math.max(4,Math.round(5*s));
-  gr.FillEllipse(x+pad+1,y+dy+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(255,98,92));
-  gr.FillEllipse(x+pad+1+dot+Math.round(4*s),y+dy+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(243,185,72));
-  gr.FillEllipse(x+pad+1+(dot+Math.round(4*s))*2,y+dy+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(85,192,109));
-  var sideW=Math.round(w*.28),bodyY=y+dy+tbH+Math.round(3*s),bodyH=Math.max(20,h-tbH-pad-Math.round(3*s));
+  gr.FillEllipse(x+pad+1,y+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(255,98,92));
+  gr.FillEllipse(x+pad+1+dot+Math.round(4*s),y+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(243,185,72));
+  gr.FillEllipse(x+pad+1+(dot+Math.round(4*s))*2,y+Math.round((tbH-dot)/2)+Math.round(2*s),dot,dot,RGB(85,192,109));
+  var sideW=Math.round(w*.28),bodyY=y+tbH+Math.round(3*s),bodyH=Math.max(20,h-tbH-pad-Math.round(3*s));
   var mainX=x+sideW+Math.round(4*s),mainW=Math.max(24,w-sideW-pad-Math.round(4*s));
   ssFillContinuousRect(gr,x+pad,bodyY+Math.round(4*s),Math.max(12,sideW-pad*2+2),Math.round(8*s),3,3,accent);
   ssFillContinuousRect(gr,x+pad,bodyY+Math.round(17*s),Math.max(10,sideW-pad*2-Math.round(4*s)),Math.round(6*s),3,3,cardBg);
@@ -457,11 +491,11 @@ function ssDrawAppearanceCard(gr,x,y,w,h,label,darkMode,active,s,actId){
     ssFillCapsule(gr,mainX+Math.round(7*s),barY,Math.max(8,Math.round(barW*.46)),Math.max(3,Math.round(3*s)),accent);
   }
   if(!active&&typeof strokeRound==='function'){
-    var bCol=typeof blend==='function'?blend(COL.line,COL.text3,hoverT):COL.line;
-    strokeRound(gr,x,y+dy,w,h,rOuter,1,bCol);
+    var bCol=typeof blend==='function'?blend(COL.line,COL.text3,Math.max(hoverT,pressT)):COL.line;
+    strokeRound(gr,x,y,w,h,rOuter,1,bCol);
   }
   var lblCol=active?(COL.accentText||COL.green):(typeof blend==='function'?blend(COL.textSecondary||COL.text2,COL.text,hoverT):(hot?COL.text:(COL.textSecondary||COL.text2)));
-  tC(gr,label,active?FONT.sect:FONT.pl,lblCol,x,y+h+Math.round(8*s),w,Math.round(22*s));
+  tC(gr,label,FONT.action||FONT.pl,lblCol,x,y+h+Math.round(8*s),w,Math.round(22*s));
   return {x0:x,y0:y,x1:x+w,y1:y+h+Math.round(30*s)};
 }
 function ssDrawSettingsBackBtn(gr,x,y,w,h,s,recordHit){
@@ -492,12 +526,12 @@ function ssSettingsRailWidth(gr,s,totalW){
 function ssDrawSettingsTabNav(gr,originX,bodyTop,totalW,wide,available,s,recordHit){
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var rMd=Math.max(6,Math.round(8*s));
-  var selFill=typeof ssInk==='function'?ssInk(isDark?22:14):COL.rowActive;
+  var selFill=COL.accentTint||COL.rowActive;
   var curTabIdx=ssSettingsTabIndex(ssSettingsTab);
   var animTabIdx=Math.max(0,Math.min(SS_SETTINGS_TABS.length-1,ssSettingsAnimVal('tab',curTabIdx)));
   if(wide){
     var railW=ssSettingsRailWidth(gr,s,totalW),tabH=Math.round(34*s),tabGap=Math.round(4*s);
-    var selY=bodyTop+animTabIdx*(tabH+tabGap);
+    var selY=bodyTop+Math.round(animTabIdx*(tabH+tabGap));
     ssFillContinuousRect(gr,originX,selY,railW,tabH,rMd,rMd,selFill);
     for(var ti=0;ti<SS_SETTINGS_TABS.length;ti++){
       var tab=SS_SETTINGS_TABS[ti],ty=bodyTop+ti*(tabH+tabGap),tabId='tab:'+tab.id;
@@ -511,7 +545,7 @@ function ssDrawSettingsTabNav(gr,originX,bodyTop,totalW,wide,available,s,recordH
       var isz=Math.round(16*s),ix=originX+Math.round(12*s);
       var subInk=COL.textSecondary||COL.text2,accInk=COL.accentText||COL.green;
       var icoCol=typeof blend==='function'?blend(blend(subInk,COL.text,hovT),accInk,prox):(on?accInk:(hot?COL.text:subInk));
-      var txtCol=typeof blend==='function'?blend(subInk,COL.text,Math.max(prox,hovT)):(on||hot?COL.text:subInk);
+      var txtCol=typeof blend==='function'?blend(blend(subInk,COL.text,hovT),accInk,prox):(on?accInk:(hot?COL.text:subInk));
       drawIcon(gr,tab.icon,icoCol,ix,ty+Math.round((tabH-isz)/2),isz,isz,isz);
       tL(gr,tab.label,FONT.pl,txtCol,ix+isz+Math.round(10*s),ty,railW-isz-Math.round(36*s),tabH);
       if(tab.id==='updates'&&available){
@@ -596,10 +630,15 @@ function ssPaintSettingsDamage(gr){
     if(typeof ssDrawScaledLibrary==='function')ssDrawScaledLibrary(sg,paintOne,ssSettingsScale,false);
     else paintOne(sg);
   }finally{ssSceneImage.ReleaseGraphics(sg);}
+  // Win32 may clear the entire bounding box between disjoint widget invalidations.
+  var left=Infinity,top=Infinity,right=0,bottom=0;
   for(var j=0;j<list.length;j++){
     var r=list[j].bounds;
-    if(r&&r.w>0&&r.h>0)gr.DrawImage(ssSceneImage,r.x,r.y,r.w,r.h,r.x,r.y,r.w,r.h);
+    if(!r||r.w<=0||r.h<=0)continue;
+    left=Math.min(left,r.x);top=Math.min(top,r.y);
+    right=Math.max(right,r.x+r.w);bottom=Math.max(bottom,r.y+r.h);
   }
+  if(right>left&&bottom>top)gr.DrawImage(ssSceneImage,left,top,right-left,bottom-top,left,top,right-left,bottom-top);
   var otherDirty=(typeof anyDirty==='function'&&anyDirty())||
     (typeof ssTransDirty!=='undefined'&&ssTransDirty)||(typeof ssFadeStart!=='undefined'&&ssFadeStart>0)||
     (typeof ssHoverDirty!=='undefined'&&ssHoverDirty)||(typeof ssSelectionDirty!=='undefined'&&ssSelectionDirty)||
@@ -614,7 +653,7 @@ function drawSettings(gr,r){
   var reading=ssLibraryReadingRect(r);
   var x0=reading.x,fullW=reading.w;
   var wide=fullW>=Math.round(640*s);
-  var totalW=Math.min(fullW,Math.round(820*s));
+  var totalW=Math.min(fullW,Math.round(992*s));
   var originX=x0+Math.max(0,Math.floor((fullW-totalW)/2));
   var bottom=r.y+r.h;
   gr.FillSolidRect(r.x,r.y,r.w,r.h,COL.base);
@@ -678,12 +717,14 @@ function drawSettings(gr,r){
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
+  var toggleRows=dly?ssDesktopLyricsToggleRows(dly):[];
+  var desktopLyricsRows=7+toggleRows.length;
   var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
   if(ssSettingsTab==='duplicates')estH=(ssDuplicateRows.length+2)*rowH;
   if(ssSettingsTab==='shortcuts')estH=(7+ghActions.length)*rowH+3*secH+Math.round(90*s);
   if(ssSettingsTab==='personal')estH=6*rowH+3*secH;
   if(ssSettingsTab==='playback')estH+=Math.round(236*s);
-  if(ssSettingsTab==='desktop_lyrics'&&dly)estH=9*rowH+Math.round(16*s);
+  if(ssSettingsTab==='desktop_lyrics'&&dly)estH=desktopLyricsRows*rowH+Math.round(16*s);
   SS_SETTINGS_MAX=Math.max(0,estH-viewH);
   ssSettingsScroll=clampPx(ssSettingsScroll,SS_SETTINGS_MAX);
   ssSettingsScrollT=clampPx(ssSettingsScrollT,SS_SETTINGS_MAX);
@@ -870,19 +911,14 @@ function drawSettings(gr,r){
       if(!dly){
         tL(g,'桌面歌词需要支持此功能的智能随机组件。',FONT.pl,COL.text,detailX,y,detailW,secH);
       }else{
-        var dy=drawGroupBox(9*rowH),controlRight=detailX+detailW-pad;
-        var toggleRows=[
-          {id:'enabled',label:'开启桌面歌词',desc:'在播放器之外显示当前歌曲的同步歌词'},
-          {id:'locked',label:'锁定鼠标穿透',desc:'锁定时可在这里或底栏右键菜单解锁'},
-          {id:'karaoke',label:'卡拉 OK 染色',desc:'随播放进度高亮歌词'}
-        ];
+        var dy=drawGroupBox(desktopLyricsRows*rowH),controlRight=detailX+detailW-pad;
         toggleRows.forEach(function(row,i){
           var ry=dy+i*rowH,key='sw-dly-'+row.id;
           if(i)drawSep(ry);
           drawRow(ry,row.label,row.desc,swW);
           drawToggleRow(controlRight-swW,ry+Math.round((rowH-swH)/2),ssSettingsLiveToggleVal(key),false,key,'toggle-dly-'+row.id);
         });
-        var modeY=dy+3*rowH,modeW=Math.min(Math.round(detailW*.55),Math.round(234*s));
+        var modeY=dy+toggleRows.length*rowH,modeW=Math.min(Math.round(detailW*.55),Math.round(234*s));
         var modes=SS_DESKTOP_LYRICS_MODES.map(function(item){return {label:item[1],val:item[0],act:'dly-mode:'+item[0]};});
         drawSep(modeY);
         drawRow(modeY,'显示模式','',modeW);
@@ -895,16 +931,16 @@ function drawSettings(gr,r){
           drawBtnRow(controlRight-stepPair,btnY,stepW,btnH,'−',false,value<=bounds.min,'dly-'+stem+'-down');
           drawBtnRow(controlRight-stepW,btnY,stepW,btnH,'+',false,value>=bounds.max,'dly-'+stem+'-up');
         }
-        desktopLyricsStepRow(dy+4*rowH,'字号',dly.font_size+' pt','font_size','font');
-        var colorY=dy+5*rowH,colorGap=Math.round(6*s);
-        var colorW=Math.floor((detailW-pad*2-colorGap*(SS_DESKTOP_LYRICS_COLORS.length-1))/SS_DESKTOP_LYRICS_COLORS.length);
+        desktopLyricsStepRow(modeY+rowH,'字号',dly.font_size+' pt','font_size','font');
+        var colorY=modeY+2*rowH,colorGap=Math.round(6*s);
+        var colorW=Math.floor((detailW-pad*2-colorGap*2)/3);
         drawSep(colorY);
         drawRow(colorY,'高亮配色','',0);
         SS_DESKTOP_LYRICS_COLORS.forEach(function(item,i){
-          drawBtnRow(detailX+pad+i*(colorW+colorGap),colorY+rowH+(rowH-btnH)/2,colorW,btnH,item[1],dly.color_preset===item[0],false,'dly-color-'+item[0]);
+          drawBtnRow(detailX+pad+(i%3)*(colorW+colorGap),colorY+(1+Math.floor(i/3))*rowH+(rowH-btnH)/2,colorW,btnH,item[1],dly.color_preset===item[0],false,'dly-color-'+item[0]);
         });
-        desktopLyricsStepRow(dy+7*rowH,'时间偏移',(dly.offset_ms>0?'+':'')+(dly.offset_ms/1000)+' 秒','offset_ms','offset');
-        var resetY=dy+8*rowH,resetW=Math.min(Math.round(detailW*.43),Math.round(112*s));
+        desktopLyricsStepRow(modeY+5*rowH,'时间偏移',(dly.offset_ms>0?'+':'')+(dly.offset_ms/1000)+' 秒','offset_ms','offset');
+        var resetY=modeY+6*rowH,resetW=Math.min(Math.round(detailW*.43),Math.round(112*s));
         drawSep(resetY);
         drawRow(resetY,'窗口位置','',resetW);
         drawBtnRow(controlRight-resetW,resetY+(rowH-btnH)/2,resetW,btnH,'重置位置',false,false,'dly-reset-position');
@@ -1082,6 +1118,7 @@ function ssSettingsClick(x,y){
     ssShortcutCapture='';
     if(typeof applyKeyMode==='function')applyKeyMode();
     var prevIdx=ssSettingsAnimVal('tab',ssSettingsTabIndex(ssSettingsTab)),nextIdx=ssSettingsTabIndex(b.val);
+    if(typeof ssDropTransition==='function')ssDropTransition();
     ssSettingsTab=b.val;ssSettingsScroll=ssSettingsScrollT=0;
     ssSettingsAnimStart('tab',prevIdx,nextIdx,165);
     ssRestoreChoice=false;
@@ -1090,7 +1127,11 @@ function ssSettingsClick(x,y){
     ssSettingsRepaint();return true;
   }
   if(b.act.indexOf('toggle-dly-')===0){
-    ssDesktopLyricsToggle(SS_DESKTOP_LYRICS_TOGGLE_FIELDS[b.act.slice(11)]);
+    var toggleId=b.act.slice(11),toggleKey='sw-dly-'+toggleId;
+    var before=ssSettingsLiveToggleVal(toggleKey);
+    ssDesktopLyricsToggle(SS_DESKTOP_LYRICS_TOGGLE_FIELDS[toggleId]);
+    var after=ssSettingsLiveToggleVal(toggleKey);
+    if(before!==after)ssSettingsAnimStart(toggleKey,ssSettingsAnimVal(toggleKey,before?1:0),after?1:0,110);
     if(!ssSettingsQueueWidgets(dirtyKeys))ssSettingsRepaint();
     return true;
   }

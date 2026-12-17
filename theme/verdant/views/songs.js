@@ -12,16 +12,16 @@ function drawSongs(gr,r){
   }
   var cov=libChoice(), g=songsGroup;
   // header: gradient wash + mosaic cover + title/meta, mirroring the playlist header
-  gr.FillGradRect(r.x,r.y,r.w,SHEAD,90,ssLibraryHeaderColor(artHue(cov.single,'__lib__')),COL.base,1.0);
   var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  var compact=r.w<940*s,flat=g==='none',showAlbum=flat&&!compact,showArtist=g==='album';
-  var list=ssLibraryTrackLayout(r,s),rx=list.right,lx=list.x,ay=r.y+16*s,art=Math.min(M.artSz,Math.round(168*s));
-  drawLibCover(gr,lx,ay,art,rMd);
-  var button=Math.max(32,Math.round(38*s)),barY=ay+art+Math.round(6*s),playSpace=0;
+  var flat=g==='none',showArtist=g==='album';
+  var list=ssLibraryTrackLayout(r,s),lx=list.x,rx=list.right;
+  var header=ssListHeader(r,list,Math.round(songsContentH*s),typeof songsScroll==='number'?songsScroll:0,s),art=header.art;
+  var coverRadius=ssDrawListBackdrop(gr,r,list,header,artHue(cov.single,'__lib__'),s,cov.single);
+  drawLibCover(gr,lx,header.ay,art,coverRadius,header.source);
+  var button=header.button,barY=header.barY,playSpace=header.actionX-lx;
   if(songsTracks.length){
-    HB_SONGS_PLAY=drawPlaylistPlay(gr,lx,barY,button,-1);
-    playSpace=button+Math.round(10*s);
-    HB_SONGS_PLAY.label='播放全部歌曲';HB_SONGS_PLAY.library=true;
+    HB_SONGS_PLAY=ssDrawListActions(gr,header.actionX,barY,button,list.w-playSpace-Math.round(300*s),-1,s);
+    playSpace=HB_SONGS_PLAY.shuffle.x1-lx+Math.round(12*s);
   }
   var pgap=Math.round(8*s),toolbarW=Math.max(2,list.w-pgap-playSpace);
   var gpLabel='分组：'+labelOf(SONGS_GROUPS,songsGroup,'不分组');
@@ -29,19 +29,15 @@ function drawSongs(gr,r){
   var gpW=Math.min(Math.max(Math.round(216*s),gpNeed),Math.floor(toolbarW*.58));
   var nzW=Math.min(Math.round(196*s),Math.max(1,toolbarW-gpW));
   var gpX=rx-gpW,clX=gpX-pgap-nzW;
-  var tx=lx+art+24*s,tw=Math.max(1,rx-tx);
-  var text=ssHeaderBoxes(art,false,s);
-  tL(gr,'音乐库',FONT.eyebrow,COL.text2,tx,ay+text.eyeY,tw,text.eyeH);
-  tL(gr,g==='artist'?'歌手':'全部歌曲',FONT.title,COL.text,tx,ay+text.titleY,tw,text.titleH);
   var artistCount=g==='artist'?songsRows.filter(function(r){return r.k==='g1';}).length:0;
   var metaStr=(artistCount?fmtNum(artistCount)+' 位歌手 '+CH_DOT+' ':'')+fmtNum(songsTracks.length)+' 首歌曲'+(songsTotalSec>0?(' '+CH_DOT+' '+fmtDur(songsTotalSec)):'');
-  tL(gr,metaStr,FONT.meta,SS_APPEARANCE==='dark'?COL.text:COL.text2,tx,ay+text.metaY,tw,text.metaH);
+  ssDrawListHeading(gr,header,Math.max(1,rx-header.tx),'音乐库',g==='artist'?'歌手':'全部歌曲',metaStr,s);
   HB_RGNORM=drawNormalizePill(gr,clX,barY,nzW,button);
   HB_SG=drawDropPill(gr,gpX,barY,gpW,button,'分组：'+labelOf(SONGS_GROUPS,songsGroup,'不分组'),sgMenuOpen);
 
   if(!songsRows.length){
-    tC(gr,'音乐库还是空的',FONT.sect,COL.text2,r.x,r.y+SHEAD+40,r.w,24);
-    tC(gr,'请通过「音乐库」菜单添加音乐文件夹 '+CH_BULL+' 配置。',FONT.qArtist,COL.text3,r.x,r.y+SHEAD+70,r.w,18);
+    tC(gr,'音乐库还是空的',FONT.sect,COL.text2,r.x,r.y+header.height+40,r.w,24);
+    tC(gr,'请通过「音乐库」菜单添加音乐文件夹 '+CH_BULL+' 配置。',FONT.qArtist,COL.text3,r.x,r.y+header.height+70,r.w,18);
     return;
   }
 
@@ -50,21 +46,22 @@ function drawSongs(gr,r){
      so rows go single-line and indent one step per nesting level. Secondary column follows:
      ALBUM when flat, ARTIST when grouped by album, nothing when grouped by artist. */
   var tind=flat?0:Math.round(SG_IND*(g==='both'?2:1)*s);
-  var playW=list.playW,durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
-  var playX=lx+tind,numX=playX+playW+Math.round(4*s),numW=ssTrackNumberWidth(s,songsTracks.length);
-  var coverX=numX+numW+cgap,cs=Math.round(40*s),titleX=coverX+(flat?cs+cgap:0);
+  var durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
+  var playX=lx+tind,numX=playX,numW=Math.max(list.playW,ssTrackNumberWidth(s,songsTracks.length));
+  var coverX=numX+numW+cgap,cs=Math.round(Math.min(40,M.rowH-10)*s),titleX=coverX+(flat?cs+cgap:0);
   var colSpace=Math.max(0,moreX-titleX-cgap*2);
-  var colW=showAlbum?Math.min(Math.round(540*s),Math.round(colSpace*.48)):(showArtist?Math.round(colSpace*.28):0);
-  var colX=moreX-cgap-colW;
-  var titleW=(colW?colX:moreX)-cgap-titleX;
+  var columns=flat?ssListColumns(list,titleX,s):null;
+  var colW=flat?columns.albumW:(showArtist?Math.round(colSpace*.28):0),showAlbum=flat&&colW>0;
+  var colX=flat?columns.albumX:moreX-cgap-colW;
+  var titleW=flat?columns.titleW:(colW?colX:moreX)-cgap-titleX;
 
-  var listTop=r.y+SHEAD+Math.round(8*s);
+  var listTop=r.y+header.height+Math.round(8*s);
   var rowsTop=listTop+Math.round(34*s), cropY=r.y+r.h, viewH=cropY-rowsTop;
-  var contentH=Math.round(songsContentH*s), maxPx=Math.max(0,contentH-viewH);
+  var contentH=Math.round(songsContentH*s), maxPx=header.max;
   if(viewH<1)return;
   SONGS_MAXPX=maxPx;
   songsScroll=clampPx(songsScroll,maxPx); songsScrollT=clampPx(songsScrollT,maxPx);
-  var drawScroll=Math.round(songsScroll),j0=songsFirstAt(drawScroll/s);
+  var drawScroll=Math.round(songsScroll)-header.folded,j0=songsFirstAt(drawScroll/s);
   var parentGr=gr,layer=ssBeginViewport('main-list',gr,r.x,rowsTop,r.w,Math.max(1,viewH));gr=layer.gr;
   // Nested mode: a rail runs from each artist banner past all of its albums, so the owning
   // artist stays visible. Drawn before the rows so hover fills paint over it, and started from
@@ -87,23 +84,25 @@ function drawSongs(gr,r){
     if(row.k==='t'){
       var t=row.t,isPlaying=ssIsCurrentTrack(t.h),moreY=ry+Math.round((gh-moreW)/2);
       isPlaying=isPlaying&&!ssMeterCell;
-      ssDrawCachedRow(gr,'song:'+row.ti+(isPlaying?':playing':''),r.x,ry,r.w,gh,function(gr){
-        var isHover=ssRowHover(list.rowLeft,vy0,list.personalRight,vy1);
-        ssDrawLibraryRowSurface(gr,list,ry,gh,isHover,j%2===1);
-        ssDrawTrackLead(gr,playX,ry,playW,gh,false);
-        if(!isPlaying)tR(gr,String(row.n),FONT.rowNum,COL.text2,numX,ry,numW,gh);
+      var striped=flat&&row.n%2===0;
+      ssDrawCachedRow(gr,'song:'+row.ti+(striped?':stripe':'')+(isPlaying?':playing':''),r.x,ry,r.w,gh,function(gr){
+        ssListRowSurface(gr,list,ry,gh,isPlaying,s,striped);
+        if(!isPlaying)tR(gr,String(row.n),FONT.rowNum,COL.text3,numX,ry,numW,gh);
         var detail='';
         if(flat){
-          drawCover(gr,coverX,ry+(gh-cs)/2,cs,rSm,t.h,t.album||t.title,t.artkey);
+          drawCover(gr,coverX,ry+Math.round((gh-cs)/2),cs,Math.round(6*s),t.h,t.album||t.title,t.artkey);
           detail=!showAlbum&&t.album&&t.album!==t.title?[t.artist,t.album].filter(Boolean).join(' '+CH_DOT+' '):t.artist;
         }
-        ssDrawTrackLabels(gr,t.title,detail,isPlaying?COL.green:COL.text,titleX,ry,titleW,gh,s);
-        if(showAlbum)tL(gr,t.album,FONT.rowCell,COL.text2,colX,ry,colW,gh);
-        else if(showArtist)tL(gr,t.artist,FONT.rowCell,COL.text2,colX,ry,colW,gh);
-        drawIcon(gr,'more',isHover?COL.text:COL.text2,moreX,moreY,moreW,moreW,Math.round(17*s));
-        tR(gr,t.len,FONT.rowCell,COL.text2,rx-durW,ry,durW,gh);
+        ssListLabels(gr,isPlaying||striped,function(gr){
+          var separate=columns&&columns.artistW;
+          ssDrawTrackLabels(gr,t.title,separate?'':detail,isPlaying?(COL.accentText||COL.green):COL.text,titleX,ry,titleW,gh,s);
+          if(separate)tL(gr,t.artist,FONT.rowCell,COL.text2,columns.artistX,ry,columns.artistW,gh);
+          if(showAlbum)tL(gr,t.album,FONT.rowCell,COL.text2,colX,ry,colW,gh);
+          else if(showArtist)tL(gr,t.artist,FONT.rowCell,COL.text2,colX,ry,colW,gh);
+          tR(gr,t.len,FONT.rowCell,COL.text2,rx-durW,ry,durW,gh);
+        });
       },flat);
-      HB_TR.push({x0:list.rowLeft,y0:vy0,x1:list.personalRight,y1:vy1,rowY:ry,rowH:gh,songs:true,ti:row.ti,pgx0:playX,pgx1:playX+playW,playOnHover:true,playVisible:true,playId:t.h?ssTrackID(t.h):row.ti,more:{x0:moreX,y0:moreY,x1:moreX+moreW,y1:moreY+moreW},favoriteX:rx+Math.round(4*s)});
+      HB_TR.push({rowBase:striped&&!isPlaying?COL.listStripe:COL.base,x0:list.rowLeft,y0:vy0,x1:list.personalRight,y1:vy1,rowY:ry,rowH:gh,songs:true,ti:row.ti,pgx0:playX,pgx1:playX+numW,playOnHover:true,playVisible:false,playId:t.h?ssTrackID(t.h):row.ti,more:{x0:moreX,y0:moreY,x1:moreX+moreW,y1:moreY+moreW},favoriteX:rx+Math.round(4*s)});
       if(isPlaying)ssMeterCell={row:HB_TR[HB_TR.length-1],x:numX,w:numW,scale:s};
     } else {
       /* Group header: every kind is the same block on the same rhythm (GAP, artwork, PADB),
@@ -140,13 +139,14 @@ function drawSongs(gr,r){
     }
   }
   layer.finish();gr=parentGr;
-  var headH=Math.round(20*s),clockW=Math.round(16*s),ruleY=listTop+Math.round(26*s);
+  var headH=Math.round(20*s),ruleY=listTop+Math.round(26*s);
   tR(gr,'#',FONT.head,COL.text2,numX,listTop,numW,headH);
   tL(gr,'歌曲',FONT.head,COL.text2,titleX,listTop,titleW,headH);
+  if(columns&&columns.artistW)tL(gr,'歌手',FONT.head,COL.text2,columns.artistX,listTop,columns.artistW,headH);
   if(showAlbum)tL(gr,'专辑',FONT.head,COL.text2,colX,listTop,colW,headH);
   else if(showArtist)tL(gr,'歌手',FONT.head,COL.text2,colX,listTop,colW,headH);
-  drawIcon(gr,'clock',COL.text2,rx-clockW,listTop,clockW,headH,Math.round(15*s));
+  tR(gr,'时长',FONT.head,COL.text2,rx-durW,listTop,durW,headH);
   gr.DrawLine(lx,ruleY,rx,ruleY,1,COL.line);
-  drawScrollbar(gr,r.x+r.w-10,rowsTop,viewH,songsScroll,maxPx,viewH,contentH,[r.x,r.y,r.x+r.w,cropY]);
+  drawScrollbar(gr,r.x+r.w-10,rowsTop+header.folded,header.viewport,songsScroll,maxPx,header.viewport,contentH,[r.x,r.y,r.x+r.w,cropY]);
   drawGroupMenu(gr);
 }

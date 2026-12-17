@@ -29,33 +29,30 @@ function ssNavGlideRect(key,targetY,targetH){
   return {y:Math.round(ssNavGlide.fromY+(ssNavGlide.toY-ssNavGlide.fromY)*ease),h:Math.round(ssNavGlide.fromH+(ssNavGlide.toH-ssNavGlide.fromH)*ease)};
 }
 // one sidebar playlist row: compact cover + name + subtitle
-function ssNavSelectFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?22:16):COL.rowActive;}
+function ssNavSelectFill(){return COL.accentTint||COL.rowActive;}
 function ssNavHoverFill(){return typeof ssInk==='function'?ssInk(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark'?12:8):COL.rowHover;}
-function ssDrawNavAccentBar(gr,x,pillY,pillH,rad,s){
-  var barW=Math.max(3,Math.round(3*s));
-  var straightH=Math.max(10,pillH-Math.round(rad*2));
-  var barH=Math.min(straightH,Math.max(12,Math.round(pillH*0.48)));
-  if((pillH-barH)%2!==0&&barH>8)barH-=1;
-  var barY=pillY+(pillH-barH)/2, r=Math.max(1,Math.floor(barW/2));
-  if(gr&&typeof gr.FillRoundRect==='function'&&barW>=r*2&&barH>=r*2)gr.FillRoundRect(x,barY,barW,barH,r,r,COL.green);
-  else ssFillContinuousRect(gr,x,barY,barW,barH,r,r,COL.green);
-}
 function drawNavRow(gr,y,h,on,hov,pi,name,sub,picked,isSource){
   var s=ssDensity,pad=Math.round(12*s),rm=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rs=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
   var pillY=Math.round(y)+2,pillH=Math.round(h)-4;
   if(on||hov||picked) ssFillContinuousRect(gr,R.navLib.x+pad,pillY,R.navLib.w-pad*2,pillH,rm,rm,on||picked?ssNavSelectFill():ssNavHoverFill());
-  else if(isSource&&typeof ssAccent==='function') ssFillContinuousRect(gr,R.navLib.x+pad,pillY,R.navLib.w-pad*2,pillH,rm,rm,ssAccent(14));
-  if(isSource) ssDrawNavAccentBar(gr,R.navLib.x+pad,pillY,pillH,rm,s);
-  var cs=Math.round(34*s), cx=R.navLib.x+Math.round(18*s), cy=y+Math.round((h-cs)/2);
+  var cs=Math.round(30*s), cx=R.navLib.x+Math.round(20*s), cy=y+Math.round((h-cs)/2);
   if(pi>=0) drawPlCover(gr,cx,cy,cs,rs,pi,name); else drawLibCover(gr,cx,cy,cs,rs);
   if(gr&&typeof gr.DrawPolygon==='function'&&typeof strokeRound==='function'&&typeof ssInk==='function'){
     var navDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
     strokeRound(gr,cx,cy,cs,cs,rs,1,ssInk(navDark?24:14));
   }
-  var right=R.navLib.x+R.navLib.w,badgeReserve=picked?36:(isSource&&!(hov&&pi>=0))?26:(hov&&pi>=0)?24:0;
-  var tx=cx+cs+Math.round(10*s),tw=Math.max(1,right-pad-Math.round(8*s)-tx-badgeReserve);
-  tL(gr,name,FONT.pl,isSource?COL.green:COL.text,tx,y+Math.round(7*s),tw,Math.round(18*s));
-  tL(gr,isSource?('播放来源 · '+sub):sub,FONT.plSub,isSource?COL.green:COL.text3,tx,y+Math.round(25*s),tw,Math.round(15*s));
+  var right=R.navLib.x+R.navLib.w,tx=cx+cs+Math.round(9*s),font=FONT.pl||FONT.nav;
+  var tw=right-pad-Math.round(8*s)-tx;
+  if(picked||isSource)tw-=Math.round((picked?28:21)*s);
+  else if(pi>=0&&R.navLib.w>=200*s){
+    var count=String(sub),cw=Math.round(Math.max(18,count.length*8)*s),reserve=cw+Math.round(7*s);
+    if(typeof ssMeasureText==='function'&&ssMeasureText(gr,name,font,h)<=tw-reserve){
+      if(!hov)tR(gr,count,FONT.plSub,COL.text3,tx+tw-cw,y,cw,h);
+      tw-=reserve;
+    }
+  }
+  if(hov&&pi>=0)tw=Math.min(tw,right-36-tx);
+  tL(gr,name,font,on?(COL.accentText||COL.green):COL.text,tx,y,Math.max(1,tw),h);
   if(picked)drawIcon(gr,'check',COL.green,right-Math.round(40*s),y,Math.round(20*s),h,Math.round(15*s));
   else if(isSource&&!(hov&&pi>=0)&&typeof drawIcon==='function')drawIcon(gr,'equalizer',COL.green,right-pad-Math.round(22*s),y,Math.round(16*s),h,Math.round(13*s));
 }
@@ -65,12 +62,12 @@ function ssDrawNavItem(gr,x,w,y,h,icon,label,on,hov,rightText,s,glideKey){
   if(on){
     var g=glideKey?ssNavGlideRect(glideKey,pillY,pillH):{y:pillY,h:pillH};
     ssFillContinuousRect(gr,x+pad,g.y,w-pad*2,g.h,rItem,rItem,ssNavSelectFill());
-    ssDrawNavAccentBar(gr,x+pad,g.y,g.h,rItem,s);
+
   }else if(hov){
     ssFillContinuousRect(gr,x+pad,pillY,w-pad*2,pillH,rItem,rItem,ssNavHoverFill());
   }
-  var isz=Math.round(16*s),ix=x+Math.round(20*s),iy=y+Math.round((h-isz)/2);
-  drawIcon(gr,icon,on?COL.green:(hov?COL.text:COL.text2),ix,iy,isz,isz,isz);
+  var isz=Math.round(18*s),ix=x+Math.round(25*s),iy=y+Math.round((h-isz)/2);
+  drawIcon(gr,icon,on?COL.green:hov?COL.text:COL.text2,ix,iy,isz,isz,isz);
   var tx=ix+isz+Math.round(10*s),countW=0;
   if(rightText){
     countW=Math.max(Math.round(36*s),Math.round((rightText.length*7+6)*s));
@@ -79,17 +76,17 @@ function ssDrawNavItem(gr,x,w,y,h,icon,label,on,hov,rightText,s,glideKey){
     countW+=Math.round(6*s);
   }
   var tw=Math.max(1,x+w-pad-Math.round(8*s)-countW-tx);
-  tL(gr,label,FONT.pl,on?COL.text:(hov?COL.text:COL.text2),tx,y,tw,h);
+  tL(gr,label,FONT.nav||FONT.pl,on?(COL.accentText||COL.green):COL.text,tx,y,tw,h);
 }
 function ssDrawNavSearchField(gr,x,w,y,h,on,hov,s){
   var pad=Math.round(12*s),bx=x+pad,bw=w-pad*2,rBox=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  ssFillContinuousRect(gr,bx,y,bw,h,rBox,rBox,on?COL.base:(hov?COL.hover:COL.input));
-  if(typeof ssStrokeContinuousRect==='function')
+  ssFillContinuousRect(gr,bx,y,bw,h,rBox,rBox,on?COL.base:(hov?COL.hover:typeof ssInk==='function'?ssInk(13):COL.input));
+  if(on&&typeof ssStrokeContinuousRect==='function')
     ssStrokeContinuousRect(gr,bx+.5,y+.5,bw-1,h-1,rBox,rBox,1,on?COL.green:COL.line);
-  var isz=Math.round(15*s),ix=x+Math.round(20*s),iy=y+Math.round((h-isz)/2);
+  var isz=Math.round(18*s),ix=x+Math.round(24*s),iy=y+Math.round((h-isz)/2);
   drawIcon(gr,'search',on?COL.green:COL.text3,ix,iy,isz,isz,isz);
   var tx=ix+isz+Math.round(10*s),tw=Math.max(1,bx+bw-Math.round(10*s)-tx);
-  tL(gr,'搜索',FONT.pl,on?COL.text:COL.text3,tx,y,tw,h);
+  tL(gr,'搜索',FONT.nav||FONT.pl,on?COL.text:COL.text3,tx,y,tw,h);
   return {x0:bx,y0:y,x1:bx+bw,y1:y+h};
 }
 function drawNav(gr){
@@ -99,8 +96,8 @@ function drawNav(gr){
   // Top primary navigation: macOS-style search field + Home entry.
   gr.FillSolidRect(R.navTop.x,R.navTop.y,R.navTop.w,R.navTop.h,COL.black);
   var s=ssDensity,pad=Math.round(12*s),topGap=Math.round(8*s);
-  var searchH=Math.min(Math.round(30*s),Math.max(Math.round(24*s),Math.floor((R.navTop.h-topGap-Math.round(8*s))/2)));
-  var itemH=Math.min(Math.round(30*s),Math.max(Math.round(24*s),Math.floor((R.navTop.h-topGap-Math.round(8*s))/2)));
+  var searchH=Math.min(Math.round(36*s),Math.max(Math.round(24*s),Math.floor((R.navTop.h-topGap-Math.round(8*s))/2)));
+  var itemH=Math.min(Math.round(40*s),Math.max(Math.round(24*s),Math.floor((R.navTop.h-topGap-Math.round(8*s))/2)));
   var sy=R.navTop.y+Math.round((R.navTop.h-searchH-itemH-topGap)/2),hy=sy+searchH+topGap;
   var son=(view==='search'),shov=hv(R.navTop.x+pad,sy,R.navTop.x+R.navTop.w-pad,sy+searchH);
   HB_SEARCH=ssDrawNavSearchField(gr,R.navTop.x,R.navTop.w,sy,searchH,son,shov,s);
@@ -110,15 +107,15 @@ function drawNav(gr){
   var gapY=R.navTop.y+R.navTop.h;
   gr.FillSolidRect(R.navTop.x,gapY,R.navTop.w,R.navLib.y-gapY,COL.black);
   gr.FillSolidRect(R.navLib.x,R.navLib.y,R.navLib.w,R.navLib.h,COL.black);
-  var secX=R.navLib.x+Math.round(20*s),secW=Math.max(1,R.navLib.w-Math.round(36*s)),secH=Math.round(20*s),secPad=Math.round(4*s);
+  var secX=R.navLib.x+Math.round(24*s),secW=Math.max(1,R.navLib.w-Math.round(36*s)),secH=Math.round(20*s),secPad=Math.round(7*s);
   var active=plman.ActivePlaylist, pls=visiblePlaylists();
-  var footH=72*s, footTop=R.navLib.y+R.navLib.h-footH;   // pinned "add playlist" footer, always visible
-  var rowH=Math.round(30*s),pinY=R.navLib.y+Math.round(48*s),libRowsH=rowH*5;
-  tL(gr,'音乐库',FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
+  var footH=54*s, footTop=R.navLib.y+R.navLib.h-footH;   // pinned "add playlist" footer, always visible
+  var rowH=Math.round(Math.min(41*s,Math.max(30*s,R.navLib.h*.058))),pinY=R.navLib.y+Math.round(34*s),libRowsH=rowH*5;
+  tL(gr,'音乐库',FONT.navSection||FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
   var personalEnabled=typeof ssPersonalEnabled==='function'&&ssPersonalEnabled();
   var personalRoom=R.navLib.h-footH-48*s-libRowsH-40*s;
   var personalH=typeof ssPersonalTitle==='function'?Math.floor(Math.max(25*s,Math.min(rowH,personalRoom/3))):0;
-  var groupGap=Math.round(14*s),secSpan=groupGap+secH+secPad;
+  var groupGap=Math.round(18*s),secSpan=groupGap+secH+secPad;
   var secGap=personalH&&personalRoom>rowH*3+secSpan+Math.round(24*s)?secSpan:Math.round(6*s);
   var plHeadH=secSpan;
   // scrollable playlist list (continuous pixel scroll), cropped just above the footer
@@ -159,7 +156,7 @@ function drawNav(gr){
     var info=typeof ssPlaylistInfo==='function'?ssPlaylistInfo(i2):null;
     var isPicked=!!(ssPickedPlaylists&&ssPickedPlaylists.size&&info&&ssPickedPlaylists.has(info.guid));
     var isSource=!!(playingSourceGuid&&info&&info.guid===playingSourceGuid);
-    drawNavRow(gr,ry,rh,view==='playlist'&&i2===active,rowHov,i2,nm,plCount(i2)+' 首歌曲',isPicked,isSource);
+    drawNavRow(gr,ry,rh,view==='playlist'&&i2===active,rowHov,i2,nm,plCount(i2),isPicked,isSource);
     if(rowHov && ry>=Math.max(listTop,shortRail?scrollTop:listTop)) drawDots(gr,R.navLib.x+R.navLib.w-32,ry+(rh-24)/2,i2);
     if(hy1>hy0) HB_PL.push({x0:R.navLib.x,y0:hy0,x1:R.navLib.x+R.navLib.w,y1:hy1,i:i2,isSource:isSource});
   }
@@ -167,7 +164,7 @@ function drawNav(gr){
   if(!shortRail){
     gr.FillSolidRect(R.navLib.x,R.navLib.y,R.navLib.w,listTop-R.navLib.y,COL.black);
     gr.FillSolidRect(R.navLib.x,cropY,R.navLib.w,R.navLib.y+R.navLib.h-cropY,COL.black);
-    tL(gr,'音乐库',FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
+    tL(gr,'音乐库',FONT.navSection||FONT.plSub,COL.text3,secX,pinY-secH-secPad,secW,secH);
   }
   var libEntries=[
     {icon:'songs',label:'全部歌曲',on:view==='songs'&&songsGroup!=='artist',count:''},
@@ -184,17 +181,17 @@ function drawNav(gr){
   }
   if(personalH){
     var pBase=pinY+libRowsH+secGap;
-    if(secGap>=secSpan)tL(gr,'个人',FONT.plSub,COL.text3,secX,pBase-secH-secPad,secW,secH);
+    if(secGap>=secSpan)tL(gr,'个人',FONT.navSection||FONT.plSub,COL.text3,secX,pBase-secH-secPad,secW,secH);
     var kinds=[{id:'history',icon:'clock'},{id:'favorites',icon:'heart'},{id:'later',icon:'bookmark'}],summary=ssState&&ssState.personal||{};
     for(var p=0;p<kinds.length;p++){
       var kind=kinds[p].id,py=pBase+p*personalH,on=view===kind,hot=hv(R.navLib.x+pad,py,R.navLib.x+R.navLib.w-pad,py+personalH);
       var count=summary[kind==='history'?'history_count':kind==='favorites'?'favorites_count':'later_count']||0;
-      var countText=personalEnabled?(count>0?fmtNum(count):''):'关闭';
+      var countText=personalEnabled&&count>0?fmtNum(count):'';
       ssDrawNavItem(gr,R.navLib.x,R.navLib.w,py,personalH,kinds[p].icon,ssPersonalTitle(kind),on,hot,countText,s,'personal:'+kind);
       HB_PERSONAL.push({x0:R.navLib.x+pad,y0:py,x1:R.navLib.x+R.navLib.w-pad,y1:py+personalH,kind:kind});
     }
   }
-  tL(gr,'歌单',FONT.plSub,COL.text3,secX,listTop-secH-secPad,secW,secH);
+  tL(gr,'我的歌单',FONT.navSection||FONT.plSub,COL.text3,secX,listTop-secH-secPad,secW,secH);
   if(shortRail){
     function clipped(box){
       box.y0=Math.max(box.y0,scrollTop);box.y1=Math.min(box.y1,cropY);
@@ -223,6 +220,6 @@ function drawAddPlaylist(gr,footTop,footH){
   var isz=Math.round(16*s), ax=R.navLib.x+Math.round(18*s), ay=by+Math.round((bh-isz)/2);
   drawIcon(gr,'add',drop?COL.green:(hot?COL.text:COL.text2),ax,ay,isz,isz,isz);
   var tx=ax+isz+Math.round(10*s), tw=Math.max(1,bx+bw-Math.round(8*s)-tx);
-  tL(gr,drop?'拖入以导入':'新建歌单',FONT.pl,drop?COL.green:(hot?COL.text:COL.text2),tx,by,tw,bh);
+  tL(gr,drop?'拖入以导入':'新建歌单',FONT.nav||FONT.pl,drop?COL.green:(hot?COL.text:COL.text2),tx,by,tw,bh);
   HB_ADDPL={x0:bx,y0:by,x1:bx+bw,y1:by+bh};
 }

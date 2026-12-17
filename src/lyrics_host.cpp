@@ -1,6 +1,8 @@
 #include <foobar2000/SDK/foobar2000.h>
 #include <foobar2000/SDK/ui_element.h>
 #include <foobar2000/SDK/configStore.h>
+#include <oleauto.h>
+#include <wrl/client.h>
 #include "lyrics_host.hpp"
 #include "eslyric_font.hpp"
 #include <algorithm>
@@ -11,6 +13,8 @@
 #include <vector>
 #include <stdexcept>
 #include <string>
+
+#pragma comment(lib, "oleaut32.lib")
 
 namespace native_ss {
 namespace {
@@ -60,12 +64,77 @@ UINT window_dpi(HWND window) {
 }
 }
 
+bool request_eslyric_search(std::wstring_view title, std::wstring_view artist) {
+    if (title.empty()) return false;
+    const auto module = GetModuleHandleW(L"foo_uie_eslyric.dll");
+    if (!module) return false;
+
+    // ESLyric exposes registration-free COM when its public title field is evaluated.
+    titleformat_object::ptr exposeApi;
+    titleformat_compiler::get()->compile_safe(exposeApi, "%esl_expose_api%");
+    pfc::string8 exposed;
+    if (!playback_control::get()->playback_format_title(nullptr, exposed, exposeApi, nullptr,
+            play_control::display_level_basic) || exposed != "1") return false;
+
+    HANDLE context = INVALID_HANDLE_VALUE;
+    ULONG_PTR cookie = 0;
+    bool activated = false;
+    pfc::onLeaving restore_context([&] {
+        if (activated) DeactivateActCtx(0, cookie);
+        if (context != INVALID_HANDLE_VALUE) ReleaseActCtx(context);
+    });
+    Microsoft::WRL::ComPtr<IDispatch> control;
+    const auto connect = [&] {
+        CLSID classId{};
+        return SUCCEEDED(CLSIDFromProgID(L"eslyric", &classId)) &&
+            SUCCEEDED(CoCreateInstance(classId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&control)));
+    };
+    if (!connect()) {
+        // The legacy script-control marker exposes ESLyric before the caller's context is active.
+        ACTCTXW manifest{sizeof(manifest)};
+        manifest.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+        manifest.hModule = module;
+        manifest.lpResourceName = ISOLATIONAWARE_MANIFEST_RESOURCE_ID;
+        context = CreateActCtxW(&manifest);
+        if (context == INVALID_HANDLE_VALUE) return false;
+        activated = ActivateActCtx(context, &cookie) != FALSE;
+        if (!activated || !connect()) return false;
+    }
+
+    wchar_t method[] = L"RequestLyric";
+    LPOLESTR name = method;
+    DISPID id;
+    if (FAILED(control->GetIDsOfNames(IID_NULL, &name, 1, LOCALE_USER_DEFAULT, &id))) return false;
+    // IDispatch receives the public (title, artist) parameters in reverse order.
+    VARIANT arguments[2]{};
+    arguments[0].vt = arguments[1].vt = VT_BSTR;
+    arguments[0].bstrVal = SysAllocStringLen(artist.data(), static_cast<UINT>(artist.size()));
+    arguments[1].bstrVal = SysAllocStringLen(title.data(), static_cast<UINT>(title.size()));
+    bool requested = false;
+    if (arguments[0].bstrVal && arguments[1].bstrVal) {
+        DISPPARAMS params{arguments, nullptr, 2, 0};
+        requested = SUCCEEDED(control->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD, &params, nullptr, nullptr, nullptr));
+    }
+    for (auto& argument : arguments) VariantClear(&argument);
+    return requested;
+}
+
 class LyricsHost::Impl : public ui_element_instance_callback_receiver {
 public:
     ~Impl() { release(); }
-    void set_light(bool light) {
-        if(light_==light)return;
-        light_=light;
+    void set_light(bool light, const nlohmann::json* request=nullptr) {
+        const auto color=[&](const char* key, COLORREF fallback)->COLORREF{
+            if(!request||!request->contains(key))return fallback;
+            const auto& value=request->at(key);
+            if(!value.is_number_integer()||value<0||value>0xffffff)throw std::runtime_error("无效的歌词颜色");
+            const auto rgb=value.get<unsigned>();
+            return RGB(rgb>>16,rgb>>8,rgb);
+        };
+        const auto base=color("panel_base",light?RGB(255,255,255):RGB(30,30,33));
+        const auto ink=color("panel_ink",light?RGB(90,90,95):RGB(194,197,205));
+        const auto accent=color("panel_highlight",light?RGB(10,110,240):RGB(152,210,255));
+        if(light_==light&&(!request||(base_==base&&ink_==ink&&accent_==accent)))return;
+        light_=light;base_=base;ink_=ink;accent_=accent;
         if(healthy()){
             instance_->notify(ui_element_notify_colors_changed,0,nullptr,0);
             if(IsWindow(window_)&&IsWindowVisible(window_))
@@ -103,6 +172,9 @@ public:
             }
             const auto font_size = request.contains("font_size") ? dimension(request, "font_size", true) : 0;
             if (font_size > 100) throw std::runtime_error("歌词字号超出范围");
+            // A fullscreen panel has its own dark backdrop, independent of the library theme.
+            const auto appearance = request.value("appearance", std::string{});
+            if (appearance == "light" || appearance == "dark") set_light(appearance == "light",&request);
             parent_ = parent;
             ensure_font(font_size);
             if (instance_.is_empty()) create();
@@ -149,9 +221,9 @@ public:
     }
 
     bool query_color(const GUID& which, t_ui_color& result) override {
-        if (which == ui_color_background) result = light_?RGB(255,255,255):RGB(22,23,26);
-        else if (which == ui_color_text) result = light_?RGB(82,82,88):RGB(174,174,178);
-        else if (which == ui_color_highlight) result = light_?RGB(10,110,240):RGB(64,156,255);
+        if (which == ui_color_background) result = base_;
+        else if (which == ui_color_text) result = ink_;
+        else if (which == ui_color_highlight) result = accent_;
         else if (which == ui_color_selection) result = light_?RGB(214,228,252):RGB(34,48,72);
         else if (which == ui_color_darkmode) result = light_?RGB(255,255,255):0;
         else return false;
@@ -179,6 +251,7 @@ private:
     std::vector<std::array<int, 4>> lastExclusions_;
     bool visible_ = false;
     bool light_ = false;
+    COLORREF base_=RGB(30,30,33),ink_=RGB(194,197,205),accent_=RGB(152,210,255);
     bool cfgYahei_ = false, cfgInter_ = false, cfgSegoe_ = false, cfgSimsun_ = false;
     std::string error_;
     std::string lastConfiguration_;

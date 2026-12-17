@@ -2,8 +2,8 @@
 (function(){
  var result={ok:false,checks:[],captures:[],limitations:[]},jobs=[],index=0,startedPlayback=false,visualPlaylist=-1;
  var maximized=[1440,900],standard=[1180,780];
- var pages=['home','artist','album','albums','playlist','songs','search','favorites','history','later','stats','queue','lyrics','fullscreen','fullscreen-playing','modal','track-menu','playback-menu'];
- var fullscreenPages=['fullscreen','fullscreen-playing','fullscreen-menu','fullscreen-submenu','fullscreen-viz'];
+ var pages=['home','artist','album','albums','playlist','songs','search','favorites','history','later','stats','settings','queue','fullscreen','fullscreen-playing','lyrics','modal','track-menu','playback-menu'];
+ var fullscreenPages=['fullscreen','fullscreen-playing','fullscreen-menu','fullscreen-submenu','fullscreen-viz','fullscreen-lyrics'];
  var saved={w:W,h:H,view:view,artist:viewArtist,album:viewAlbum,appearance:SS_APPEARANCE,rightOpen:ssRightOpen,rightTab:rightTab,rightForced:ssRightForced,fsMode:fsMode,fsView:fsView,modal:ssModal,query:searchQuery,
   playlist:plman.ActivePlaylist,wasMaximized:winMaxed(),appearanceProp:window.GetProperty('SmartShuffle: appearance',null),openProp:window.GetProperty('SmartShuffle: right pane open',null),tabProp:window.GetProperty('SmartShuffle: right pane tab',null)};
  function check(value,name){if(!value)throw Error(name);result.checks.push(name);}
@@ -43,11 +43,13 @@
   try{dirtyAll=true;on_paint(gr);}finally{image.ReleaseGraphics(gr);if(typeof image.Dispose==='function')image.Dispose();}
  }
  function checkSpectrumFrames(image){
-  var band=ssFsVizRect(W,H),ink=gdi.CreateImage(24,1),sample=ink.GetGraphics();
-  sample.FillSolidRect(0,0,24,1,COL.base);ink.ReleaseGraphics(sample);
-  // JSplitter quantizes the palette, so use an opaque GDI sample as the reference.
-  var base=ink.GetColourScheme(1)[0]&0xffffff;
-  if(typeof ink.Dispose==='function')ink.Dispose();
+  // Compare each edge against the complete frame, including the cover gradient.
+  var band=ssFsVizRect(W,H),baseline={};
+  for(var edge of [band.y-1,band.y,band.y+band.h-1,band.y+band.h]){
+   var reference=image.Clone(20,edge,24,1);
+   try{baseline[edge]=reference.GetColourScheme(1)[0]&0xffffff;}
+   finally{if(typeof reference.Dispose==='function')reference.Dispose();}
+  }
   for(var frame=0;frame<12;frame++){
    var gr=image.GetGraphics();
    try{
@@ -58,12 +60,13 @@
     var clip=image.Clone(20,row,24,1);
     try{
      var colour=clip.GetColourScheme(1)[0]&0xffffff;
+     var base=baseline[row];
      if(colour!==base)throw Error('Partial spectrum paint leaves a seam at '+row+' on frame '+frame+
        ' ('+colour.toString(16)+' vs '+base.toString(16)+')');
     }finally{if(typeof clip.Dispose==='function')clip.Dispose();}
    }
   }
-  check(true,'Twelve real GDI partial frames leave both spectrum boundaries in the theme colour');
+  check(true,'Twelve real GDI partial frames leave both spectrum boundaries matching the full frame');
  }
  function checkResize(){
   var compact=ssCompactNavWidth;
@@ -100,6 +103,78 @@
    ssCompactNavWidth=compact;window.SetProperty(ssCompactNavKey,compact);
    ssAbortResize();ssWidths.nav=requested.nav;ssWidths.right=requested.right;
    window.SetProperty(SS_WIDTH_KEYS.nav,savedNav);window.SetProperty(SS_WIDTH_KEYS.right,savedRight);
+  }
+ }
+ function checkTextSamples(){
+  var samples=['清透蓝','Crucifix X','Ave Mujica','用 ESLyric 自动补词','需在 ESLyric 开启本地歌词自动保存'];
+  var colors=[RGB(255,255,255),RGB(245,245,247),RGB(216,218,224),RGB(245,245,247),RGB(205,208,216)];
+  var image=gdi.CreateImage(860,9*64),g=image.GetGraphics();
+  try{
+   for(var i=0;i<9;i++){
+    var top=i*64;
+    g.FillSolidRect(0,top,860,64,RGB(30,30,33));
+    g.FillSolidRect(40,top+16,218,32,RGB(4,85,193));
+    g.FillSolidRect(420,top,440,63,RGB(42,42,46));
+    g.DrawString(String(i),FONT.pl,colors[1],5,top+8,30,45,0);
+    for(var j=0;j<samples.length;j++){
+     var x=[40,278,278,434,434][j],y=top+[16,5,30,5,30][j],w=[218,140,140,410,410][j],h=j===0?32:24;
+     if(i===8){
+      var savedMode=SS_APPEARANCE;
+      try{
+       SS_APPEARANCE='dark';
+       var face8=[FONT.action,FONT.npTitle,FONT.npArtist,FONT.pl,FONT.plSub][j];
+       face8=ssFsFont(face8,[16,16,15,16,15][j]/face8.Size);
+       ssText(g,samples[j],face8,colors[j],x,y,w,h,j===0?1:0,false);
+      }finally{SS_APPEARANCE=savedMode;}
+      continue;
+     }
+     var factor=[1,1,2,3,4,2,3,4][i],sz=[16,16,15,16,15][j];
+     var face=j===1||j===2&&i>0?'Segoe UI Semibold':j===2?'Segoe UI':'Microsoft YaHei UI';
+     var f=gdi.Font(face,sz*factor,j===0&&i===0?1:0),fmt=(j===0?1<<28:0)|(1<<24)|0x1000;
+     if(factor===1){
+      g.SetTextRenderingHint(3);
+      g.DrawString(samples[j],f,colors[j],x,y,w,h,fmt);
+     }else{
+      var im=gdi.CreateImage(w*factor,h*factor),sg=im.GetGraphics();
+      sg.SetTextRenderingHint(4);
+      sg.DrawString(samples[j],f,colors[j],0,0,w*factor,h*factor,fmt);
+      im.ReleaseGraphics(sg);
+      var ink=im.Resize(w,h,7);
+      g.DrawImage(ink,x,y,w,h,0,0,w,h);
+      if(i>4)g.DrawImage(ink,x,y,w,h,0,0,w,h,0,150);
+     }
+    }
+   }
+  }finally{image.ReleaseGraphics(g);}
+  image.SaveAs(RR_OUTPUT+'type-samples.png','image/png');
+  check(ssInkTiles.size>=3,'Smooth high contrast labels used the cached ink path');
+ }
+ function checkWindowRoundTrip(){
+  if(SS_APPEARANCE==='light')checkTextSamples();
+  var w=W,h=H,open=ssRightOpen,tab=rightTab,forced=ssRightForced;
+  var min=ssDesktopWindowMinimum(),im=gdi.CreateImage(w,h),gr=im.GetGraphics();
+  function sample(width,height){
+   on_size(width,height);dirtyAll=true;on_paint(gr);
+   var sizes=[];
+   ssDrawScaledLibrary(gr,function(){
+    var labels=['播放','顺序播放','智能随机','一键播放','播放音乐','保存中…'];
+    for(var i=0;i<labels.length;i++){
+     var text=labels[i],face=ssScriptFont(text,FONT.action),height=Math.round(36*ssDensity);
+     var width=Math.ceil(ssMeasureText(gr,text,FONT.action,height))+8;
+     var fit=ssFitActionInk(gr,text,face,width,height);
+     check(ssRunWidth(gr,text,fit)<=width-4&&lineH(gr,fit)<=height+2,'Button ink within '+width+'x'+height+' '+text);
+     sizes.push([fit.Size,width]);
+    }
+   },R.libraryScales.main,true);
+   return JSON.stringify([R.main,R.queue,R.navLib,R.barY,sizes]);
+  }
+  try{
+   on_size(min.width,min.height);ssSetRightPane('lyrics',true);
+   var a=sample(min.width,min.height),b=sample(w,h);
+   check(sample(min.width,min.height)===a&&R.queue.w>0,'Round trip preserves compact drawer and fonts');
+   check(sample(w,h)===b,'Round trip restores maximized layout');
+  }finally{
+   im.ReleaseGraphics(gr);if(typeof im.Dispose==='function')im.Dispose();on_size(w,h);ssSetRightPane(tab,open);ssRightForced=forced;layout(true);dirtyAll=true;
   }
  }
  function checkMaximizedLibraryResize(){
@@ -151,8 +226,88 @@
    ssSetRightPane(tab,open);
   }
  }
+ // Native child windows are absent from off-screen GDI bitmaps. Render the
+ // local rolling renderer separately with an explicit fixture, never to the library.
+ function checkPlayingModal(image,job){
+  check(!ssLyricVisible&&ssThemeLyrics()&&!noLyrics()&&lyrics.lines[0].text==='Across the water'&&lyrics.lines[1].text==='隔着湖面',
+    'Generated sidecar reaches themed fullscreen without an ESLyric child');
+  check(lyrics.lines[0].words.length===3&&ssTimedPrefix(lyrics.lines[0],1)===7,
+    'Enhanced timing reaches the theme and holds between words');
+  if(RR_ISOLATED){
+   var testLine={text:'First second',words:[[0,6,0,.5],[6,6,1.5,2]]},layoutCache={};
+   [0,.75,1.4,2].forEach(function(t,n){
+    var frame=gdi.CreateImage(500,84),ctx=frame.GetGraphics();
+    try{
+     ctx.FillSolidRect(0,0,500,84,COL.base);
+     ssDrawTimedPart(ctx,layoutCache,testLine,testLine.text,0,ssTimedPrefix(testLine,t),FONT.lyric,
+       COL.text,ssAlpha(COL.text,132),0,0,500,84,'c');
+    }finally{frame.ReleaseGraphics(ctx);}
+    frame.SaveAs(RR_OUTPUT+job.mode+'-word-'+n+'.png','image/png');
+    if(typeof frame.Dispose==='function')frame.Dispose();
+   });
+   ssReleaseWordInk(layoutCache);
+  }
+  var g=image.GetGraphics(),start=Date.now();
+  try{
+   ssShow(true);on_paint(g);
+   var base=ssModalImage,grid=SS_GRID;
+   check(!!base&&grid.size>100,'Fullscreen preference caches the complete stage');
+   ssPointerDown(grid.x+10,grid.y+10);
+   start=Date.now();
+   for(var n=0;n<18;n++){
+    var at=Math.round(grid.size*(n+1)/20);
+    on_mouse_move(grid.x+at,grid.y+at,1);on_paint(g);
+   }
+   result[job.mode+'DragMs']=Date.now()-start;
+   check(ssModalImage===base&&Math.abs(ssDraft.x-(at/grid.size*2-1))<.01,'Drag tracks the pointer without recapturing the stage');
+   check(!ssDraftTimer&&ssDragging,'Holding the grid does not arm the preview debounce');
+   ssPointerUp(grid.x+at,grid.y+at);
+   check(!ssDragging&&!ssDraftTimer,'Release commits without a trailing preview timer');
+  }finally{image.ReleaseGraphics(g);}
+  image.SaveAs(RR_OUTPUT+job.mode+'-playing-preference.png','image/png');
+  ssCancel();warmFrame();
+  check(!ssModal&&!ssLyricVisible&&!noLyrics(),'Closing preferences restores themed lyrics');
+  exitFullscreen();ssSetRightPane('lyrics',true);warmFrame();
+  check(!ssLyricVisible&&lyLay.lyr===lyrics&&lyLay.translated[1]&&lyLay.groupEnd[0]===1,'Drawer shares the bilingual track and groups translation lines');
+  var pane=image.GetGraphics();
+  try{dirtyAll=true;on_paint(pane);}finally{image.ReleaseGraphics(pane);}
+  image.SaveAs(RR_OUTPUT+job.mode+'-playing-drawer.png','image/png');
+  check(!SS_LYRIC_BTN&&typeof ssNativeLyrics==='undefined','Drawer has no native lyric switch');
+  check(!!ssLyricStatusBox,'Drawer exposes lyric search status');
+  click(ssLyricStatusBox);
+  check(ssPopup&&ssPopup.levels[0].items.some(function(item){return /^歌词版本/.test(item.label)&&item.children.length>=2;}),
+    'The live drawer exposes local and automatic lyric versions');
+  ssClosePopup();warmFrame();
+  ssShow(true);warmFrame();
+  check(ssModalImage&&!ssLyricVisible,'Desktop preference includes the themed drawer');
+  ssCancel();warmFrame();
+ }
+ function captureLocalLyricSample(image,job){
+  var r=ssFsLyricsRect(W,H,ssFsStageBottom(W,H));
+  if(!r||!NP||!ssLyricVisible&&lyrics&&lyrics!=='none')return;
+  var savedLines=lyrics,savedFor=lyricsFor,savedVisible=ssLyricVisible,savedLayout=lyLay;
+  var state=[lyScroll,lyTarget,lyCur,lyPrevCur,lyLineFade,lySnap];
+  var gr=image.GetGraphics();
+  try{
+   lyricsFor=ssLyricsKey();ssLyricVisible=false;lySnap=true;
+   lyrics=parseLyrics('[00:00.00]風の中で\n[00:00.00]在风中\n[00:00.10]雲の向こうへ\n[00:00.10]去往云的彼端\n[00:00.20]あの夏の空を覚えてる\n[00:00.20]还记得那个夏天的天空\n[00:20]名前を呼んだ\n[00:20]轻声呼唤你的名字\n[00:30]光を追いかけて\n[00:30]追逐着光');
+   drawFsLyricsStage(gr,r);
+   check(lyLay.lyr===lyrics&&lyLay.translated[5]&&lyLay.groupEnd[4]===5,'Local bilingual fixture shares the active timestamp');
+  }finally{
+   image.ReleaseGraphics(gr);
+   lyrics=savedLines;lyricsFor=savedFor;ssLyricVisible=savedVisible;lyLay=savedLayout;
+   lyScroll=state[0];lyTarget=state[1];lyCur=state[2];lyPrevCur=state[3];lyLineFade=state[4];lySnap=state[5];
+  }
+  image.SaveAs(RR_OUTPUT+job.mode+'-local-lyrics-fixture.png','image/png');
+ }
  function capture(job){
   check(appearanceReady(job.mode),'Native and rendered appearance agree: '+job.mode+' '+job.page+' '+W);
+  if(job.page==='stats'&&ssStats.data&&!ssStats.request&&!ssStats.dirty&&Date.now()<ssStats.next&&
+     ssStats.dataRevision===ssStatsRevision(ssState)){
+   var cached=ssStats.data;
+   ssStatsStop();view='home';ssStatsOpen();
+   check(ssStats.data===cached&&!ssStats.request,'Statistics re-entry reuses the current result at '+job.mode+' '+W);
+  }
   if(job.page==='stats')check(!!ssStats.data&&!ssStats.error,'Statistics page receives native data at '+job.mode+' '+W);
   if(ssIsPersonal(job.page)&&ssPersonalEnabled())check(!ssPersonal.loading&&!ssPersonal.error,'Personal page receives native data: '+job.page+' '+job.mode+' '+W);
   var image=gdi.CreateImage(W,H),gr=image.GetGraphics();
@@ -165,8 +320,8 @@
    if(!job.entry)ssDropSceneImage();
    ssDropModalImage();dirtyAll=true;on_paint(gr);
    if(numbered){
-    var row=HB_TR.find(function(item){return numbers.some(function(number){return number.y===item.rowY&&number.x>item.pgx1;});});
-    check(!!row,'Native row paint has a visible number beside its independent playback hit target: '+job.page);
+    var row=HB_TR.find(function(item){return numbers.some(function(number){return number.y===item.rowY&&(!item.playVisible?number.x>=item.pgx0&&number.x<item.pgx1:number.x>item.pgx1);});});
+    check(!!row,'Native row paint has a visible number aligned with its playback control: '+job.page);
    }
    if(job.page==='albums'&&RR_MONITOR){
     var disks=getAlbumCatalog().albums.filter(function(album){return /\[Disc\s+\d+\]$/i.test(album.album);});
@@ -185,12 +340,16 @@
      var titleWidth=ssMeasureText(gr,npTitleStr,ssFsFont(FONT.fsTitle,scale),Math.round(45*scale));
      result.fullscreenTitle={titleWidth:titleWidth,availableWidth:stage.textW,cover:stage.size};
      check(!!HB_SEEK,'Playing fullscreen retains an interactive seek rail');
+    }else if(ssResumeTrack()){
+     check(!!HB_SEEK===(ssResumeTrack().duration>0),'Idle fullscreen reflects saved playback duration');
     }else{
-     check(!HB_SEEK&&HB_FS.some(function(box){return box.act==='featured';}),'Idle fullscreen keeps the album action and hides the inactive seek rail');
+     check(!HB_SEEK&&HB_FS.some(function(box){return box.act==='featured';}),'Idle fullscreen keeps the album action and hides the inactive seek rail '+[fsView,!!NP,!!HB_SEEK,HB_FS.map(function(b){return b.act;})]);
     }
     var exit=footerControl('fullscreen'),mode=footerControl('playback_mode');
-    check(!!exit&&['x0','y0','x1','y1'].every(function(key){return exit[key]===job.entry[key];}),
-      'Fullscreen toggle uses the identical desktop footer rectangle');
+    check(!!exit&&exit.x0>=0&&exit.x1<=W&&exit.y0>=0&&exit.y1<=H&&exit.x1>exit.x0&&exit.y1>exit.y0&&
+      (NP?exit.x1<W/2&&exit.y1<H/2:exit.x0>W/2&&exit.y0>H/2),
+      'Fullscreen toggle stays in the upper left while playing, in the lower right when idle');
+    if(NP)check(HB_SEEK.y1<footerControl('play').y0&&HB_SEEK.w>W*.75,'Wide seek rail clears playback controls');
     check(!!mode&&mode.x0>W/2&&mode.x1<=W,'Fullscreen playback mode fits beside the transport');
     if(job.modeAnchor){
      check(!!ssPopup&&ssPopup.anchor===job.modeAnchor&&fsMode&&ssPopupImage===null,
@@ -224,16 +383,34 @@
     check(last.y1<nextGroup.y0&&(nextGroup.scope!=='remaining'||nextGroup.queueIndex===0),'Manual queue and automatic rows have separate sections and retain their own indices');
    }
   }
-  if(job.page==='modal')check(SS_HB.length===5,'Preference modal exposes three presets plus Cancel and Apply');
+  if(job.page==='modal')check(['balanced','familiar','explore','cancel','apply','strategy-round','strategy-free'].every(function(act){return SS_HB.some(function(b){return b.act===act;});}),'Preference modal exposes both strategies and three presets plus Cancel and Apply');
   if(ssIsPersonal(job.page)&&!ssPersonalEnabled())check(HB_TR.length===0&&HB_PERSONAL_ACTIONS.length===1&&HB_PERSONAL_ACTIONS[0].settings,'Disabled personal page shows a settings action and no track rows: '+job.page+' '+job.mode+' '+W);
   var name=job.mode+'-'+job.w+'x'+job.h+'-'+job.page+'.png';
   try{
    image.SaveAs(RR_OUTPUT+'screens\\'+name,'image/png');
    if(job.page==='fullscreen-viz')checkSpectrumFrames(image);
+   if(job.page==='fullscreen-lyrics'){
+    if(typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED)checkPlayingModal(image,job);
+    else captureLocalLyricSample(image,job);
+   }
   }finally{if(typeof image.Dispose==='function')image.Dispose();}
+  if(job.page==='settings'&&typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED){
+   var originalTab=ssSettingsTab;
+   try{
+    ssSettingsTab='desktop_lyrics';warmFrame();
+    var sw=HB_SETTINGS.find(function(b){return b.act==='toggle-dly-karaoke';});
+    check(!!sw,'Desktop karaoke toggle is visible in '+job.mode);
+    var key='sw-dly-karaoke',initial=ssSettingsLiveToggleVal(key);
+    var cx=(sw.x0+sw.x1)/2,cy=(sw.y0+sw.y1)/2;
+    ssSettingsClick(cx,cy);
+    check(ssSettingsLiveToggleVal(key)!==initial,'First click updates the switch before the reply in '+job.mode);
+    ssSettingsClick(cx,cy);
+    check(ssSettingsLiveToggleVal(key)===initial,'Second click reverses pending intent in '+job.mode);
+   }finally{ssSettingsTab=originalTab;warmFrame();}
+  }
   var geometry=null;
   if(job.page==='songs'||job.page==='playlist'||job.page==='albums'){
-   var nav=HB_PL.find(function(row){return row.y1-row.y0>=Math.floor(58*R.libraryScales.nav);});
+   var nav=HB_PL.find(function(row){return row.y1-row.y0>=Math.floor(46*R.libraryScales.nav);});
    var item=job.page==='albums'?HB_CARD[0]:HB_TR[0];
    check(!!nav&&!!item,'Library page has rendered nav and content targets: '+name);
    var mainScale=R.libraryScales.main,padding=Math.round(M.cpad*mainScale);
@@ -248,16 +425,43 @@
     check(!!item.more&&Math.abs(item.more.x0-columns.moreX)<=1,'Track actions match the shared reading columns: '+name);
     geometry=item.rowH;
    }
-   check(Math.abs(nav.y1-nav.y0-58*R.libraryScales.nav)<=1,'Playlist nav row follows the sidebar scale: '+name);
+   check(Math.abs(nav.y1-nav.y0-46*R.libraryScales.nav)<=1,'Playlist nav row follows the sidebar scale: '+name);
   }
   result.captures.push({libraryScale:R.libraryScales,libraryGeometry:geometry,file:name,view:view,width:W,height:H,appearance:SS_APPEARANCE,nativeAppearance:ssState.theme.appearance,rightOpen:ssRightOpen,rightTab:rightTab,rightWidth:R.queue.w,mainWidth:R.main.w,statsError:ssStats.error||'',personalError:ssPersonal.error||''});
   check(R.main.w>0&&R.main.h>0,name+' has positive content bounds');
+ }
+ function checkLyricExperiment(job,done){
+  var original=ssSettingsTab;
+  ssSettingsTab='desktop_lyrics';
+  function toggle(name){return HB_SETTINGS.find(function(b){return b.act==='toggle-dly-'+name;});}
+  function change(target){
+   warmFrame();
+   var sw=toggle('experimental'),deadline=Date.now()+5000;
+   check(sw&&ssSettingsLiveToggleVal('sw-dly-experimental')!==target,'Experiment can be toggled to '+target+' in '+job.mode);
+   ssSettingsClick((sw.x0+sw.x1)/2,(sw.y0+sw.y1)/2);
+   (function waitForReply(){try{
+    if(Date.now()>deadline)throw Error('Experiment was not acknowledged in '+job.mode);
+    if(ssState.desktop_lyrics.experimental_lyrics!==target){window.SetTimeout(waitForReply,60);return;}
+    window.SetTimeout(function(){try{
+     var frame=gdi.CreateImage(W,H),ctx=frame.GetGraphics();
+     try{
+      try{dirtyAll=true;on_paint(ctx);}finally{frame.ReleaseGraphics(ctx);}
+      frame.SaveAs(RR_OUTPUT+job.mode+'-lyrics-'+(target?'on':'off')+'.png','image/png');
+     }finally{if(typeof frame.Dispose==='function')frame.Dispose();}
+     check(toggle('experimental')&&toggle('auto-search')&&['online','align','karaoke'].every(function(id){return !!toggle(id)===target;}),
+       'Confirmed experiment '+target+' controls all three children in '+job.mode);
+     if(!target){change(true);return;}
+     ssSettingsTab=original;warmFrame();done();
+    }catch(e){finish(e);}},200);
+   }catch(e){finish(e);}})();
+  }
+  change(false);
  }
  function next(){
   if(index>=jobs.length){finish();return;}
   var job=jobs[index++];
   try{
-   if(startedPlayback){fb.Stop();startedPlayback=false;}
+   if(startedPlayback){fb.Stop();startedPlayback=false;index--;window.SetTimeout(next,350);return;}
    reset();ssSend('theme_appearance',{appearance:job.mode});
    if(visualPlaylist>=0&&plman.ActivePlaylist!==visualPlaylist)plman.ActivePlaylist=visualPlaylist;
    var isFullscreen=fullscreenPages.indexOf(job.page)>=0;
@@ -303,7 +507,9 @@
    if(RR_MONITOR&&isFullscreen){
     job.entry=footerControl('fullscreen');
     check(!!job.entry,'Fullscreen opens from the desktop footer');
-    clickFullscreen(job.entry);check(fsMode,'Clicking the desktop footer enters fullscreen');warmFrame();
+    clickFullscreen(job.entry);check(fsMode,'Clicking the desktop footer enters fullscreen');
+    if(fullPlaying)setFsView(job.page==='fullscreen-viz'?'viz':job.page==='fullscreen-lyrics'?'lyrics':'default');
+    warmFrame();
    }
    if(job.page==='playback-menu'){
     var modeButton=footerControl('playback_mode');
@@ -318,6 +524,7 @@
    var started=Date.now();
    (function ready(){try{
     var loaded=appearanceReady(job.mode)&&(job.page!=='stats'||!!ssStats.data||!!ssStats.error)&&(!ssIsPersonal(job.page)||!ssPersonalEnabled()||!ssPersonal.loading);
+    if(typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED&&job.page==='fullscreen-lyrics')loaded=loaded&&!noLyrics()&&lyricsFor===ssLyricsKey();
     if(RR_MONITOR&&!RR_BACKGROUND){
      if(UIWizard.WindowState===0&&!job.restoredWindow){
       job.restoredWindow=true;UIWizard.WindowRestore();if(!winMaxed())UIWizard.ToggleMaximize();
@@ -333,7 +540,10 @@
      layout(true);
      check(fsMode===isFullscreen&&(RR_BACKGROUND||winMaxed())&&W===RR_MONITOR.width&&H===RR_MONITOR.height,
        (RR_BACKGROUND?'Bitmap matches the physical monitor in ':'Panel covers the physical monitor in ')+(isFullscreen?'player fullscreen':'maximized library')+': '+job.mode+' '+job.page);
-     if(RR_MONITOR_PAGES&&job.page==='home'&&job.mode==='light'&&W>=1920)checkMaximizedLibraryResize();
+     if(RR_MONITOR_PAGES&&job.page==='home'&&W>=1920){
+      if(typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED)checkWindowRoundTrip();
+      if(job.mode==='light')checkMaximizedLibraryResize();
+     }
     }
     if(fullMenu){
      warmFrame();job.modeAnchor=footerControl('playback_mode');
@@ -347,6 +557,11 @@
      check(!!submenu,'A live secondary menu is available: '+job.page);
      click(submenu);
     }
+    // Record the settled panel, not the transparent first frame of its opening animation.
+    if(fullMenu||job.page==='track-submenu'){window.SetTimeout(captureReady,420);return;}
+    if(job.page==='settings'&&typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED){checkLyricExperiment(job,captureReady);return;}
+    captureReady();
+    function captureReady(){try{
     capture(job);
     if(fullMenu){
      on_key_down(27);warmFrame();
@@ -356,8 +571,8 @@
     }
     if(job.page==='queue'&&demoId){
      var queued=HB_Q.find(function(row){return row.scope==='priority'&&row.track_id===demoId;});
-     check(!!queued&&!queued.remove&&!!queued.more&&queued.more.x1-queued.more.x0>=34,
-       'Priority queue exposes a single full-sized action target');
+     check(!!queued&&!!queued.remove&&!!queued.more&&queued.remove.x1<=queued.more.x0&&queued.more.x1-queued.more.x0>=34,
+       'Priority queue exposes separate remove and more actions');
      var more=queued.more,x=(more.x0+more.x1)/2,y=(more.y0+more.y1)/2;
      on_mouse_lbtn_down(x,y);on_mouse_lbtn_up(x,y);
      check(!!ssPopup&&ssPopup.context&&!!ssPopup.request,'Queue More opens the native context menu');
@@ -383,15 +598,24 @@
      return;
     }
     next();
+    }catch(e){finish(e);}}
    }catch(e){finish(e);}})();
   }catch(e){finish(e);}
  }
- window.SetTimeout(function(){try{
+ window.SetTimeout(function begin(){try{
+  if(typeof RR_ISOLATED!=='undefined'&&RR_ISOLATED){
+   if(!utils.IsFile(RR_OUTPUT+'ready')){window.SetTimeout(begin,100);return;}
+   // Generated WAV handles have no indexed tags. Supply test labels without writing metadata.
+   TF.album=fb.TitleFormat("'春日音乐会 [Disc 1]'");
+   TF.artistName=fb.TitleFormat("'测试乐团'");
+   invalidateLibrary();libItems_=plman.GetPlaylistItems(plman.ActivePlaylist);
+  }
   check(typeof ssSetRightPane==='function','Drawer controller is available');
-  check(ssTextRenderingHint===3&&FONT.title.Name==='Segoe UI'&&FONT.title.Style===0&&FONT.fsTitle.Name==='Segoe UI'&&FONT.fsTitle.Style===0,
-    'Real GDI uses grayscale antialiasing and regular Latin title faces');
-  var cjk=ssScriptFont('字体测试',FONT.title);
-  check(cjk.Name==='Microsoft YaHei UI'&&cjk.Style===0,'Real GDI uses a regular CJK face');
+  var latin=ssHeadingLatinSpec(),east=ssCjkHeadingSpec(),cjk=ssScriptFont('字体测试',FONT.title);
+  function matches(font,spec){return font.Name===gdi.Font(spec.name,font.Size,spec.style).Name&&font.Style===spec.style;}
+  check(ssTextRenderingHint===4&&matches(FONT.title,latin)&&matches(FONT.fsTitle,latin),
+    'Grayscale headings use the configured Latin face: '+FONT.title.Name+' / '+FONT.title.Style);
+  check(matches(cjk,east),'CJK heading uses the configured face: '+cjk.Name+' / '+cjk.Style);
   // Starting playback from the lyrics action can change the host's active playlist.
   // Keep the review playlist stable and representative across both themes.
   var bestCount=0;

@@ -55,9 +55,35 @@ Windows x64，Visual Studio 2022 的 C++ v143 工具集，Windows SDK 10.0.22621
 
 两版共用原生悬浮窗，默认关闭。完整版可用底栏「词」按钮控制显示，右键或 Shift+F10 打开菜单。两版均可用原生「播放 → 随机偏好」菜单和可绑定的 `desktop_lyrics_toggle`、`desktop_lyrics_lock`。锁定时窗口穿透，仍可从菜单和快捷键解锁。拖动主体改变位置，拖动左右边沿改变宽度，拖动中可用 Esc 取消或 Enter 应用。
 
-Bridge v1 的 `desktop_lyrics` 接收 `enabled`、`locked`、`mode`（`bilingual`／`double`／`single`）、`karaoke_fill`、`font_bold`、`font_size`（18–56 pt）、`color_preset`、`opacity`（0.3–1）、`offset_ms`（±10,000 毫秒）、`width`（420–1400 逻辑像素）、`x`、`y` 和 `reset_position`。设置写入 `store.json` 的同名对象。应答与快照另外给出 `visible`、`has_lyrics`、`source`、`current_line` 和 `translation_line`。正值时间偏移会让歌词提前显示。
+Bridge v1 的 `desktop_lyrics` 接收 `enabled`、`auto_search_eslyric`、`experimental_lyrics`、`online_lyrics`、`align_lyrics`、`locked`、`mode`（`bilingual`／`double`／`single`）、`karaoke_fill`、`font_bold`、`font_size`（18–56 pt）、`color_preset`、`opacity`（0.3–1）、`offset_ms`（±10,000 毫秒）、`width`（420–1400 逻辑像素）、`x`、`y` 和 `reset_position`。设置写入 `store.json` 的同名对象。应答与快照另外给出 `visible`、`has_lyrics`、`source`、`current_line` 和 `translation_line`。正值时间偏移会让歌词提前显示。
+
+新版 `desktop_lyrics.experimental_lyrics` 是逐字歌词与 AI 对齐的总开关。缺失或非法值按关闭处理。原有子选项、版本锁定和缓存保持不变。关闭时跳过逐字专用文件、版本查询、预取和 AI，增强型 LRC 只向悬浮窗及主题提供逐句数据。缺词时的 ESLyric 补词仍取决于 `auto_search_eslyric`。切换或恢复配置会取消旧任务、清空内存中的预取结果，重新读取当前曲目并使旧文档版本失效。旧组件未返回此字段时，主题保留原界面和行为。
 
 后台按本地音频同目录的 LRC／TXT、内嵌标签、`profile/lyrics/` 的顺序查找。播放远程曲目时可用宿主已缓存的标签和本机歌词目录。当前缺少歌词或正在显示 profile 歌词时，该目录的变化会触发重查，兼容分次写入。换曲会取消旧查找并丢弃过期结果。暂停时歌词时间轴固定，暂停中跳转会立即更新。Windows 客户区动画关闭时直接落位。
+
+完整版在后台解析本地歌词。Bridge v1 快照的 `lyrics_revision` 标记当前文档版本，`lyrics_loading` 表示查找中。主题按需发送 `lyrics_document`，附 `track_id`（RawPath 加子曲目）、`revision` 和从 0 开始的 `offset`。切歌或版本变化时返回 `stale`。响应中的 `lyrics.lines` 以秒表示时间，已折算 LRC 文件偏移，同时间戳的译文紧随原文。存在 `lyrics.next` 时继续分页。主题在播放时叠加用户偏移，丢弃旧请求。右栏和全屏均由主题绘制，旧版子面板仅在迁移时隐藏。保留原生 `lyrics_panel` 接口兼容旧客户端。
+
+完整版的 `auto_search_eslyric` 默认关闭，开启后即使悬浮窗关闭也会补词。本地查找结束并持续约 400 毫秒无有效内容时，主线程调用 ESLyric 的 `RequestLyric` 提交异步搜索。首次调用失败后，若同一曲目仍缺词，至少间隔两秒再试一次。调用成功后即使没有匹配结果，本次播放也不再请求。ESLyric 按自己的策略自动保存，Smart Shuffle 通过配置目录监听加载 LRC。自动补词打开且没有手动锁定时，普通模式也可采用同名的已保存同步 LRC。若已有歌词，至少三个不同原文行须按顺序匹配，两版各至少 75% 的原文行相同，已有时间轴的对应句在计入文件偏移后须相差不超过 1.5 秒。此比较在读取文件的工作线程完成，不会发起额外请求。
+
+开启实验功能后，逐字行可含 `words`，每项依次为 Unicode 码点起点、码点数量、开始秒数、结束秒数。行和词都已叠加文件及单曲偏移。主题仅再叠加全局偏移。普通行不模拟逐字进度。明文 YRC 支持 `[行起点,时长](词起点,时长,标记)文本` 的毫秒时间，同目录 KRC、QRC 交给 `analyzer/lyrics.py` 处理，转换为同一时间格式。KRC 使用相对时间，QRC 使用绝对时间。输入及解压结果各限制为 1 MiB。格式参考 [AMLL 格式说明](https://amll.dev/en/guides/lyric/formats) 和 [LDDC 的容器说明与实现](https://github.com/chenmozhijin/LDDC/tree/main/LDDC/core/decryptor)。二进制兼容性由生成的容器样本验证，未经各厂商版本实测。
+
+完整版 Bridge v1 新增 `lyrics_policy` 和 `lyrics_offset`，两者均要求当前 `track_id`。前者接收 `policy`（auto、instrumental、hide、vocal），后者接收整数 `offset_ms`（±10000）。配置按路径与子曲目保存在 store.json 的 `lyrics_policies`、`lyrics_offsets`，恢复默认时移除该项。纯音乐和隐藏模式均暂停本组件的查找。自动模式优先保留歌曲旁及内嵌歌词。
+
+共享歌词目录按文件名、可用的 ar/ti 标签和时间轴末尾校验。已知歌手时，单曲名文件必须提供吻合的 ar。未知歌手且无 ar 时仍兼容单曲名文件。歌曲旁文件和内嵌标签视为用户关联。RequestLyric 不返回候选列表，无法对第三方插件内部搜索排序。
+
+完整版的 `desktop_lyrics.online_lyrics` 与 `align_lyrics` 默认关闭。在线搜索并行查询网易云音乐、QQ 音乐、[LRCLIB](https://lrclib.net/docs) 和 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db)。LRCLIB 按歌名、歌手搜索，时长差不超过 3 秒且分数至少 90 才成为候选。优先解析 [Lyricsfile](https://lrclib.net/lyricsfile) 毫秒词时间，格式异常回退到 LRC。AMLL 公开索引每日刷新，在本机按歌名、歌手和可用的专辑筛选，最多请求两个最近版本。录音编号 ISRC 只在本机比较，同编号允许跨专辑匹配，编号冲突时跳过。多歌手曲目可用曲名补查，再在本地核对完整署名。状态字段 `lyrics_search` 记录搜索阶段和来源结果，`lyrics_quality` 表示使用中的时间轴等级。保留主唱和译文，不把和声当成主唱。新平台通过歌曲目录核对歌名、歌手、版本和时长，再按编号取 YRC 或 QRC。若本机 AMLL 索引能通过专辑或 ISRC 确认唯一 QQ 音乐编号，可直接使用该编号。QRC 的位序和标准 DES 的差异对照 [LDDC 格式实现](https://github.com/chenmozhijin/LDDC/blob/main/LDDC/core/decryptor/tripledes.py) 核对。服务返回异常会进入 lyrics_search，不当成数据库无歌词。ESLyric 的独立搜索仍由插件处理。实验功能和两个联网选项都开启时，已有普通歌词也可请求一次 ESLyric 补词。插件只公开整体请求状态，按落盘格式识别 YRC、QRC，不把未保存解释成平台无结果。逐字覆盖通过 lyrics_coverage 返回 total、timed 和 ai，要求一行至少有两个有效的文本起点，首尾相距至少 80 毫秒，且有正时长的片段覆盖至少 80% 的有效字符。空白和标点不足以构成第二个起点。lyrics_alignment 的 partial 表示仍有行缺少逐词时间。
+
+Bridge v1 的 `lyrics_versions` 给出候选摘要，`lyrics_selected` 表示已采用版本，`lyrics_choice` 表示锁定项。`lyrics_version` 仅在实验功能开启时可用，需提交当前 track_id、revision 及 choice，空串自动、local 限本地、refresh 重新查询，其他值须匹配已缓存候选。按路径、子曲目和录音元数据的哈希缓存最多六版，自动模式七天后复查，锁定项优先保留。自动模式会比较有实际文字的词时间、覆盖范围和译文。质量相当时优先采用核验过的搜索结果，同精度的刷新结果可替换旧版本。保留锁定版本，原有逐字时间优先于估算。短片段只按原文和时间补入完整逐句稿，用户锁定的版本仍然优先。网易云对同一首歌最多取三个已核实的发行编号，QQ 音乐最多取两个。服务出错时停止试探后续编号，保留已经取到的逐句稿。下一句在八秒内时等待句界。预取只读实际队列或原生轮次的首项。切歌或切换策略后丢弃旧请求，AI 还需核对原文档版本。
+
+在本机核对原文时，工作进程只接收最多 512 行、20,000 字节的原文作为 `reference`，在构造任何联网请求前移除此字段。比较时忽略空格、标点和署名，按连续四个字符的重合度判断。足够长且明显冲突的候选需要另一个独立来源印证，单条预取结果也需复核。自动选择且允许联网时，如果本机原文足以排除所有缓存候选，可以提前重查。仍有冲突时写入空的 `.reviewed` 文件，用修改时间限制同曲 24 小时内的自动重查，手动刷新不受影响。多位歌手可先按主要署名补查，再校验完整署名。QQ 音乐没有 QRC 时可读取返回的同步 LRC。
+
+`align_lyrics` 使用本地 Whisper tiny 模型缓存，对带时间轴的歌词按行匹配原文和识别词，保留已有词时间、译文及未匹配行。无时间轴的纯文本仍需全文匹配。双行顺序颠倒时优先把有词时间的行作为原文。主题和桌面歌词播放时显示补偿为提前 70 毫秒，暂停时取消，不写入文件或用户偏移。无歌词时使用 Silero VAD 分段抽样，不据此写入永久分类。音频和歌词仅用于本地处理。模型目录为 HF_HOME 或默认用户 Hugging Face 缓存下的 `hub/models--Systran--faster-whisper-tiny/snapshots/<revision>`。成功对齐的词时间按音频内容与歌词时间轴摘要在本机缓存，不覆盖用户文件。若切歌或策略改变，取消子进程并丢弃旧代结果。打包需使用配套的原生组件、主题和分析器。
+
+逐字对齐只在实验功能和对应子开关启用时运行。非提示识别能与原文互证时可使用中日文读音。对难辨认的句子，先在歌曲里找出至少三个不同的可靠片段，再用同一句原文对比时长相近、唱词不同的其他片段。英语提示保留词首空格，最多额外读取句首之前的 320 毫秒。重复片段只有在原文相同且音频波形分段相关时才能转移已测量的时间。
+
+相似副歌只用于发现冲突。同一时间窗内，只有当另一句在全句和差异字词上都有明显更强的音频证据，才撤销可疑的对齐。完全相同的唱词出现在多处时，要求多词证据同时减弱且整句差距足够大。每曲最多额外比较 96 次，保留无提示识别已完整核对的原文。撤销时同时撤下关联的句首校正，保留逐句文本和用户设置。
+
+当连续多句的时间存在偏差时，在四句或五句的重叠片段里核对中间句的词位置。新补入的句子还需通过单独音频片段的比对。分析器私有结果中的 `boundaries` 保存原始句首和复核后的句首，单位为毫秒。原生端核对原文、原位置、词时间、顺序及相邻偏移，按连续至少三句的片段应用。已具备词时间的行和手动偏移受保护。缓存摘要包含算法版本，时间调整和词时间一起校验。关闭实验功能后仍从原始歌词读取逐句时间。
 
 ### 个人记录
 
@@ -130,7 +156,7 @@ Bridge v1 的 `desktop_lyrics` 接收 `enabled`、`locked`、`mode`（`bilingual
 
 底部播放按钮、全屏播放按钮和空格键共用 `ssPlayOrPause()`。**播放中或暂停中**（`fb.IsPlaying || fb.IsPaused`）直接调用 `fb.PlayOrPause()` 并立即重绘底栏（此时与原生 `pc->play_or_pause()` 等价，无需智能起播逻辑，可避免跨桥往返延迟）；**停止状态**仍发送原生 `play_pause`，由 Engine 优先播放手动队列或从保存的随机剩余顺序／上次续播位置起播。明确点击某一首歌曲仍按用户选择播放。
 
-`play_library` 直接读取 SDK 音乐库，不通过桥接传输全量曲目，也不合并仅出现在歌单内的文件。使用独立隐藏来源 `__smartshuffle_library__`，与歌手／搜索结果的 `__verdant_np__` 分开轮次；停止后清理临时来源。长按由已收到的鼠标按下／松开事件确定，移动事件提供的左键标志用于检测丢失的松开；不以全局按键轮询作为起拖条件。事件参数参见 [JSplitter 鼠标回调](https://dima-lur.github.io/jsplitter/module-Callbacks.html#on_mouse_move)。
+`play_library` 直接读取 SDK 音乐库。播放全部歌曲和点播该页面的曲目共用隐藏来源 `__smartshuffle_library__`。停止和重启时保留选中的全部歌曲来源及其轮次。切换播放来源后，清理闲置的隐藏列表。长按由已收到的鼠标按下／松开事件确定，移动事件提供的左键标志用于检测丢失的松开；不以全局按键轮询作为起拖条件。事件参数参见 [JSplitter 鼠标回调](https://dima-lur.github.io/jsplitter/module-Callbacks.html#on_mouse_move)。
 
 完整版的一键原版／新版切换由 `scripts/switch-mode.ps1` 正常退出目标实例，再由 `switch_mode.py` 在离线状态保存当前界面分支并应用另一分支，最后重启。原版基线只从同一目标最早的、安装前组件不存在的有效备份建立；升级不覆盖基线。界面文件与白名单 SQLite 行分支保存，歌单、统计、音频输出不进入分支。原版启动只保留切换入口，不创建 Engine、分析、联网任务或加载私有字体。不要把个人基线打进发行包。
 

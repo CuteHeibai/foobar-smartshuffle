@@ -8,11 +8,34 @@ function harness(){
  vm.createContext(c);vm.runInContext("Math.random=()=>0",c);for(const file of ['../core/corners','cards','home'])vm.runInContext(fs.readFileSync('theme/verdant/views/'+file+'.js','utf8'),c);
  return {c,paints,layers,texts,gr:{FillSolidRect(){},FillGradRect(){},FillRoundRect(){},FillPolygon(){},DrawPolygon(){},FillEllipse(){},SetSmoothingMode(){},DrawLine(){},CalcTextWidth:s=>s.length*8}};
 }
+test('track thumbnails apply the requested corners once per cached size and radius',()=>{
+ const c={},masks=[];
+ vm.runInNewContext(fs.readFileSync('theme/verdant/data/art.js','utf8'),c);
+ const art={Width:400,Height:400,Resize:()=>({ApplyMask:m=>masks.push(m)})};
+ Object.assign(c,{getArtK:()=>art,artLoaded:()=>true,roundMask:(w,r)=>r,thumbCache:{},thumbOrder:[],THUMB_CAP:50,capPut:(cache,order,limit,k,v)=>cache[k]=v});
+ const first=c.getThumb({},'album',44,6);
+ assert.ok(first);assert.equal(c.getThumb({},'album',44,6),first);
+ assert.notEqual(c.getThumb({},'album',44,8),first);
+ assert.deepEqual(masks,[6,8]);
+});
+test('masked album art uses one centered square crop and never distorts or masks the source',()=>{
+ for(const [Width,Height,expected] of [[500,300,[100,0,300,300]],[300,501,[0,100,300,300]]]){
+  const crops=[],masks=[],released=[],art={Width,Height},mask={},gr={DrawImage:(...args)=>crops.push(args)};
+  const copy={GetGraphics:()=>gr,ReleaseGraphics:g=>released.push(g),ApplyMask:m=>masks.push(m)};
+  const c={gdi:{CreateImage:(w,h)=>w===96&&h===96?copy:null},cArtOrder:[],CART_CAP:10,capPut:(cache,order,limit,k,v)=>cache[k]=v};
+  vm.runInNewContext(fs.readFileSync('theme/verdant/data/art.js','utf8'),c);
+  Object.assign(c,{getArt:()=>art,artLoaded:()=>true,albKey:()=> 'cover'});
+  for(let i=0;i<2;i++)assert.equal(c.maskedArt({},'album',96,mask,'r10'),copy);
+  assert.deepEqual(crops,[[art,0,0,96,96,...expected,0,255]]);
+  assert.deepEqual(masks,[mask]);assert.deepEqual(released,[gr]);
+ }
+});
+
 test('home shows real album navigation when verified artist list is empty inside a clipped viewport',()=>{
- const {c,paints,layers,texts,gr}=harness(),r={x:240,y:40,w:900,h:470};c.drawHome(gr,r);
+ const {c,paints,layers,texts,gr}=harness(),r={x:240,y:40,w:580,h:400};c.drawHome(gr,r);
  const cards=c.HB_CARD.filter(a=>a.kind==='album');assert.ok(cards.length>=3);assert.equal(c.HB_HOME_CONTINUE.album.id,'album-7');assert.equal(cards[0].id,'album-0');assert.equal(cards[0].y0,cards[1].y0);assert.ok(cards[0].x1<cards[1].x0);
- assert.equal(layers.length,1);assert.equal(layers[0].done,true);assert.ok(paints.some(a=>a.gr===gr));assert.ok(paints.slice(1).every(a=>a.gr===layers[0].gr));assert.ok(cards.every(a=>a.y0>=layers[0].y&&a.y1<=r.y+r.h));assert.ok(texts.includes('唱片推荐'));
- c.homeScroll=c.homeScrollT=c.HOME_MAXROW;paints.length=0;c.drawHome(gr,r);assert.equal(c.ssHomeAlbums.length,9);assert.equal(c.HB_CARD.at(-1).id,'album-5');assert.ok(c.HB_CARD.every(a=>a.y0>=layers[1].y&&a.y1<=r.y+r.h));
+ assert.equal(layers.length,1);assert.equal(layers[0].done,true);assert.ok(paints.every(a=>a.gr===layers[0].gr));assert.ok(cards.every(a=>a.y0>=layers[0].y&&a.y1<=r.y+r.h));assert.ok(texts.includes('今日推荐'));
+ c.homeScroll=c.homeScrollT=c.HOME_MAXROW;paints.length=0;c.drawHome(gr,r);assert.equal(c.ssHomeAlbums.length,9);assert.equal(c.HB_CARD.at(-1).id,'album-4');assert.ok(c.HB_CARD.every(a=>a.y0>=layers[1].y&&a.y1<=r.y+r.h));
 });
 
 test('home primary control retains the discovery action while playing or paused',()=>{
@@ -32,40 +55,71 @@ test('home primary control retains the discovery action while playing or paused'
  c.getAlbumCatalog=()=>({albums:[{id:'album',album:'A real release',artist:'Artist',handle:{}}]});
  c.drawHome(gr,r);assert.equal(c.HB_HOME_CONTINUE.act,'featured');assert.equal(c.HB_HOME_CONTINUE.album.id,'album');
 });
-test('home opens a parallel album shelf and reflows it without changing tile size',()=>{
- const {c,gr,paints,layers}=harness();
- function grid(width){
-  paints.length=0;c.drawHome(gr,{x:300,y:40,w:width,h:750});
-  const albums=c.HB_CARD.filter(card=>card.kind==='album'),first=albums[0];
-  assert.ok(albums.length>albums.filter(card=>card.y0===first.y0).length);
-  assert.equal(paints[0].x,300+c.M.cpad);assert.equal(paints[0].y,first.y0);
-  assert.ok(first.x0>paints[0].x+paints[0].w);
-  assert.equal(layers.length,0,'the shelf fits without a bitmap seam');assert.ok(paints.every(paint=>paint.gr===gr));
-  assert.equal(c.HB_HOME_ALBUMS.x1,Math.max(...albums.map(card=>card.x1)));
-  return [albums.filter(card=>card.y0===first.y0).length,first.x1-first.x0];
+test('home fills a panoramic recommendation and a five-column shelf at desktop widths',()=>{
+ for(const [w,h] of [[1125,750],[1350,780],[2200,1320]]){
+  const {c,gr,texts}=harness(),images=[];
+  const art={Width:700,Height:900};
+  const filters=[];gr.SetInterpolationMode=mode=>filters.push(mode);
+  c.getArt=()=>art;gr.DrawImage=(...args)=>images.push(args);
+  c.drawHome(gr,{x:300,y:40,w,h});
+  assert.ok(texts.includes('首页')&&texts.includes('今日推荐')&&texts.includes('专辑选览'));
+  assert.equal(images.length,1);assert.deepEqual(filters,[3,5]);
+  const [image,x,y,dw,dh,sx,sy,sw,sh]=images[0];
+  assert.equal(image,art);assert.ok(dw>w*.5&&dh>h*.32);
+  assert.ok(Math.abs(dw/dh-sw/sh)<.03);
+  assert.ok(sx>0&&sy>=0&&sx+sw<art.Width&&sy+sh<=art.Height,'crop printed margins away from banner edges');
+  const cards=c.HB_CARD;
+  assert.equal(cards.length,5);assert.equal(c.HOME_MAXROW,0);
+  assert.equal(cards[0].x0,300+c.M.cpad);
+  assert.equal(cards[4].x1,300+w-c.M.cpad);
+  assert.equal(c.HB_HOME_ALBUMS.x1,cards[4].x1);
+  assert.ok(cards.every(a=>a.y0===cards[0].y0&&a.y0>y+dh&&a.y1<=40+h));
+  const gaps=cards.slice(1).map((a,i)=>a.x0-cards[i].x1);
+  assert.ok(Math.max(...gaps)-Math.min(...gaps)<=1);
  }
- assert.deepEqual(grid(1125),[3,157]);
- assert.deepEqual(grid(799),[2,157]);
- grid(1125);
- const g1125=c.HB_CARD.filter(card=>card.kind==='album');
- assert.equal(g1125[1].x0-g1125[0].x1,24,'the shelf keeps the shared column gap');
- assert.equal(c.HB_HOME_ALBUMS.x1,g1125[2].x1,'the link ends on the capped shelf, not the panel');
- assert.ok(c.HB_HOME_ALBUMS.x1<300+c.M.cpad+1125-40);
 });
 
-test('desktop-width home fills the shelf with four larger cards per row',()=>{
- const {c,gr}=harness();
- c.drawHome(gr,{x:280,y:40,w:2200,h:1320});
- const cards=c.HB_CARD.filter(card=>card.kind==='album');
- assert.equal(cards.filter(card=>card.y0===cards[0].y0).length,4);
- assert.ok(cards[0].x1-cards[0].x0>157);
- assert.ok(c.HB_HOME_ALBUMS.x1>1800);
+test('the shelf uses distinct recent catalog albums only when history is available',()=>{
+ const {c,gr,texts}=harness(),r={x:300,y:40,w:1125,h:750};
+ const albums=c.getAlbumCatalog().albums,byKey=new Map(albums.map(a=>[JSON.stringify([a.artist.toLowerCase(),a.album.toLowerCase()]),a]));
+ const page=[12,12,16,23,25,29].map(i=>albums[i]);
+ let calls=0;
+ Object.assign(c,{ssState:{pid:12,personal:{enabled:true,history_enabled:true,history_count:6,revision:10}},getAlbumCatalog:()=>({albums,byKey}),
+   ssSend(op,args,reply){calls++;assert.equal(op,'personal_list');reply({personal:{kind:'history',revision:10,items:page}});}});
+ c.drawHome(gr,r);c.drawHome(gr,r);
+ assert.equal(calls,1);assert.ok(texts.includes('最近播放'));
+ assert.deepEqual(Array.from(c.HB_CARD,x=>x.id),['album-12','album-16','album-23','album-25','album-29']);
+ c.ssState.personal.enabled=false;texts.length=0;c.drawHome(gr,r);
+ assert.ok(texts.includes('专辑选览')&&!texts.includes('最近播放'));
 });
-test('homepage covers stay the same size as a divider takes away columns',()=>{
- const {c,paints,gr}=harness();
- Object.assign(c,{W:2560,ssDefaultNavWidth:()=>376});c.M.gap=10;
- function draw(w){paints.length=0;c.drawHome(gr,{x:300,y:40,w,h:1100});return [paints[0].w,paints[1].w];}
- assert.deepEqual(draw(1950),draw(1320));
+
+test('old history replies cannot repopulate a cleared or newer home shelf',()=>{
+ const {c,gr,texts}=harness(),r={x:300,y:40,w:1125,h:750},pending=[];
+ const albums=c.getAlbumCatalog().albums,byKey=new Map(albums.map(a=>[JSON.stringify([a.artist.toLowerCase(),a.album.toLowerCase()]),a]));
+ Object.assign(c,{ssState:{pid:1,personal:{enabled:true,history_enabled:true,history_count:12,revision:1}},
+   getAlbumCatalog:()=>({albums,byKey}),ssSend(op,args,reply){pending.push(reply);}});
+ c.drawHome(gr,r);
+ c.ssState.personal={...c.ssState.personal,revision:2};c.drawHome(gr,r);
+ pending[1]({personal:{kind:'history',revision:2,items:albums.slice(10,15)}});
+ pending[0]({personal:{kind:'history',revision:1,items:albums.slice(15,20)}});
+ c.drawHome(gr,r);assert.equal(c.HB_CARD[0].id,'album-10');
+ c.ssState.personal={...c.ssState.personal,revision:3,history_count:0};texts.length=0;c.drawHome(gr,r);
+ assert.equal(pending.length,2);assert.ok(texts.includes('专辑选览'));
+});
+
+test('high density and narrow panes keep the banner button and shelf actions in bounds',()=>{
+ for(const ssDensity of [1,1.3,1.75])for(const w of [260,460,700,1080,1800]){
+  const {c,gr}=harness(),r={x:220,y:40,w,h:640};
+  c.ssDensity=ssDensity;c.getArt=()=>({Width:2048,Height:512});
+  gr.DrawImage=(img,x,y,width,height,sx,sy,sw,sh)=>{
+   assert.ok(sx>=0&&sy>=0&&sx+sw<=img.Width&&sy+sh<=img.Height);
+   assert.ok(Math.abs(sw/sh-width/height)<.03);
+  };
+  c.drawHome(gr,r);
+  for(const a of [c.HB_HOME_CONTINUE,c.HB_HOME_ALBUMS,...c.HB_CARD]){
+   assert.ok(a&&a.x0>=r.x&&a.x1<=r.x+r.w&&a.y0>=r.y&&a.y1<=r.y+r.h);
+  }
+ }
 });
 
 test('a short window keeps the primary action inside the main panel and clears old scroll targets',()=>{
@@ -83,11 +137,11 @@ test('the idle homepage can play its featured album through the native collectio
  c.ssPlayCollection=(op,albums)=>{sent={op,albums};};
  c.drawHome(gr,r);
  assert.equal(c.HB_HOME_CONTINUE.act,'featured');
- assert.ok(c.HB_HOME_CONTINUE.x1<c.HB_CARD[0].x0);
+ assert.ok(c.HB_HOME_CONTINUE.y1<c.HB_CARD[0].y0);
  c.ssActivateHomeAction(c.HB_HOME_CONTINUE);
  assert.equal(sent.op,'play_album');assert.equal(sent.albums[0].id,'album-7');
 });
-test('the home recommendation uses a contrasting play circle in both themes',()=>{
+test('the home recommendation uses a contrasting play capsule in both themes',()=>{
  const {c,gr}=harness(),r={x:240,y:40,w:1125,h:750};
  const palette={UISCALE:1,gdi:{Font:()=>({})}};
  vm.runInNewContext(fs.readFileSync('theme/verdant/core/tokens.js','utf8'),palette);
@@ -101,16 +155,16 @@ test('the home recommendation uses a contrasting play circle in both themes',()=
  for(const mode of ['dark','light']){
   const circles=[],plays=[];
   c.COL=palette.ssPalette(mode);
-  gr.FillEllipse=(x,y,w,h,color)=>circles.push({x,y,w,h,color});
+  c.ssFillCapsule=(g,x,y,w,h,color)=>circles.push({x,y,w,h,color});
   c.drawIcon=(g,name,color)=>{if(name==='play')plays.push(color);};
   c.drawHome(gr,r);
   assert.equal(circles.length,1);assert.equal(plays.length,1);
   const circle=circles[0],hit=c.HB_HOME_CONTINUE;
   assert.ok(contrast(circle.color,c.COL.base)>=3,mode+' button against the page');
   assert.ok(contrast(plays[0],circle.color)>=3,mode+' icon against the button');
-  assert.equal(circle.w,42);assert.equal(circle.h,42);
+  assert.ok(circle.w>circle.h*2);assert.ok(circle.h>=38);
   assert.deepEqual([circle.x,circle.y],[hit.x0,hit.y0]);
-  assert.ok(hit.x1>hit.x0+circle.w,'the label remains part of the same action');
+  assert.equal(hit.x1,hit.x0+circle.w);
  }
 });
 test('album names reserve two title lines and the selection avoids repeated names',()=>{

@@ -737,8 +737,10 @@ test('smart collections full count, narrow responsive 2-row header, queue source
 
   // 3. Left sidebar highlights active playback source playlist distinctly from browsing playlist
   c.ssState.source='guid-0';c.view='playlist';c.plman.ActivePlaylist=1;
+  const navIcons=[];c.drawIcon=(g,icon)=>navIcons.push(icon);
   drawn.length=0;c.drawNav(graphics());
-  assert.ok(drawn.some(d=>d.s==='播放来源 · 12 首歌曲'),'sidebar marks actual playback source with 播放来源 badge');
+  assert.ok(navIcons.includes('equalizer')&&c.HB_PL.some(row=>row.isSource),'playing source has an equalizer');
+  assert.ok(!drawn.some(d=>String(d.s).includes('播放来源 ·')),'playlist names remain single-line');
 
   // 4. Playlist context menu exposes 播放此歌单, 设为后续播放来源, 复制为新歌单
   c.openPlaylistMenu(1,50,200);

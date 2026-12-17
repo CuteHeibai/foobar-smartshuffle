@@ -16,7 +16,7 @@
 #include <utility>
 
 namespace native_ss::io {
-inline void write_atomic_bytes(const std::filesystem::path& path, const std::string& bytes, bool writeThrough = true) {
+inline void write_atomic_bytes(const std::filesystem::path& path, const std::string& bytes, bool writeThrough = true, bool retrySharing = false) {
     auto tmp = path;
     tmp += L".tmp";
     const auto utf8_path = [](const std::filesystem::path& p) {
@@ -29,8 +29,13 @@ inline void write_atomic_bytes(const std::filesystem::path& path, const std::str
         file.close();
         if (!file) throw std::runtime_error("无法写入随机偏好状态 " + utf8_path(tmp));
         const DWORD flags = MOVEFILE_REPLACE_EXISTING | (writeThrough ? MOVEFILE_WRITE_THROUGH : 0);
-        if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
-            const auto code = GetLastError();
+        for(unsigned attempt=0;!MoveFileExW(tmp.c_str(),path.c_str(),flags);++attempt){
+            const auto code=GetLastError();
+            if(retrySharing && attempt<5 &&
+               (code==ERROR_ACCESS_DENIED||code==ERROR_SHARING_VIOLATION||code==ERROR_LOCK_VIOLATION)){
+                Sleep(4u<<attempt);
+                continue;
+            }
             throw std::runtime_error("无法提交随机偏好状态 " + utf8_path(path) +
                 " (Win32 " + std::to_string(code) + ")");
         }
@@ -155,7 +160,7 @@ private:
             try {
                 const std::string bytes = producer ? producer() : std::move(*payload);
                 if (write_) write_(path, bytes);
-                else write_atomic_bytes(path, bytes, writeThrough);
+                else write_atomic_bytes(path, bytes, writeThrough, !writeThrough);
             }
             catch (const std::exception& e) { error = e.what(); }
             catch (...) { error = "后台文件写入失败"; }

@@ -134,7 +134,7 @@ test('settings switches, segments and tabs share the localized spring clock', ()
   for (const key of keys) h.c.ssSettingsAnimStart(key, 0, 1, 175);
   const entries = Object.values(h.c.ssAnimMap);
   assert.strictEqual(entries.length, 3);
-  assert.ok(entries.every(e => e.mode === 'spring' && e.omega === 26 && e.damping === 0.82));
+  assert.ok(entries.every(e => e.mode === 'spring' && e.omega === 46 && e.damping === 1));
   h.step(48);
   for (const key of keys) {
     const val = h.c.ssSettingsAnimVal(key, 1);
@@ -287,7 +287,7 @@ test('an interrupted page transition starts from the last painted composite', ()
   assert.strictEqual(h.repaints.invalidations, 0);
 });
 
-test('popup spring open, hover (80ms local rect, 0 repaintAll), and close (80ms) animate via ssAnim', () => {
+test('popup draws at final bounds immediately with localized hover and no snapshot', () => {
   const h = makeHarness();
   vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/menus.js'), 'utf8'), h.c, { filename: 'menus.js' });
   h.c.W = 1200; h.c.H = 800; h.c.TBH = 40; h.c.UISCALE = 1; h.c.mx = -1; h.c.my = -1;
@@ -315,22 +315,9 @@ test('popup spring open, hover (80ms local rect, 0 repaintAll), and close (80ms)
   h.c.ssSceneImage = { Width: 1200, Height: 800 };
   const items = [{ label: '播放' }, { label: '收藏' }, { label: '属性' }];
   h.c.ssShowPopup(items, 200, 160, '', false, 'context');
-  assert.strictEqual(h.c.ssPopupOpenT, 0, 'open starts at t=0');
-  const draws = [];
-  const gr = { SetSmoothingMode() {}, FillSolidRect() {}, DrawLine() {}, DrawImage(img, dx, dy, dw, dh, sx, sy, sw, sh, ang, alpha) { draws.push({ dx, dy, dw, dh, sw, sh, alpha }); } };
-  h.c.ssDrawPopup(gr);
-  h.step(60); // halfway through 120ms open
-  assert.ok(h.c.ssPopupOpenT > 0.2 && h.c.ssPopupOpenT < 0.99, 'open eases over 120ms');
-  draws.length = 0;
-  h.c.ssDrawPopup(gr);
-  assert.ok(draws.length === 1 && draws[0].dw < draws[0].sw && draws[0].alpha > 0 && draws[0].alpha < 255, 'open scales 0.96->1 and fades 0->255');
-  h.step(140); // first overshoot
-  assert.ok(h.c.ssPopupOpenT > 1);
-  draws.length = 0;
-  h.c.ssDrawPopup(gr);
-  assert.ok(draws.length === 1 && draws[0].alpha === 255);
-  h.step(500);
-  assert.strictEqual(h.c.ssPopupOpenT, 1);
+  h.c.ssDrawPopup({SetSmoothingMode(){},FillSolidRect(){},DrawLine(){},DrawImage(){assert.fail('scaled menu bitmap');}});
+  assert.equal(h.c.SS_MENU_HB.length,3);
+  assert.equal(h.activeIntervals,0);
   // Hover move within same level must NOT trigger repaintAll()
   h.repaints.all = 0;
   h.repaints.rects.length = 0;
@@ -341,17 +328,10 @@ test('popup spring open, hover (80ms local rect, 0 repaintAll), and close (80ms)
   assert.ok(h.repaints.rects.length > 0, 'popup hover uses localized RepaintRect');
   assert.strictEqual(h.repaints.all, 0);
   h.step(40); h.step(20);
-  // Close runs 80ms animation and disposes snapshot
-  h.repaints.all = 0;
-  const disposedBefore = disposed;
   h.c.ssClosePopup();
-  assert.strictEqual(h.c.ssPopup, null, 'ssPopup clears immediately on close');
-  assert.ok(h.c.ssPopupClosing !== null, 'closing snapshot captured');
-  h.step(40);
-  assert.ok(h.c.ssPopupClosing && h.c.ssPopupClosing.t > 0 && h.c.ssPopupClosing.t < 1, 'close animates over 80ms');
-  h.step(40); h.step(20);
-  assert.strictEqual(h.c.ssPopupClosing, null, 'closing snapshot cleared after 80ms');
-  assert.ok(disposed > disposedBefore, 'closing snapshot bitmap disposed');
+  assert.equal(h.c.ssPopup,null);
+  assert.equal(h.activeIntervals,0);
+  assert.equal(disposed,0);
 });
 
 test('track rail (seek/vol) smoothly animates thickness and thumb over 140ms using local control damage', () => {
@@ -618,7 +598,7 @@ test('drag reorder lifts overlay to 1.03x with soft shadow and spring-shifts dis
   assert.strictEqual(h.activeIntervals, 0);
 });
 
-test('fullscreen enter sequences ToggleMaximize before 350ms shared-element cover spring', () => {
+test('fullscreen enter maximizes without a second cover spring', () => {
   const h = makeHarness();
   let timeouts = [];
   h.c.window.SetTimeout = (fn, ms) => { const id = timeouts.length + 1; timeouts.push({ id, fn, ms, cleared: false }); return id; };
@@ -637,23 +617,14 @@ test('fullscreen enter sequences ToggleMaximize before 350ms shared-element cove
   vm.runInContext(fs.readFileSync(path.join(THEME, 'views/fullscreen.js'), 'utf8'), h.c, { filename: 'fullscreen.js' });
   h.c.enterFullscreen();
   assert.strictEqual(maxCalled, 1, 'ToggleMaximize invoked first');
-  assert.ok(h.c.ssFsTransPending !== null, 'waits for maximized size before launching spring');
-  assert.strictEqual(h.activeIntervals, 0, 'spring does not run prematurely before resize');
-  // Host delivers maximized on_size (1920x1080)
-  h.c.W = 1920; h.c.H = 1080;
-  h.c.ssOnFsSizeChanged();
-  assert.strictEqual(h.c.ssFsTransPending, null);
-  assert.strictEqual(h.c.ssFsTransT, 0);
-  assert.strictEqual(h.activeIntervals, 1, '350ms shared-element spring starts after maximize');
-  for (let i = 0; i < 10; i++) h.step(16); // ~160ms
-  assert.ok(h.c.ssFsTransT > 0.4 && h.c.ssFsTransT < 0.99, 'cover smoothly springs mid-way (got ' + h.c.ssFsTransT + ')');
-  for (let i = 0; i < 30; i++) h.step(16); // settle
-  assert.strictEqual(h.c.ssFsTransT, 1);
-  assert.strictEqual(h.c.ssFsTransFrom, null);
-  assert.strictEqual(h.activeIntervals, 0, 'spring stops cleanly when settled');
+  h.c.W=1920;h.c.H=1080;
+  if(h.c.ssOnFsSizeChanged)h.c.ssOnFsSizeChanged();
+  for(let i=0;i<6;i++)h.step(16);
+  assert.equal(h.c.ssFsTransFrom,null);
+  assert.equal(h.activeIntervals,0,'maximize must not start a second full-window transition');
 });
 
-test('preference modal pops in over 250ms and glass ball springs without delaying ssDraft', () => {
+test('preference modal fades at fixed bounds and glass ball springs without delaying ssDraft', () => {
   const h = makeHarness();
   h.c.W = 1200; h.c.H = 800; h.c.fsMode = false; h.c.ssModal = true; h.c.ssDragging = false;
   h.c.COL = { modalScrim: 0x99000000 };
@@ -676,11 +647,11 @@ test('preference modal pops in over 250ms and glass ball springs without delayin
   const gr = { FillSolidRect() {}, DrawImage(im, dx, dy, dw, dh, sx, sy, sw, sh, ang, alpha) { draws.push({ dx, dy, dw, dh, sw, sh, alpha }); } };
   h.c.ssPaintModal(gr, false);
   assert.strictEqual(h.c.ssModalOpenT, 0, 'modal open starts at 0');
-  for (let i = 0; i < 6; i++) h.step(20); // 120ms into 250ms pop-in
+  for (let i = 0; i < 3; i++) h.step(20); // sample the short fade
   draws.length = 0;
   h.c.ssPaintModal(gr, false);
   const panelDraw = draws.find(d => d.sw === 600);
-  assert.ok(panelDraw && panelDraw.dw < 600 && panelDraw.alpha > 0 && panelDraw.alpha < 255, 'modal panel pops in with scale and alpha');
+  assert.ok(panelDraw && panelDraw.dw === 600 && panelDraw.alpha > 0 && panelDraw.alpha < 255, 'modal text remains at native scale during fade');
   for (let i = 0; i < 25; i++) h.step(20); // settled
   assert.strictEqual(h.c.ssModalOpenT, 1);
   // Glass ball spring on click/keyboard updates ssDraft IMMEDIATELY while animating visually

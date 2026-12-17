@@ -95,7 +95,7 @@ test('output device parse rejects malformed rows and never changes selected devi
   const devices = c.ssParseOutputs('[{"active":true,"device_id":"dev","output_id":"out","name":"ASIO: x"}]');
   assert.equal(devices.length, 1); assert.equal(devices[0].active, true); assert.equal(changed, 0);
 });
-test('named ESLyric child follows lyrics tab bounds and hides for preference modal', () => {
+test('legacy ESLyric child stays hidden across drawer and preference switches', () => {
   const c = harness().c, shows = [], moves = [];
   let lookups=0;
   c.window.GetPanel = name => { lookups++; assert.equal(name, 'ESLyric'); return { Show: b => shows.push(b), Move: (...a) => moves.push(a) }; };
@@ -103,25 +103,25 @@ test('named ESLyric child follows lyrics tab bounds and hides for preference mod
   vm.runInContext(fs.readFileSync(path.join(root, 'views/preference.js'), 'utf8'), c);
   c.ssHideLyrics();assert.equal(lookups,0,'early resize should wait for the first paint to look up the child');
   assert.equal(typeof c.ssSyncLyricPanel, 'function'); c.ssSyncLyricPanel();
-  assert.equal(shows.at(-1), true); assert.deepEqual(moves.at(-1).slice(0, 4), [668,118,214,362]);
+  assert.deepEqual(shows,[false]);assert.deepEqual(moves,[]);
   c.ssModal = true; c.ssSyncLyricPanel(); assert.equal(shows.at(-1), false);
 });
-test('an idle lyrics drawer keeps the native child hidden until there is a current track',()=>{
+test('an idle lyrics drawer keeps the native child hidden across track changes',()=>{
  const c=harness().c,shows=[];
  c.window.GetPanel=()=>({Show:value=>shows.push(value),Move(){}});
  c.rightTab='lyrics';c.R={queue:{x:650,y:50,w:250,h:360}};c.NP=null;
  vm.runInContext(fs.readFileSync(path.join(root,'views/preference.js'),'utf8'),c);
  c.ssSyncLyricPanel();assert.equal(c.ssLyricVisible,false);
- c.NP={};c.ssSyncLyricPanel();assert.equal(c.ssLyricVisible,true);
+ c.NP={};c.ssSyncLyricPanel();assert.equal(c.ssLyricVisible,false);
  c.NP=null;c.ssSyncLyricPanel();assert.equal(c.ssLyricVisible,false);
- assert.deepEqual(shows,[false,true,false]);
+ assert.deepEqual(shows,[false]);
 });
 
-test('named lyrics return after resize frames that do not synchronize the child panel',()=>{
+test('resize does not reveal the legacy child',()=>{
  const c=harness().c,shows=[];c.rightTab='lyrics';c.R={queue:{x:650,y:50,w:250,h:450}};
  c.window.GetPanel=()=>({Show:b=>shows.push(b),Move(){}});vm.runInContext(fs.readFileSync(path.join(root,'views/preference.js'),'utf8'),c);
  c.ssSyncLyricPanel();c.repaintPanes=()=>{};c.ssResizing={key:'nav'};c.ssHideLyrics();c.ssResizing=null;c.ssSyncLyricPanel();
- assert.deepEqual(shows,[true,false,true]);assert.equal(c.ssLyricShown,true);assert.equal(c.ssLyricVisible,true);
+ assert.deepEqual(shows,[false]);assert.equal(c.ssLyricShown,false);assert.equal(c.ssLyricVisible,false);
 });
 
 test('preference modal consumes background callbacks and drag movement outside grid', () => {
@@ -178,22 +178,15 @@ test('startup sends one theme readiness handshake with native panel window', () 
   assert.equal(h.writes.length,1); assert.equal(h.writes[0].op,'state');
   assert.equal(h.writes[0].theme_version,'1.0.28'); assert.equal(h.writes[0].theme_window,12345);
 });
-test('missing named child requests native ESLyric host and waits for actual ready visibility', () => {
-  const h = harness(), c = h.c; c.window.ID = 9876; c.R = { queue: { x:650,y:50,w:250,h:450 } }; c.rightTab='lyrics';
-  vm.runInContext(fs.readFileSync(path.join(root,'views/preference.js'),'utf8'),c);
-  c.ssSyncLyricPanel(); assert.equal(h.writes.length,1); assert.equal(h.writes[0].op,'lyrics_panel');
-  assert.equal(h.writes[0].parent,9876); assert.equal(h.writes[0].visible,true);
-  assert.deepEqual([h.writes[0].x,h.writes[0].y,h.writes[0].w,h.writes[0].h],[668,118,214,362]);
-  assert.equal(c.ssLyricVisible,false); c.ssSyncLyricPanel(); assert.equal(h.writes.length,1);
-  h.ack({ lyrics_panel:{ready:true,visible:true,error:''} }); c.ssSyncLyricPanel(); assert.equal(c.ssLyricVisible,true); assert.equal(h.writes.length,1);
-  c.ssModal=true; c.ssSyncLyricPanel(); assert.equal(h.writes.at(-1).visible,false); assert.equal(c.ssLyricVisible,false);
+test('missing named child never opens a native window',()=>{
+ const {c,writes}=harness();c.window.ID=9876;c.rightTab='lyrics';
+ vm.runInContext(fs.readFileSync(path.join(root,'views/preference.js'),'utf8'),c);
+ c.ssSyncLyricPanel();assert.equal(writes.length,0);
 });
-test('native lyrics rect/show updates coalesce while a previous operation awaits ack', () => {
-  const h = harness(), c = h.c; c.window.ID=55; c.R={queue:{x:1,y:2,w:300,h:400}}; c.rightTab='lyrics';
-  vm.runInContext(fs.readFileSync(path.join(root,'views/preference.js'),'utf8'),c);
-  c.ssSend('state'); c.ssSyncLyricPanel(); c.ssModal=true; c.ssSyncLyricPanel();
-  assert.equal(h.writes.length,1); h.ack(); assert.equal(h.writes.length,2);
-  assert.equal(h.writes[1].op,'lyrics_panel'); assert.equal(h.writes[1].visible,false);
+test('legacy bridge coalesces explicit rect/show updates while awaiting an ack',()=>{
+ const {c,writes,ack}=harness();c.ssSend('state');
+ c.ssSend('lyrics_panel',{visible:true});c.ssSend('lyrics_panel',{visible:false});
+ assert.equal(writes.length,1);ack();assert.equal(writes.length,2);assert.equal(writes[1].visible,false);
 });
 function fullscreenLyricsHarness() {
   const h = harness(), c = h.c, text = [], local = [];
@@ -210,65 +203,17 @@ function fullscreenLyricsHarness() {
   c.drawRollingLyrics=()=>local.push(c.lyrics.lines[0].text);
   return { ...h, text, local, draw:()=>c.drawFsLyrics({},c.ssFsStageBottom(c.W,c.H)) };
 }
-test('fullscreen mounts and repositions the named ESLyric child without an open lyrics drawer', () => {
-  const {c,draw,text} = fullscreenLyricsHarness();
-  const shows = [], moves = [];
-  c.window.GetPanel=()=>({Show:visible=>shows.push(visible),Move:(...bounds)=>moves.push(bounds)});
-  c.ssSyncLyricPanel(); draw(); c.ssSyncLyricPanel();
-  assert.deepEqual(shows,[true]);
-  assert.equal(moves.length,1);
-  const [x,y,w,h]=moves[0];
-  assert.ok(x>0&&x+w<c.W&&y>142&&y+h<=391,'the child must clear the mini cover and transport');
-  assert.deepEqual(text,[]);
-  c.W=1920; c.H=1080; c.ssSyncLyricPanel();
-  assert.equal(moves.length,2);
-  assert.ok(moves[1][2]>w&&moves[1][3]>h);
-  assert.deepEqual(shows,[true]);
-});
-test('fullscreen hides the named ESLyric child for blocking overlays, other views and stopped playback', () => {
-  const {c} = fullscreenLyricsHarness();
-  const shows = [];
-  c.window.GetPanel=()=>({Show:visible=>shows.push(visible),Move(){}});
-  c.ssSyncLyricPanel();
-  for(const [flag,blocked] of [['confirmDel',{}],['fsView','viz'],['NP',null]]){
-    const previous=c[flag];
-    c[flag]=blocked; c.ssSyncLyricPanel(); assert.equal(shows.at(-1),false,flag);
-    c[flag]=previous; c.ssSyncLyricPanel(); assert.equal(shows.at(-1),true,flag);
+test('fullscreen and drawer keep theme lyrics while opening nested SDK menus',()=>{
+ const {c,writes,draw,local}=fullscreenLyricsHarness();c.window.ID=555;
+ c.utils.ReadUTF8=()=> '[00:02.00]Fixture lyric';
+ for(const fsMode of [true,false]){
+  c.fsMode=fsMode;c.rightTab='lyrics';
+  for(const popup of [null,{levels:[{rect:{x:30,y:40,w:120,h:220}},{rect:{x:150,y:60,w:120,h:120}}]},null]){
+   c.ssPopup=popup;c.ssSyncLyricPanel();if(fsMode)draw();
+   assert.equal(c.ssLyricVisible,false);
   }
-  c.fsMode=false;
-  c.ssSyncLyricPanel(); assert.equal(shows.at(-1),false);
-});
-test('fullscreen keeps the same sized live native lyrics under the playback menu with an exclusion', () => {
-  const {c,writes,ack,draw,text} = fullscreenLyricsHarness();
-  c.window.ID=555;
-  c.ssSyncLyricPanel();
-  assert.equal(writes[0].op,'lyrics_panel'); assert.equal(writes[0].visible,true);
-  assert.ok(writes[0].w>500&&writes[0].y>142&&writes[0].y+writes[0].h<=391);
-  assert.ok(writes[0].font_size>=24);
-  draw(); assert.deepEqual(text,[]);
-  ack({lyrics_panel:{ready:true,visible:true,region_clip:true,error:''}});
-  c.ssSyncLyricPanel(); draw(); assert.deepEqual(text,[]);
-  c.ssPopup={clickSubmenus:true,levels:[{rect:{x:510,y:235,w:220,h:155}}]}; c.ssSyncLyricPanel(); draw();
-  const popup=writes.at(-1);assert.equal(popup.visible,true);assert.deepEqual(text,[]);
-  assert.deepEqual([popup.x,popup.y,popup.w,popup.h,popup.font_size],
-    [writes[0].x,writes[0].y,writes[0].w,writes[0].h,writes[0].font_size]);
-  assert.ok(popup.exclude.some(r=>r.x<=510&&r.y<=235&&r.x+r.w>=730&&r.y+r.h>=390));
-  ack({lyrics_panel:{ready:true,visible:true,region_clip:true,error:''}});
-  c.ssPopup=null; c.ssSyncLyricPanel(); draw();
-  assert.equal(writes.at(-1).visible,true);assert.deepEqual(writes.at(-1).exclude,[]);assert.deepEqual(text,[]);
-});
-test('drawer lyrics remain live across nested SDK menus', () => {
-  const {c,writes,ack}=fullscreenLyricsHarness();
-  c.fsMode=false; c.rightTab='lyrics'; c.window.ID=555;
-  c.R.queue={x:480,y:40,w:320,h:440};
-  const panel={lyrics_panel:{ready:true,visible:true,region_clip:true,error:''}};
-  c.ssSyncLyricPanel(); const initial=writes.at(-1); ack(panel);
-  c.ssPopup={nativeMenu:true,levels:[{rect:{x:320,y:80,w:200,h:260}},{rect:{x:520,y:105,w:190,h:160}}]};
-  c.ssSyncLyricPanel(); const nested=writes.at(-1);
-  assert.equal(nested.visible,true); assert.equal(nested.exclude.length,2);
-  for(const key of ['x','y','w','h','font_size'])assert.equal(nested[key],initial[key]);
-  ack(panel); c.ssPopup=null; c.ssSyncLyricPanel();
-  assert.equal(writes.at(-1).visible,true); assert.equal(writes.at(-1).exclude,undefined);
+ }
+ assert.equal(writes.length,0);assert.deepEqual(local,Array(3).fill('Fixture lyric'));
 });
 test('fullscreen still draws local timed lyrics if ESLyric is unavailable', () => {
   const {c,ack,draw,text,local} = fullscreenLyricsHarness();
@@ -283,16 +228,12 @@ test('fullscreen still draws local timed lyrics if ESLyric is unavailable', () =
 });
 
 
-test('drawer drag hides once and restores native lyrics at the final size',()=>{
+test('drawer drag needs no native panel messages',()=>{
   const {c,writes,ack}=fullscreenLyricsHarness();
   c.fsMode=false;c.rightTab='lyrics';c.window.ID=555;c.R.queue={x:400,y:40,w:340,h:440};
-  c.ssSyncLyricPanel();ack({lyrics_panel:{ready:true,visible:true,region_clip:true}});
-  c.repaintPanes=()=>{};c.ssResizing={key:'right'};c.ssStartLyricDrag();
-  assert.equal(writes.at(-1).visible,false);
-  ack({lyrics_panel:{ready:true,visible:false,region_clip:true}});
+  c.ssSyncLyricPanel();c.ssResizing={key:'right'};c.ssStartLyricDrag();
   for(let w=250;w<450;w+=2){c.R.queue.w=w;c.ssSyncLyricPanel();}
-  assert.equal(writes.length,2);
   c.ssResizing=null;c.ssSyncLyricPanel();
-  assert.equal(writes.at(-1).visible,true);assert.equal(writes.at(-1).w,412);
+  assert.equal(writes.length,0);assert.equal(c.ssLyricVisible,false);
 });
 console.log(`${passed} theme contract tests passed`);

@@ -2,6 +2,7 @@
 function ssApplyAppearance(mode){
   if(mode!=='light'&&mode!=='dark')return false;
   if(mode===SS_APPEARANCE)return false;
+  if(typeof ssKeepPaletteFrame==='function')ssKeepPaletteFrame();
   SS_APPEARANCE=mode;COL=ssPalette(mode);
   window.SetProperty('SmartShuffle: appearance',mode);
   if(ssStarted)ssSend('state',{theme_color:mode});
@@ -11,7 +12,7 @@ function ssApplyAppearance(mode){
   if(typeof ssDropFsBlur==='function')ssDropFsBlur();
   if(typeof ssDropMiniBlur==='function')ssDropMiniBlur();
   if(typeof ssStopFooterMarquee==='function')ssStopFooterMarquee();
-  if(typeof ssDropClosingPopup==='function')ssDropClosingPopup();
+
   if(typeof ssBtnReset==='function')ssBtnReset();
   if(typeof artFadeMap!=='undefined')artFadeMap={};
   if(typeof CORN!=='undefined')CORN=null;

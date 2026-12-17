@@ -120,14 +120,108 @@ function ssLibraryReadingRect(r,padding){
 }
 function ssTrackNumberWidth(s,count){return Math.round((Math.max(4,String(count).length)*8+6)*s);}
 function ssLibraryHeaderColor(art){
-  return blend(art,COL.base,SS_APPEARANCE==='light' ? .92 : .90);
+  var hue=blend(art,COL.green,.28);
+  return blend(hue,COL.base,SS_APPEARANCE==='light' ? .73 : .885);
+}
+// Keep the scroll range anchored to the expanded page. Header collapse and
+// row translation share one pixel offset so the first track never jumps.
+function ssListHeader(r,list,contentH,offset,s){
+  var wide=list.w>=760*s&&r.h>=490*s;
+  var art=wide?Math.round(Math.min(248*s,list.w*.218,r.h*.33)):Math.min(M.artSz,Math.round(168*s));
+  var height=wide?art+Math.round(32*s):art+Math.round(66*s);
+  var viewport=r.h-height-Math.round(8*s)-Math.round(34*s);
+  var max=Math.max(0,contentH-viewport);
+  var folded=Math.max(0,Math.min(Math.round(offset||0),max,art-Math.round((wide?134:66)*s)));
+  var size=art-folded,ay=r.y+Math.round(16*s),tx=list.x+size+Math.round((wide?28:18)*s);
+  var button=Math.max(32,Math.round((wide?42:38)*s));
+  var barY=ay+size+(wide?-button-Math.round(16*s):Math.round(6*s));
+  return {wide:wide,art:size,source:art,ay:ay,tx:tx,button:button,barY:barY,actionX:wide?tx:list.x,
+    height:height-folded,folded:folded,max:max,viewport:viewport};
+}
+function ssDrawListBackdrop(gr,r,list,header,hue,s,handle){
+  var radius=typeof ssRad==='function'?ssRad(header.wide?'xl':'md',s):Math.round((header.wide?16:8)*s);
+  var tint=ssLibraryHeaderColor(hue),h=header.height;
+  var w=Math.min(Math.round(r.w*.49),r.x+r.w-header.tx-Math.round(240*s));
+  var art=header.wide&&header.source>=155*s&&w>0&&handle&&typeof getArt==='function'&&getArt(handle);
+  if(art&&art.Width>0&&art.Height>0){
+    var x=r.x+r.w-w,k=Math.min(art.Width/w,art.Height/h);
+    var sw=Math.max(1,Math.round(w*k)),sh=Math.max(1,Math.round(h*k));
+    gr.FillSolidRect(r.x,r.y,r.w,h,tint);
+    gr.DrawImage(art,x,r.y,w,h,Math.floor((art.Width-sw)/2),Math.floor((art.Height-sh)*.36),sw,sh,0,SS_APPEARANCE==='light'?160:126);
+    gr.FillGradRect(x-1,r.y,Math.round(w*.68),h,0,tint,ssAlpha(tint,0),1.0);
+    gr.FillGradRect(r.x,r.y,r.w,h,90,ssAlpha(COL.base,0),COL.base,1.0);
+  }else gr.FillGradRect(r.x,r.y,r.w,h,90,tint,COL.base,1.0);
+  if(header.wide&&typeof ssAlpha==='function'){
+    for(var i=4;i>=1;i--){
+      var spread=Math.round(i*s),side=header.art+spread*2;
+      ssFillContinuousRect(gr,list.x-spread,header.ay+Math.round(5*s)-spread,side,side,radius+spread,radius+spread,
+        ssAlpha(COL.shadow,SS_APPEARANCE==='light'?6:14));
+    }
+  }
+  return radius;
+}
+function ssDrawListHeading(gr,header,w,kind,title,meta,s){
+  var x=header.tx,y=header.ay;
+  var room=header.wide?header.barY-y-Math.round(10*s):header.art;
+  var eye=room>=Math.round(96*s),eyeH=eye?Math.round(24*s):0;
+  var metaH=Math.round(24*s),titleH=Math.max(1,Math.min(Math.round(58*s),room-eyeH-metaH));
+  y+=Math.round((room-titleH-eyeH-metaH)/2);
+  ssListLabels(gr,true,function(gr){
+    if(eye)tL(gr,kind,FONT.eyebrow,COL.text2,x,y,w,eyeH);
+    tL(gr,title,titleH<38*s?FONT.sect:FONT.title,COL.text,x,y+eyeH,w,titleH);
+    tL(gr,meta,FONT.meta,COL.text2,x,y+eyeH+titleH,w,metaH);
+  });
+}
+// Overflow text must keep the cover gradient and now-playing tint underneath.
+function ssListLabels(gr,tinted,draw){
+  if(tinted&&typeof ssDrawPaneLabels==='function')ssDrawPaneLabels(gr,draw,null);
+  else draw(gr);
+}
+// Keep one set of column boundaries for the table heading and every track.
+function ssListColumns(list,titleX,s){
+  var gap=list.gap,end=list.moreX-gap,space=Math.max(0,end-titleX);
+  var wide=space>=840*s,showAlbum=list.w>=680*s;
+  var albumW=showAlbum?Math.round((space-gap)*(wide ? .30 : .43)):0;
+  var albumX=end-albumW;
+  var artistW=wide?Math.round(space*.22):0;
+  var artistX=albumX-(albumW?gap:0)-artistW;
+  return {titleW:Math.max(1,artistX-titleX-(wide?gap:0)),artistX:artistX,artistW:artistW,albumX:albumX,albumW:albumW};
+}
+function ssListRowSurface(gr,list,y,h,playing,s,striped){
+  if(playing||striped){
+    var radius=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+    ssFillContinuousRect(gr,list.rowLeft,y,list.personalRight-list.rowLeft,h,radius,radius,playing?COL.rowActive:COL.listStripe);
+  }
+}
+function ssDrawListActions(gr,x,y,h,available,pl,s){
+  var gap=Math.round(10*s),pad=Math.round(15*s),icon=Math.round(18*s);
+  var actionFont=FONT.action||FONT.pl;
+  function labelWidth(label){return typeof ssMeasureText==='function'?ssMeasureText(gr,label,actionFont,h):gr.CalcTextWidth(label,actionFont)||0;}
+  var textW=Math.ceil(Math.max(64*s,labelWidth('顺序播放'),labelWidth('智能随机')))+4;
+  var full=2*pad+icon+gap+textW,wide=available>=2*full+gap,w=wide?full:h;
+  function action(left,smart){
+    var box={x0:left,y0:y,x1:left+w,y1:y+h,pl:pl,library:pl<0,mode:smart?'smart':'native',label:smart?'智能随机':'顺序播放'};
+    var hot=hv(left,y,left+w,y+h),radius=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+    var normal=smart?COL.elev:COL.accentFill||COL.green,over=smart?COL.buttonHover:COL.accentFillHover||COL.greenHover;
+    var amount=typeof ssBtnAnim==='function'?ssBtnAnim('list:'+box.mode,hot?1:0,110,'main'):(hot?1:0);
+    var fill=typeof blend==='function'?blend(normal,over,Math.max(0,Math.min(1,amount))):(hot?over:normal);
+    var fg=smart?COL.text:(COL.onAccentFill||COL.onAccent);
+    ssFillContinuousRect(gr,left,y,w,h,radius,radius,fill);
+    if(smart&&typeof strokeRound==='function')strokeRound(gr,left,y,w,h,radius,1,COL.line);
+    drawIcon(gr,smart?'shuffle':'play',fg,wide?left+pad:left,y,wide?icon:w,h,icon);
+    if(wide)tC(gr,box.label,actionFont,fg,left+pad+icon+gap,y,textW,h);
+    return box;
+  }
+  var play=action(x,false);
+  play.shuffle=action(play.x1+gap,true);
+  return play;
 }
 function ssLibraryTrackLayout(r,s,padding,limit){
   var pane=ssLibraryReadingRect(r,padding),x=pane.x,end=r.x+r.w;
   // The caret queries this layout outside the scaled paint scope.
   var gutter=typeof ssPersonalGutter==='function'?Math.round(ssPersonalGutter()*s/ssDensity):0;
   var w=Math.max(1,Math.min(pane.w-gutter,limit||Infinity)),right=x+w;
-  var gap=Math.round(12*s),durW=Math.round(64*s),moreW=Math.round(24*s);
+  var gap=Math.round(12*s),durW=Math.round(64*s),moreW=Math.round(28*s);
   return {x:x,w:w,right:right,gap:gap,durW:durW,moreW:moreW,moreX:right-durW-gap-moreW,playW:ssTrackPlayWidth(s),
     rowLeft:Math.max(r.x,x-8),rowRight:Math.min(end,right+8),personalRight:Math.min(end,right+gutter+8)};
 }

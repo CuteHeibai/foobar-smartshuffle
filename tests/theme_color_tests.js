@@ -19,6 +19,53 @@ function harness(mode){
 }
 function luminance(c){return [.2126,.7152,.0722].reduce((v,weight,i)=>{let n=((c>>((2-i)*8))&255)/255;return v+weight*(n<=.04045?n/12.92:((n+.055)/1.055)**2.4);},0);}
 function contrast(a,b){let x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+test('navigation uses the selection tint in both themes',()=>{
+ for(const mode of ['light','dark']){
+  const {c,load}=harness(mode);load('views/nav.js');
+  assert.equal(c.ssNavSelectFill(),c.COL.accentTint);
+  assert.equal(c.COL.black&0xffffff,mode==='light'?0xf5f5f7:0x18181a);
+ }
+});
+test('wide transport offers more seek range and previews without seeking',()=>{
+ const {c,load}=harness('light');load('views/bar.js');
+ assert.equal(c.ssTransportLayout(1600,320,1200,1).seekWidth,500);
+ const b={x:100,w:500,visual:{duration:240}};
+ assert.equal(c.ssSeekPreviewSeconds(b,225),60);
+ assert.equal(c.ssSeekPreviewSeconds(b,99),0);
+ assert.equal(c.ssSeekPreviewSeconds(b,601),240);
+ assert.equal(c.fb.PlaybackTime,undefined);
+});
+test('the seek time follows the pointer and leaves the current position alone',()=>{
+ const {c,load}=harness('dark');load('views/bar.js');
+ const times=[],b={x:120,w:300,visual:{duration:240,cy:50,preview:{x:64,y:40,w:46,h:18}}};
+ Object.assign(c,{drag:null,mx:195,fmtTime:String,tR:(g,t)=>times.push(t)});
+ const g={FillSolidRect(){}};
+ c.ssPaintSeekPreview(g,b);c.mx=345;c.ssPaintSeekPreview(g,b);
+ c.drag='seek';c.ssPaintSeekPreview(g,b);
+ assert.deepEqual(times,['60','180']);
+ assert.equal(c.fb.PlaybackTime,undefined);
+});
+test('queue tabs respect disabled animations and cancel pending frames',()=>{
+ const {c,load}=harness('light');load('views/queue.js');
+ let cleared=0;c.window.ClearTimeout=id=>cleared=id;
+ c.ssQueueTabAnim.timer=7;c.ssAnimEnabled=()=>false;
+ assert.equal(c.ssQueueTabPos(true),1);
+ assert.equal(cleared,7);
+ assert.equal(c.ssQueueTabAnim.timer,0);
+});
+test('music shell scales navigation, rows and playback on large screens',()=>{
+ const {c,load}=harness('light');load('ui/layout.js');
+ assert.ok(c.M.rowH>=58&&c.FONT.rowTitle.Size>=16);
+ assert.ok(c.FONT.nav.Size===15&&c.FONT.npTitle.Size>=17);
+ assert.equal(c.ssDefaultNavWidth(2560),320);
+ assert.ok(c.ssDefaultNavWidth(1180)<=232);
+ assert.ok(c.ssDesktopBarScale(2560,1440)>=1.5);
+ for(const mode of ['light','dark']){
+  const colors=c.ssPalette(mode);
+  assert.ok(contrast(colors.fsInk,colors.fsBase)>10);
+  assert.equal(colors.footer,colors.base);
+ }
+});
 test('light palette keeps text, secondary labels and accent controls legible on white',()=>{
  const {c}=harness('light');assert.equal(c.SS_APPEARANCE,'light');assert.equal(c.COL.base&0xffffff,0xffffff);
  for(const name of ['text','text2','green'])assert.ok(contrast(c.COL[name],c.COL.base)>=4.5,name);
@@ -52,8 +99,8 @@ test('appearance menu uses a native transaction and retains deep and light choic
 test('text tiers and title menu use the measured desktop baseline',()=>{
  const {c}=harness('light');
  const colors=mode=>{const palette=c.ssPalette(mode);return ['text','text2','text3'].map(key=>palette[key]&0xffffff);};
- assert.deepEqual(colors('light'),[0x1d1d1f,0x5a5a5f,0x76767b]);
- assert.deepEqual(colors('dark'),[0xf5f5f7,0xaeaeb2,0x8e8e93]);
+ assert.deepEqual(colors('light'),[0x1d1d1f,0x5a5a5f,0x737378]);
+ assert.deepEqual(colors('dark'),[0xf5f5f7,0xcdd0d8,0xb5b9c4]);
  assert.deepEqual([c.FONT.titleMenu.Name,c.FONT.titleMenu.Size,c.FONT.titleMenu.Style],['Segoe UI',14,0]);
 });
 test('personal and menu glyphs rasterize upstream SVG assets with the current theme color',()=>{
@@ -65,7 +112,7 @@ test('personal and menu glyphs rasterize upstream SVG assets with the current th
  assert.equal(reads.length,2);
  assert.match(images[0].xml,/fill="none"/);
  assert.match(images[1].xml,/fill="#409cff"/);
- assert.match(images[2].xml,/stroke="#aeaeb2"/);
+ assert.match(images[2].xml,/stroke="#cdd0d8"/);
 });
 test('the Mac-style controls sit before the menu and leave the rest of the bar draggable',()=>{
  const {c,load}=harness(),circles=[],captions=[],icons=[];
@@ -95,10 +142,12 @@ test('audio spectrum peak and axis colours refresh in both appearance directions
  c.ssApplyAppearance('light');assert.equal(c.VIZ_PEAK,c.blend(c.COL.green,c.COL.text,.22));assert.ok(contrast(c.vizCol(1),c.COL.base)>=4.5);
  c.ssApplyAppearance('dark');assert.equal(c.VIZ_PEAK,c.blend(c.COL.green,c.COL.text,.22));
 });
-test('native lyrics requests include appearance in their geometry cache key',()=>{
- const {c,load,sent}=harness();c.R={queue:{x:100,y:40,w:300,h:600}};c.window.ID=123;load('views/preference.js');
- c.ssRequestNativeLyrics(true);c.ssRequestNativeLyrics(true);assert.equal(sent.length,1);assert.equal(sent[0].appearance,'dark');
- c.SS_APPEARANCE='light';c.ssRequestNativeLyrics(true);assert.equal(sent.length,2);assert.equal(sent[1].appearance,'light');
+test('theme changes never show the legacy lyric panel',()=>{
+ const {c,load,sent}=harness('light');c.window.ID=123;load('views/preference.js');
+ for(const fs of [true,false]){c.fsMode=fs;c.ssSyncLyricPanel();}
+ assert.equal(c.SS_APPEARANCE,'light');assert.equal(sent.length,0);
+ const native=fs.readFileSync(path.join(root,'../../src/lyrics_host.cpp'),'utf8');
+ assert.match(native,/request\.value\("appearance"/);
 });
 test('native state selects the saved appearance without sending another setting transaction',()=>{
  const {c,load}=harness();c.pbShuffle=false;c.ssFlight=null;c.ssOut=[];c.ssPump=()=>{};c.ssSeenOpen=0;load('data/smartshuffle.js');

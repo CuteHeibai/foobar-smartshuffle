@@ -8,7 +8,7 @@ function harness(){
   const c={console,Date,Math,JSON,isFinite,RGB:()=>0,fb:{ProfilePath:'P:\\'},utils:{WriteTextFile(p,s){writes.push(JSON.parse(s));}},window:{},
     pbShuffle:true,VOL_CEIL:0,ssDensity:1,SS_APPEARANCE:'dark',HB_SONGS_PLAY:null,
     COL:{base:1,green:2,onAccent:3,text:4,text2:5,greenHover:6},FONT:{},M:{cpad:24,artSz:160,rowH:50},SHEAD:260,
-    hv:()=>true,hit:(list,x,y)=>list.find(h=>x>=h.x0&&x<=h.x1&&y>=h.y0&&y<=h.y1),inRect:(x,y,h)=>x>=h.x0&&x<=h.x1&&y>=h.y0&&y<=h.y1,repaintAll(){},drawIcon(){},ssHeaderBoxes:()=>({eyeY:0,eyeH:20,titleY:22,titleH:50,metaY:80,metaH:20}),
+    hv:()=>true,hit:(list,x,y)=>list.find(h=>x>=h.x0&&x<=h.x1&&y>=h.y0&&y<=h.y1),inRect:(x,y,h)=>x>=h.x0&&x<=h.x1&&y>=h.y0&&y<=h.y1,repaintAll(){},drawIcon(g,id){draws.push(id);},ssHeaderBoxes:()=>({eyeY:0,eyeH:20,titleY:22,titleH:50,metaY:80,metaH:20}),
     ensureBuilt:()=>true,gateReady:()=>true,rowHandlesSongs:()=>[],ROW_GATE_MS:0,songsReady(){},songsSteps(){},
     songsTracks:[{h:{RawPath:'file://A',SubSong:0}},{h:{RawPath:'file://B',SubSong:1}}],songsRows:[{k:'t'}],songsTotalSec:80,songsGroup:'none',
     libChoice:()=>({single:null}),blend:()=>0,artHue:()=>0,drawLibCover(){draws.push('cover');},
@@ -31,6 +31,36 @@ test('All Songs sends one bounded native library command in smart and native mod
 test('empty All Songs cannot dispatch playback',()=>{
   const h=harness();h.c.songsTracks=[];assert.equal(h.c.playLibrary(),false);assert.equal(h.writes.length,0);
 });
+test('playing a row from All Songs keeps its own library source in both playback modes',()=>{
+  for(const smart of [true,false]){
+    const h=harness(),c=h.c;
+    h.load('data/library.js');
+    c.window.Width=1100;c.window.Height=740;
+    const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+    vm.runInContext(app.slice(0,app.lastIndexOf('\nlayout();')),c);
+    c.pbShuffle=smart;
+    c.songsTracks=[{h:{RawPath:'file://A',SubSong:0}},{h:{RawPath:'file://B',SubSong:2}}];
+    c.fb.CreateHandleList=()=>Object.assign([],{Add(handle){this.push(handle);}});
+    const created=[],items=[];
+    c.plman.FindOrCreatePlaylist=name=>(created.push(name),3);
+    c.plman.ClearPlaylist=()=>{};
+    c.plman.InsertPlaylistItems=(playlist,index,handles)=>items.push(...handles);
+    c.invalidateItems=()=>{};
+    c.playSongsRow(1);
+    assert.deepEqual(created,['__smartshuffle_library__']);
+    assert.deepEqual(items.map(h=>h.RawPath+'|'+h.SubSong),['file://A|0','file://B|2']);
+    assert.equal(h.writes.length,1);
+    assert.equal(h.writes[0].op,'play');
+    assert.equal(h.writes[0].playlist,3);
+    assert.equal(h.writes[0].item,1);
+  }
+});
+test('the queue header identifies the All Songs playback source',()=>{
+  const h=harness();
+  h.load('views/preference.js');
+  h.c.ssState={source:'library-guid',source_name:'__smartshuffle_library__'};
+  assert.equal(h.c.ssQueueSourceSummary().label,'来源 · 全部歌曲');
+});
 test('All Songs header draws a distinct play target below the library cover at both densities',()=>{
   for(const [s,width] of [[1,900],[1,600],[.75,675],[.75,450]]){
     const h=harness();h.load('views/cards.js');h.load('views/songs.js');h.c.ssDensity=s;
@@ -38,7 +68,7 @@ test('All Songs header draws a distinct play target below the library cover at b
     const box=h.c.HB_SONGS_PLAY;assert.ok(box&&box.label&&box.library);assert.ok(box.x1-box.x0>=32&&box.y1-box.y0>=32);
     assert.equal(box.x0,24);assert.ok(box.y0>16*s+Math.min(160,Math.round(168*s)));
     assert.ok(h.draws.indexOf('play')>h.draws.indexOf('cover'),'play follows the existing library cover');
-    const group=h.c.HB_SG;assert.ok(box.x1<=group.x0||box.x0>=group.x1||box.y1<=group.y0||box.y0>=group.y1,'play cannot overlap grouping controls');
+    assert.ok(box.shuffle&&box.shuffle.x0>box.x1&&box.shuffle.x1<=h.c.HB_RGNORM.x0);const group=h.c.HB_SG;assert.ok(box.x1<=group.x0||box.x0>=group.x1||box.y1<=group.y0||box.y0>=group.y1,'play cannot overlap grouping controls');
   }
 });
 test('loading and empty library clear a previously clickable header action',()=>{
@@ -63,6 +93,10 @@ test('real application callbacks dispatch the All Songs header before selection 
   assert.equal(h.writes.length,0,'ending a song selection over the header cannot play the library');
   c.ssSelectionDown=c.ssSelectionUp=()=>false;c.on_mouse_lbtn_down(120,120);c.on_mouse_lbtn_up(700,400);
   assert.equal(h.writes.length,0,'release outside cancels a library play press');
+  c.utils.IsKeyPressed=()=>false;c.HB_SONGS_PLAY.shuffle={x0:150,x1:194,y0:100,y1:144,mode:'smart',library:true};c.pbShuffle=false;
+  c.on_mouse_lbtn_down(166,120);c.on_mouse_lbtn_up(166,120);
+  assert.equal(h.writes.at(-1).op,'playback_mode');assert.equal(h.writes.at(-1).mode,'smart');
+  assert.equal(c.ssOut.at(-1).op,'play_library');c.HB_SONGS_PLAY=null;
   let searchPlays=0;
   c.view='search';c.HB_TR=[{x0:150,y0:100,x1:600,y1:150,pgx0:150,pgx1:184,srch:true,idx:0}];
   c.searchTrks=[{reason:''}];c.ssPlaySearchHit=()=>{searchPlays++;};c.repaintAll=()=>{};
@@ -125,6 +159,20 @@ test('long single-album artist pages scroll to their final track with clipped hi
   c.HB_CARD=[];c.drawArtist(gr,bounds);
   assert.equal(c.HB_TR.at(-1).idx,31);
   assert.ok(c.HB_TR.every(row=>row.y0>=viewportTop&&row.y1<=bounds.y+bounds.h));
+});
+test('collapsing headers scale the same artwork bitmap throughout a scroll',()=>{
+  const h=harness(),c=h.c,requests=[],drawn=[];
+  h.load('data/art.js');
+  c.plChoice=c.libChoice=()=>({list:[1,2,3,4]});
+  c.mosaicImg=(_,seed,size)=>{requests.push(size);return {Width:size,Height:size};};
+  const gr={DrawImage:(image,x,y,w)=>drawn.push(w)};
+  c.drawLibCover(gr,0,0,104,8,160);
+  c.drawPlCover(gr,0,0,94,8,0,'A',160);
+  c.plChoice=c.libChoice=()=>({list:[],single:1});
+  c.roundMask=()=>({});c.maskedArt=(_,seed,size)=>{requests.push(size);return {Width:size,Height:size};};
+  c.drawLibCover(gr,0,0,84,8,160);
+  c.drawPlCover(gr,0,0,74,8,0,'A',160);
+  assert.deepEqual(drawn,[104,94,84,74]);assert.deepEqual(requests,[160,160,160,160]);
 });
 test('collection scrolling never changes the cached artwork size limit',()=>{
   const {h,c,gr}=artistHarness();

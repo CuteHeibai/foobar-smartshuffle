@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 
 def _publish(path: Path, result: dict) -> None:
@@ -16,7 +17,14 @@ def _publish(path: Path, result: dict) -> None:
             json.dump(result, output, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError as exc:
+                if attempt==4 or getattr(exc,"winerror",None) not in (5,32,33):
+                    raise
+                time.sleep(.005 * (2**attempt))
         temporary = None
     finally:
         if temporary is not None:
@@ -32,7 +40,13 @@ def main() -> int:
     try:
         if arguments.metadata:
             request=json.loads(arguments.input.read_text(encoding="utf-8-sig"))
-            if request.get('task') == 'covers':
+            if request.get('task') == 'lyrics':
+                if request.get("lookup"):
+                    from analyzer.lyric_sources import lookup as execute
+                else:
+                    from analyzer.lyrics import execute as lyrics_job
+                    execute = lambda root, job: lyrics_job(job,root)
+            elif request.get('task') == 'covers':
                 from analyzer.covers import execute
             else:
                 from analyzer.metadata import execute

@@ -35,8 +35,8 @@ run('large screens give transport more scale than the library content',()=>{
  const {c}=harness();
  c.M.navW=240;
  const panes=c.ssLibraryScales(2560,1440,407,2123,0);
- assert.equal(panes.nav,1.18);assert.equal(panes.main,1.25);
- assert.equal(c.ssDesktopBarScale(2560,1440),1.35);
+ assert.equal(panes.nav,1.30);assert.equal(panes.main,1.25);
+ assert.equal(c.ssDesktopBarScale(2560,1440),1.52);
  assert.equal(c.ssDesktopBarScale(1180,780),1);
  c.blend=()=>0;c.ssInk=()=>0;c.COL={};
  vm.runInContext(fs.readFileSync(path.join(root,'views/fullscreen.js'),'utf8'),c);
@@ -101,7 +101,7 @@ run('narrow windows constrain the library and larger windows restore the saved w
  assert.equal(c.ssLayoutWidths(2560).nav,410);
  c.ssWidths.nav=0;
  const defNav=c.ssLayoutWidths(2560).nav;
- assert.ok(defNav>=216&&defNav<=264,'default nav width stays compact on large displays, got '+defNav);
+ assert.ok(defNav>=216&&defNav<=320,'default nav width stays compact on large displays, got '+defNav);
  assert.equal(props['SmartShuffle: library width'],410);
 });
 run('the standard desktop reserves the majority of its width for the main pane',()=>{
@@ -236,7 +236,8 @@ run('library views fill the pane at desktop scale while keeping actions and meta
    const right=time.x+time.w;
    if(['album','playlist','songs'].includes(view)){
     const number=times.find(label=>label.text==='1');
-    assert.ok(number&&number.x>row.pgx1&&number.x+number.w<row.more.x0,view+' has a separate visible track number');
+    if(view==='album')assert.ok(number&&number.x>row.pgx1&&number.x+number.w<row.more.x0);
+    else {assert.equal(number.x,row.pgx0);assert.equal(number.x+number.w,row.pgx1);assert.equal(row.playVisible,false);}
    }
    const inset=Math.round(padding*scale),available=frame.w-2*inset-Math.round(32*scale);
    const limit=draw==='drawArtist'?Math.round(1440*scale):Infinity;
@@ -252,11 +253,33 @@ run('library views fill the pane at desktop scale while keeping actions and meta
    }
    if(view==='songs'&&width===2123){
     const albumCell=labels.find(label=>label.text===track.album),header=labels.find(label=>label.text==='专辑');
-    assert.ok(albumCell.w>=620&&albumCell.x===header.x&&albumCell.w===header.w,'wide album metadata column');
+    const artistCell=labels.find(label=>label.text===track.artist),artistHead=labels.find(label=>label.text==='歌手');
+    assert.ok(artistCell&&artistHead&&artistCell.x===artistHead.x&&artistCell.x+artistCell.w<albumCell.x,'artist has a separate aligned column');
+    assert.ok(albumCell.w>=500&&albumCell.x===header.x&&albumCell.w===header.w,'wide album metadata column');
    }
    if(limit===Infinity||available<=limit)bounds.push([right,row.more.x0,row.more.x1]);
   }
   assert.ok(bounds.every(box=>box.every((x,index)=>x===bounds[0][index])),JSON.stringify(bounds));
+ }
+});
+run('large list pages give cover, controls, playing row and album their own space',()=>{
+ for(const [draw,view] of [['drawSongs','songs'],['drawPlaylist','playlist']]){
+  const {c,gr,labels,track}=libraryPaintHarness();
+  const frame={x:280,y:40,w:1390,h:780},tints=[];
+  let cover;
+  c.view=view;c.M.rowH=60;c.ssDensity=1;c.NP=track.h;
+  const backgrounds=[];c.ssDrawPaneLabels=(g,draw,bg)=>{backgrounds.push(bg);draw(g);};
+  c.COL.rowActive=141;c.playingLoc=()=>({IsValid:true,PlaylistIndex:1,PlaylistItemIndex:0});
+  c.drawPlCover=c.drawLibCover=(_,x,y,size)=>{cover={x,y,size};};
+  c.ssFillContinuousRect=(_,x,y,w,h,rx,ry,color)=>{if(color===141)tints.push({x,y,w,h});};
+  c[draw](gr,frame);
+  const play=view==='songs'?c.HB_SONGS_PLAY:c.HB_PLAYLIST_PLAY;
+  const row=c.HB_TR[0],title=labels.find(l=>l.text===track.title),album=labels.find(l=>l.text===track.album);
+  assert.ok(cover.size>=220&&cover.size<=frame.h*.36);
+  assert.ok(cover.x+cover.size<play.x0&&play.y1<=cover.y+cover.size);
+  assert.ok(album&&album.x>title.x+title.w&&album.x+album.w<row.more.x0);
+  assert.deepEqual(backgrounds,[null,null]);
+  assert.deepEqual(tints,[{x:row.x0,y:row.rowY,w:row.x1-row.x0,h:row.rowH}]);
  }
 });
 run('search caret damage matches the text and pill drawn at each pane scale',()=>{
@@ -286,6 +309,8 @@ run('every playlist row shows artwork while labels identify album runs',()=>{
  assert.deepEqual(Array.from(c.HB_TR,row=>row.playId),order.map(i=>items[i].id));
  assert.ok(c.HB_TR.every(row=>row.rowH===c.HB_TR[0].rowH&&row.more.x0===c.HB_TR[0].more.x0));
  assert.deepEqual(covers.map(art=>art.handle.id),order.map(i=>items[i].id));
+ assert.deepEqual(labels.filter(label=>label.text===track.album).map(label=>label.text),order.map(()=>track.album));
+ labels.length=0;c.drawPlaylist(gr,{x:250,y:40,w:600,h:720});
  assert.deepEqual(labels.filter(label=>label.text.includes(track.album)).map(label=>label.text),['First Artist · '+track.album,'Different Artist · '+track.album,'First Artist · '+track.album]);
  assert.ok(labels.some(label=>label.text==='Guest Artist'));
  assert.equal(new Set(labels.filter(label=>meta.title.includes(label.text)).map(label=>label.x)).size,1);
@@ -342,9 +367,11 @@ run('fullscreen labels the featured album and the current transport separately',
  assert.equal(transports.at(-1).startLabel,'播放歌单「Current Playlist」');
  c.ssState.queue=[{id:'queued'}];c.drawFsBar({},featured);
  assert.equal(transports.at(-1).startLabel,'播放待播队列');
- labels.length=0;c.NP={};c.drawFsDefault({},608);c.drawFsBar({});
+ labels.length=0;c.NP={};c.fsView='default';
+ let immersive=0;c.ssFsPlaybackBar=()=>immersive++;
+ c.drawFsDefault({},608);c.drawFsBar({});
  assert.ok(labels.includes('正在播放')&&labels.includes('Current Track')&&labels.includes('Current Artist')&&labels.includes('歌单 · Library'));
- assert.ok(!labels.some(label=>label.includes('暂停当前曲目'))&&!transports.at(-1).startLabel);
+ assert.ok(!labels.some(label=>label.includes('暂停当前曲目'))&&immersive===1);
  c.fb.IsPaused=true;c.drawFsDefault({},608);c.drawFsBar({});assert.ok(labels.includes('已暂停')&&!labels.includes('已暂停 · 继续当前曲目'));
 });
 run('large fullscreen uses the display width for the title and scales secondary controls',()=>{
@@ -372,7 +399,7 @@ run('Apple Music layout keeps compact sidebar width and uniform grouped nav alig
  const {c}=harness();
  for(const w of [1180,1440,2560]){
   const nw=c.ssDefaultNavWidth(w);
-  assert.ok(nw>=216&&nw<=264,'default nav width at '+w+' stays in 216..264, got '+nw);
+  assert.ok(nw>=216&&nw<=320,'default nav width at '+w+' stays in 216..320, got '+nw);
  }
  vm.runInContext(fs.readFileSync(path.join(root,'views/nav.js'),'utf8'),c);
  const labels=[];

@@ -218,7 +218,7 @@ private:
         return WaitForSingleObject(process, 2000) == WAIT_OBJECT_0;
     }
 
-    bool wait_for_analyzer(HANDLE process, bool canYield) const {
+    bool wait_for_analyzer(HANDLE process, bool canYield, const std::function<bool()>& cancel) const {
         const auto deadline = Clock::now() + std::chrono::minutes(4);
         for (;;) {
             const auto status = WaitForSingleObject(process, 40);
@@ -227,7 +227,7 @@ private:
                 stop_analyzer(process);
                 throw std::runtime_error("无法等待搜索工具");
             }
-            if (stopping || Clock::now() >= deadline) {
+            if (stopping || (cancel && cancel()) || Clock::now() >= deadline) {
                 stop_analyzer(process);
                 throw std::runtime_error("搜索任务已停止或超时");
             }
@@ -258,7 +258,20 @@ private:
         return std::move(*result);
     }
 
-    bool run_job(const json& request, bool canYield, json& result) const {
+    // An isolated lyric request runs on its own future so transcription never queues
+    // ahead of a library query. Share the job-file guard, shutdown and timeout logic.
+    MetadataWorker(std::filesystem::path p, std::nullptr_t) : root(std::move(p)) {}
+public:
+    static json lyric_job(const std::filesystem::path& path, const json& request, const std::function<bool()>& cancel) {
+        MetadataWorker runner(path,nullptr);
+        TempRoot guard(path);
+        json result;
+        if(cancel())return json::object();
+        runner.run_job(request,false,result,cancel);
+        return std::move(result.at("result"));
+    }
+private:
+    bool run_job(const json& request, bool canYield, json& result, const std::function<bool()>& cancel={}) const {
         const auto exe = root / L"runtime" / L"smartshuffle-analyzer" / L"smartshuffle-analyzer.exe";
         if (!std::filesystem::exists(exe)) throw std::runtime_error("本地搜索工具未安装");
         const JobFiles files(root);
@@ -276,7 +289,7 @@ private:
         }
         const std::unique_ptr<void, decltype(&CloseHandle)> process(pi.hProcess, CloseHandle);
         CloseHandle(pi.hThread);
-        if (!wait_for_analyzer(process.get(), canYield)) return false;
+        if (!wait_for_analyzer(process.get(), canYield, cancel)) return false;
         DWORD exitCode = 0;
         if (!GetExitCodeProcess(process.get(), &exitCode)) throw std::runtime_error("无法读取搜索工具退出状态");
         result["result"] = read_result(files.output, exitCode);

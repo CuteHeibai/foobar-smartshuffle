@@ -116,7 +116,10 @@ function ssUpdateControlHover(){
     var key=ssControlKeys[i],b=ssRailControl(key);if(!b||!b.visual)continue;
     var state=ssControlState(b);
     if(b.visual.show!==undefined)ssSetScrollHit(key,state?b:null);
-    if(state===(ssControlStates[key]||0))continue;
+    if(state===(ssControlStates[key]||0)){
+      if(key==='seek'&&state===2&&b.visual.preview&&!drag)ssQueueControlDamage(key,b.visual.bounds);
+      continue;
+    }
     ssControlStates[key]=state;
     if(b.visual.track!==undefined){
       var target=state===2?1:0;
@@ -194,6 +197,7 @@ function ssPaintHotControls(gr,only){
     if(!state&&!railActive&&!scrollFading)continue;
     if(b.visual.show!==undefined)ssPaintScrollRail(gr,b,state||(scrollFading?1:0));
     else ssPaintTrackRail(gr,b,state===2||railActive);
+    if(key==='seek'&&state===2&&b.visual.preview)ssPaintSeekPreview(gr,b);
     ssPaintedControls[key]=b.visual.bounds;
   }
 }
@@ -329,7 +333,7 @@ function roundBottom(gr,x,y,w,h){
 function modalPanel(gr,cw,ch,cy){
   gr.FillSolidRect(0,0,W,H,COL.modalScrim||COL.scrim);
   var cx=Math.round((W-cw)/2),rXl=typeof ssRad==='function'?ssRad('xl'):16;
-  ssFillContinuousRect(gr,cx-4,cy+6,cw+8,ch+6,rXl+4,rXl+4,COL.shadow);
+  ssFillContinuousRect(gr,cx-3,cy+4,cw+6,ch+4,rXl+3,rXl+3,COL.shadow);
   ssFillContinuousRect(gr,cx,cy,cw,ch,rXl,rXl,COL.popup||COL.base);
   if(typeof strokeRound==='function')strokeRound(gr,cx,cy,cw,ch,rXl,1,COL.line);
   return cx;
@@ -337,7 +341,7 @@ function modalPanel(gr,cw,ch,cy){
 function dlgBtn(gr,x,y,w,h,label,col,hcol,txt){
   var rad=h/2;
   ssFillContinuousRect(gr,x,y,w,h,rad,rad,hv(x,y,x+w,y+h)?hcol:col);
-  tC(gr,label,FONT.pl,txt,x,y,w,h);
+  tC(gr,label,txt===COL.onAccentFill&&FONT.action||FONT.pl,txt,x,y,w,h);
   return {x0:x,y0:y,x1:x+w,y1:y+h};
 }
 // themed context menu + modal overlays, painted on top of everything
@@ -414,10 +418,13 @@ function ssWindowControl(act){
 var HB_TOP_ACTIONS=[],TOP_RIGHT_W=0;
 function drawTitleBar(gr){
   gr.FillSolidRect(0,0,W,TBH,COL.black);
-  gr.FillSolidRect(0,TBH-1,W,1,COL.line);
+  var mainStart=typeof R!=='undefined'&&R.main?Math.round(R.main.x):0;
+  var aligned=mainStart>0&&W-mainStart>=Math.round(680*UISCALE);
+  if(aligned)gr.FillSolidRect(mainStart,0,W-mainStart,TBH,COL.base);
   // menu bar (left): compact foobar File / Edit / View / Playback / Library / Help
   HB_MENU=[];HB_TOP_ACTIONS=[];
   var mx0=drawWindowControls(gr)+Math.round(10*UISCALE),pad=Math.round(22*UISCALE);
+  if(aligned)mx0=Math.max(mx0,mainStart+Math.round(12*UISCALE));
   var itemH=Math.round(28*UISCALE),itemY=Math.round((TBH-itemH)/2);
   var rTitle=typeof ssRad==='function'?ssRad('sm',UISCALE):4;
   for(var mi=0;mi<MENUS.length;mi++){

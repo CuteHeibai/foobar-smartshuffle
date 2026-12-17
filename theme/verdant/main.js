@@ -6,7 +6,7 @@
 
    Everything on screen is custom-drawn: sidebar, home, playlist and All Songs
    views, search, queue/lyrics pane, player bar, fullscreen mode and the window
-   title bar. An optional named ESLyric child supplies native lyrics.
+   title bar. The theme renders timed lyrics. ESLyric can supply saved lyrics in the background.
 
    This file is the entry point. It declares the panel, then loads the modules
    below. They all share ONE global scope, so any module may call into any

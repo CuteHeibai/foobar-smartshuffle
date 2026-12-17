@@ -156,7 +156,7 @@ test('personal.current.listened in history view repaints main without full raste
   assert.strictEqual(counts.repaintMainScrollOnly, 1);
 });
 
-test('scan progress in settings view calls ssSettingsRepaint only', () => {
+test('background scan progress leaves settings untouched because it displays no scanner counters', () => {
   const { c, counts, resetCounts } = createHarness('settings');
   c.ssAcceptState(makeState());
   resetCounts();
@@ -165,7 +165,24 @@ test('scan progress in settings view calls ssSettingsRepaint only', () => {
   }));
   assert.strictEqual(counts.repaintAll, 0);
   assert.strictEqual(counts.invalidateAll, 0);
-  assert.strictEqual(counts.settingsRepaint, 1);
+  assert.strictEqual(counts.settingsRepaint, 0);
+  assert.strictEqual(c.ssState.scan.completed,101);
+});
+
+test('signal and stats acknowledgements update switches without repainting the page', () => {
+  const { c, counts, resetCounts } = createHarness('settings');
+  c.ssAcceptState(makeState());
+  resetCounts();
+  const keys=[];
+  c.ssSettingsQueueWidgets=items=>{keys.push(...items);return true;};
+  c.ssSettingsTab='playback';
+  c.ssFlight={op:'preference_signals',id:'a',favorites:false};
+  c.ssAcceptState(makeState({request_id:'a',response:{ok:true},preference_signals:{favorites:false,listening:true}}));
+  c.ssSettingsTab='personal';
+  c.ssFlight={op:'listening_stats_config',id:'b',enabled:false};
+  c.ssAcceptState({...c.ssState,request_id:'b',response:{ok:true},listening_stats:false});
+  assert.ok(keys.includes('sw-sig-fav')&&keys.includes('sw-stats'));
+  assert.strictEqual(counts.settingsRepaint,0);
 });
 
 test('queue/remaining update repaints queue and bar without invalidating main row rasters', () => {

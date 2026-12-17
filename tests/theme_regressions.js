@@ -326,8 +326,10 @@ test('every fullscreen overlay draws the live stage instead of reusing a desktop
     c.ssPaintPopup(target);c.ssPaintPopup(target);
     assert.equal(c.ssPopupImage,null);c.ssClosePopup();assert.equal(c.ssPopupRestore,false);
   }
+  assert.equal(full,6);
+  c.drawFullscreen=g=>{assert.equal(g,background);full++;};
   c.drawPreference=()=>{};c.ssPaintModal(target,true);c.ssPaintModal(target,true);
-  assert.deepEqual([full,desktop,titles,popups],[8,0,0,6]);assert.equal(c.fsMode,true);
+  assert.deepEqual([full,desktop,titles,popups],[7,0,0,6]);assert.equal(c.fsMode,true);
 });
 test('fullscreen puts the exit toggle in the desktop footer hitbox at each display size',()=>{
   const h=harness(),c=h.c,icons=[],hints=[];h.load('views/bar.js');
@@ -376,7 +378,7 @@ test('the spectrum invalidates its painted band and plays behind every fullscree
   c.ssPopup=null;c.ssModal=true;c.vizUpdate();c.ssModal=false;
   assert.equal(lookups,4);assert.equal(invalidations.length,7);
 });
-test('fullscreen output and preference overlays retain the same lyric position and font',()=>{
+test('fullscreen output and preference overlays do not move a native child',()=>{
   const h=harness(),c=h.c;
   h.load('views/preference.js');
   const stage={x:180,y:120,w:520,h:460},seen=[];
@@ -388,9 +390,7 @@ test('fullscreen output and preference overlays retain the same lyric position a
     c.ssSyncLyricPanel();c.ssClosePopup();
   }
   c.ssModal=true;c.ssSyncLyricPanel();c.ssModal=false;c.ssSyncLyricPanel();
-  assert.deepEqual(seen.map(s=>s.font),[39,39,39,39]);
-  assert.ok(seen.every(s=>s.r===stage));
-  assert.deepEqual(seen.map(s=>s.exclude.length),[1,1,1,0]);
+  assert.deepEqual(seen,[]);assert.equal(c.ssLyricVisible,false);
 });
 test('statistics stays fullscreen and returns to the originating stage',()=>{
   const h=harness(),c=h.c;
@@ -713,10 +713,12 @@ test('playing number cell repaints alone and yields to hover or a suspended host
  }
  c.window.IsVisible=true;c.UIWizard.WindowState=0;
  c.mx=100;c.my=35;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,0);
- for(const file of ['views/playlist.js','views/songs.js']){
-   const src=fs.readFileSync(path.join(root,file),'utf8');
-   assert.match(src,/ssDrawTrackLead\(gr,[^;]+,false\);/,'play button remains in its actual hit box');
- }
+ const icons=[];c.drawIcon=(_,icon)=>icons.push(icon);
+ c.HB_TR=[{x0:0,x1:400,y0:0,y1:60,rowY:0,rowH:60,pgx0:8,pgx1:46,playOnHover:true,playVisible:false,
+   more:{x0:300,x1:324,y0:18,y1:42},favoriteAction:{x0:350,x1:378,y0:16,y1:44,active:false}}];
+ c.inRect=()=>false;c.HB_Q=[];c.R={main:{x:0,y:0,w:400,h:120}};c.ssDrawPersonalHeart=()=>icons.push('heart');
+ c.ssPaintRowHover({FillSolidRect(){},FillPolygon(){}},false);
+ assert.deepEqual(icons.sort(),['heart','more','play']);
  for(const [key,val] of Object.entries({ssMeterPaused:true,fsMode:true,ssPopup:{},scrollTimer:1,
     drag:'seek',ssMeterFileDrag:true,ssMeterFocused:false,ssMeterHidden:true,ssSelectOwner:{},ssMeterCell:null})){
    c.mx=-1;c.ssSyncMeterTimer();assert.ok(c.ssMeterTimer,key);const before=c[key];c[key]=val;c.ssSyncMeterTimer();assert.equal(c.ssMeterTimer,0,key);c[key]=before;
@@ -735,6 +737,7 @@ test('a move between adjacent rows restores the previous hover band once',()=>{
 test('an isolated meter frame never schedules an accessibility rebuild or redraws chrome',()=>{
  const h=harness(),c=h.c;const src=fs.readFileSync(path.join(root,'app.js'),'utf8');
  vm.runInContext(src.slice(0,src.lastIndexOf('\nlayout();')),c);
+ c.dupPrompt=c.rgPrompt=null;c.sgMenuOpen=c.plSortMenuOpen=false;
  let scheduled=0;c.ssPaintMeterDamage=()=>true;c.ssSyncMeterTimer=()=>scheduled++;
  c.ssScheduleAccessibility=()=>assert.fail('decorative frame scheduled the accessibility tree');
  c.ssDrawResizers=()=>assert.fail('decorative frame redrew chrome');
