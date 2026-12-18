@@ -234,7 +234,8 @@ function ssDrawScaledLibrary(gr,draw,scale,main){
   var scaled=ssLibraryFonts.get(scale);
   if(!scaled){
     scaled={};
-    for(var name in fonts)scaled[name]=ssFsFont(fonts[name],scale);
+    // Reserve room for two text lines without scaling every row like a page heading.
+    for(var name in fonts)scaled[name]=ssFsFont(fonts[name],/^row/.test(name)?Math.min(scale,1.10):scale);
     ssLibraryFonts.set(scale,scaled);
   }
   FONT=scaled;ssDensity=scale;
@@ -605,6 +606,7 @@ function ssSeekPlayback(frac){
   ssSend('play_match',request);
 }
 function doCtrl(act,button){
+  if(act==='show_source'){ssSetRightPane('queue',true);return;}
   if(fsMode&&(act==='lyrics'||act==='viz')){doFsAct(act);return;}
   if(act==='lyrics'||act==='queue'){ssSetRightPane(act,!(ssRightOpen&&rightTab===act&&R.queue&&R.queue.w>0));return;}
   if(act==='desktop_lyrics'){ssDesktopLyricsToggle('enabled');return;}
@@ -793,7 +795,11 @@ function on_mouse_lbtn_up(x,y){
     return;
   }
 }
+function ssSearchBrowseAt(x,y){
+  return view==='search'&&typeof HB_SEARCH_BROWSE!=='undefined'&&HB_SEARCH_BROWSE&&inRect(x,y,HB_SEARCH_BROWSE);
+}
 function ssActivateLibraryAt(x,y){
+  if(ssSearchBrowseAt(x,y)){ssActivateHomeAction(HB_SEARCH_BROWSE);applyKeyMode();return true;}
   var t;
   if(typeof HB_ARTISTS_NAV!=='undefined'&&HB_ARTISTS_NAV&&inRect(x,y,HB_ARTISTS_NAV)){view='songs';setSongsGroup('artist');songsScroll=songsScrollT=0;repaintAll();return true;}
   if(typeof HB_STATS_NAV!=='undefined'&&HB_STATS_NAV&&inRect(x,y,HB_STATS_NAV)){ssStatsOpen();return true;}
@@ -813,6 +819,7 @@ function ssActivateLibraryAt(x,y){
   if(HB_PLADD_FOLDER && inRect(x,y,HB_PLADD_FOLDER)){ addFolderToPl(plman.ActivePlaylist); return true; }
   if((t=hit(HB_CARD,x,y))){
     if(t.kind==='pl'){ plman.ActivePlaylist=t.id; firstRow=firstRowT=0; view='playlist'; }
+    else if(t.kind==='home-track'){ssPlayCollection('play_album',[{tracks:[t.track]}]);return true;}
     else if(t.kind==='album')ssOpenAlbum(t.id);
     else loadArtist(t.id);
     repaintAll(); return true;
@@ -906,6 +913,7 @@ function hoverSig(x,y){
     if(typeof SS_LYRIC_BTN!=='undefined'&&SS_LYRIC_BTN&&inRect(x,y,SS_LYRIC_BTN))return 'lyrics-component';
   }
   if(HB_HOME && inRect(x,y,HB_HOME)) return 'h';
+  if(ssSearchBrowseAt(x,y))return 'search-browse';
   if(HB_SEARCH && inRect(x,y,HB_SEARCH)) return 's';
   if((i=hitIdx(HB_CARD,x,y))>=0) return 'k'+i;
   if((i=hitIdx(HB_PL,x,y))>=0) return 'p'+HB_PL[i].i;
@@ -1034,9 +1042,10 @@ function ssKeyboardTargets(){
       add('library',HB_PLADD_FILES,'files');
       add('library',HB_PLADD_FOLDER,'folder');
     }
+    if(view==='search'&&typeof HB_SEARCH_BROWSE!=='undefined'&&HB_SEARCH_BROWSE)add('library',HB_SEARCH_BROWSE,'browse');
     for(var card of HB_CARD)add('library',card,'card:'+card.kind+':'+card.id);
     for(var nav of HB_PL)add('playlist',nav,nav.i);
-    if(view==='home'){add('home',HB_HOME_CONTINUE,'primary');add('home',HB_HOME_ALBUMS,'albums');}
+    if(view==='home'){add('home',HB_HOME_CONTINUE,'primary');if(typeof HB_HOME_LISTEN!=='undefined'&&HB_HOME_LISTEN)add('home',HB_HOME_LISTEN,HB_HOME_LISTEN.focus);add('home',HB_HOME_ALBUMS,'albums');}
     add('library',HB_ALBUM_BACK,'albumBack');
     add('headerPlay',HB_PLAYLIST_PLAY,'playlist');
     add('headerPlay',HB_ARTIST_PLAY,'artist');

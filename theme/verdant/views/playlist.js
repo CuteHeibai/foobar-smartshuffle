@@ -14,7 +14,8 @@ function drawPlaylist(gr,r){
   }
   var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s),rLg=typeof ssRad==='function'?ssRad('lg',s):Math.round(12*s);
   var list=ssLibraryTrackLayout(r,s),lx=list.x,rx=list.right;
-  var header=ssListHeader(r,list,p.count*Math.round(M.rowH*s),typeof firstRow==='number'?firstRow:0,s),art=header.art;
+  var rh=typeof ssListRowHeight==='function'?ssListRowHeight(s):Math.round(M.rowH*s);
+  var header=ssListHeader(r,list,p.count*rh,typeof firstRow==='number'?firstRow:0,s),art=header.art;
   var cover=plChoice(p.i).single,coverRadius=ssDrawListBackdrop(gr,r,list,header,artHue(cover,p.name),s,cover);
   drawPlCover(gr,lx,header.ay,art,coverRadius,p.i,p.name,header.source);
   var button=header.button,barY=header.barY,playSpace=header.actionX-lx;
@@ -49,16 +50,16 @@ function drawPlaylist(gr,r){
   var listTop=r.y+header.height+Math.round(8*s);
   var durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
   var numX=lx,numW=Math.max(list.playW,ssTrackNumberWidth(s,p.count));
-  var coverX=numX+numW+cgap,cs=Math.round(Math.min(40,M.rowH-10)*s),titleX=coverX+cs+cgap;
-  var columns=ssListColumns(list,titleX,s);
+  var coverX=numX+numW+cgap,cs=Math.min(rh-6,Math.round(Math.min(40,M.rowH-10)*s)),titleX=coverX+cs+cgap;
+  var meta=getMeta(p.i),columns=ssListColumns(list,titleX,s,meta);
   var colW=columns.albumW,colX=columns.albumX,titleW=columns.titleW;
-  var rowsTop=listTop+Math.round(34*s), rh=Math.round(M.rowH*s), cropY=r.y+r.h, viewH=cropY-rowsTop;
+  var rowsTop=listTop+Math.round(34*s), cropY=r.y+r.h, viewH=cropY-rowsTop;
   var contentH=p.count*rh, maxPx=header.max;   // firstRow is a PIXEL offset
   if(viewH<1)return;
   PL_MAXPX=maxPx;
   firstRow=clampPx(firstRow,maxPx); firstRowT=clampPx(firstRowT,maxPx);
   var loc=playingLoc();
-  var items=getItems(p.i), meta=getMeta(p.i), shufHere=npIsShuffleOf(p.name);
+  var items=getItems(p.i), shufHere=npIsShuffleOf(p.name);
   var order=getPlOrder(p.i);   // display position -> native item index
   warmOnce('pl'+p.i,items);
   var parentGr=gr,layer=ssBeginViewport('main-list',gr,r.x,rowsTop,r.w,Math.max(1,viewH));gr=layer.gr;

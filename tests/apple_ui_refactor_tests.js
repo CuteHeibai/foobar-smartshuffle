@@ -22,7 +22,7 @@ function context(){
     gdi:{Font:(Name,Size,Style)=>({Name,Size,Style:Style||0,Height:Math.ceil(Size*1.3)}),CreateImage:(Width,Height)=>({Width,Height,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){},ApplyMask(){}}),LoadSVG:()=>null},
     plman:{ActivePlaylist:0,PlaylistCount:0},
     UIWizard:null,
-    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.28',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.28'}}},
+    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.29',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.29'}}},
     ssSend:(op,payload)=>{sent.push({op,payload});return sent.length;},
     ssSetAppearance:mode=>{sent.push({op:'theme_appearance',payload:{mode}});},
     repaintAll(){},repaintMain(){},applyCaption(){},applyKeyMode(){},
@@ -278,6 +278,12 @@ test('concentric capsules and Settings springs repaint locally and stop cleanly'
   c.ssSettingsClick((appBtn.x0+appBtn.x1)/2,(appBtn.y0+appBtn.y1)/2);
   now+=220;for(const fn of Array.from(timers.values()))fn();
   c.drawSettings(g,{x:260,y:40,w:980,h:680});
+  for(const [act,val,key] of [['list-density','compact','seg-density'],['lyric-spacing',40,'seg-spacing']]){
+    const option=c.HB_SETTINGS.find(b=>b.act===act&&b.val===val);
+    assert.ok(option,act);
+    c.ssSettingsClick((option.x0+option.x1)/2,(option.y0+option.y1)/2);
+    assert.equal(c.ssSettingsLiveSegVal(key),val);
+  }
   const redBtn=c.HB_SETTINGS.find(b=>b.act==='toggle-reduced-motion');
   c.ssSettingsClick((redBtn.x0+redBtn.x1)/2,(redBtn.y0+redBtn.y1)/2);
   assert.equal(c.ssReducedMotion,true,'reduced motion toggled on');
@@ -814,7 +820,7 @@ test('Wave 5 non-truncating mode pill, balanced playback menu icons/proportions,
     const widths=c.ssLayoutWidths(w);c.R={barY:h-c.M.barH,barInfoW:widths.info,barToolsW:widths.tools};
     drawnLabels.length=0;c.HB_CTRL=[];
     c.drawBar(graphics());
-    const lbl=drawnLabels.find(l=>l.text==='智能随机');
+    const lbl=drawnLabels.find(l=>/^(当前模式 · )?智能随机$/.test(l.text));
     assert.ok(lbl,'mode pill renders 智能随机 at '+w+'x'+h);
     // 4 CJK chars at 12*s need ~48*s; ensure generous >=68*s width so it never truncates to 智能...
     assert.ok(lbl.w>=Math.round(68*s),'mode pill text width ('+lbl.w+') fits 4 CJK chars at '+w+'x'+h);

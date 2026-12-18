@@ -176,7 +176,7 @@ test('modal geometry fits 900 by 600 at 125 and 150 percent with eight visible r
 test('startup sends one theme readiness handshake with native panel window', () => {
   const h = harness(); h.c.window.ID = 12345; h.c.ssStart(); h.c.ssStart();
   assert.equal(h.writes.length,1); assert.equal(h.writes[0].op,'state');
-  assert.equal(h.writes[0].theme_version,'1.0.28'); assert.equal(h.writes[0].theme_window,12345);
+  assert.equal(h.writes[0].theme_version,'1.0.29'); assert.equal(h.writes[0].theme_window,12345);
 });
 test('missing named child never opens a native window',()=>{
  const {c,writes}=harness();c.window.ID=9876;c.rightTab='lyrics';

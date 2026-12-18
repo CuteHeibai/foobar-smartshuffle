@@ -12,9 +12,10 @@ function ssDrawCoverElevated(gr,x,y,size,rad,handle,seed){
   if(typeof strokeRound==='function')strokeRound(gr,x,y,size,size,rad,1,typeof ssInk==='function'?ssInk(isDark?22:14):COL.line);
 }
 function ssBuildCollectionRows(albumOnly,s,width){
-  if(ssCollectionRowsSource===artistAlbums&&ssCollectionAlbumOnly===albumOnly&&ssCollectionDensity===s&&ssCollectionWidth===width)return;
-  ssCollectionRowsSource=artistAlbums;ssCollectionAlbumOnly=albumOnly;ssCollectionDensity=s;ssCollectionWidth=width;ssCollectionRows=[];
-  var y=0,header=Math.round(66*s),rowH=albumOnly?Math.max(Math.round(42*s),ssTrackTextMetrics(s,false).title):Math.round(M.rowH*s);
+  var densityH=typeof ssListRowHeight==='function'?ssListRowHeight(s):Math.round(M.rowH*s);
+  if(ssCollectionRowsSource===artistAlbums&&ssCollectionAlbumOnly===albumOnly&&ssCollectionDensity===s+":"+densityH&&ssCollectionWidth===width)return;
+  ssCollectionRowsSource=artistAlbums;ssCollectionAlbumOnly=albumOnly;ssCollectionDensity=s+":"+densityH;ssCollectionWidth=width;ssCollectionRows=[];
+  var y=0,header=Math.round(66*s),rowH=albumOnly?Math.max(Math.round(42*s),ssTrackTextMetrics(s,false).title):densityH;
   var namedAlbums=albumOnly?[]:artistAlbums.filter(function(album){return album.named;});
   if(namedAlbums.length){
     var sectionH=Math.round(38*s),grid=ssAlbumGrid(width,s),gap=grid.gap,cols=grid.cols;

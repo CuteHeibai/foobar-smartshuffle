@@ -102,7 +102,7 @@ function drawPersonal(gr,r){
     tC(gr,p.loading?'正在加载…':p.error||(history?'还没有播放记录':view==='favorites'?'还没有收藏的歌曲':'暂时没有稍后听的歌曲'),FONT.pl,COL.text2,lx,rowsTop+Math.round(20*s),w,Math.round(28*s));
     if(p.error)HB_PERSONAL_ACTIONS.push({x0:lx,y0:rowsTop,x1:rx,y1:cropY,retry:true});return;
   }
-  var wide=w>580*s,rh=Math.max(M.rowH,Math.round((history?(wide?78:100):66)*s)),contentH=p.items.length*rh,maxPx=Math.max(0,contentH-viewH);
+  var wide=w>580*s,rh=!history&&typeof ssListRowHeight==='function'?ssListRowHeight(s):Math.max(M.rowH,Math.round((history?(wide?78:100):66)*s)),contentH=p.items.length*rh,maxPx=Math.max(0,contentH-viewH);
   SS_PERSONAL_MAX=maxPx;ssPersonalScroll=clampPx(ssPersonalScroll,maxPx);ssPersonalScrollT=clampPx(ssPersonalScrollT,maxPx);
   var heartX=rx-Math.round(28*s),laterX=heartX-Math.round(32*s),durationX=laterX-Math.round(54*s);
   var timeW=wide?Math.round(148*s):0,timeX=durationX-timeW-Math.round(10*s),titleX=lx+Math.round(38*s),titleW=Math.max(20,(wide?timeX:durationX)-titleX-Math.round(12*s));
@@ -122,10 +122,10 @@ function drawPersonal(gr,r){
       if(hov)drawIcon(gr,'play',COL.green,lx,y,Math.round(28*s),rh,Math.round(14*s));
       else tR(gr,String(p.offset+i+1),FONT.rowNum,COL.text2,lx,y,Math.round(28*s),rh);
       // SDK handles are optional and never synthesized from JSON metadata.
-      var cover=handle&&titleW>180*s?Math.round(38*s):0,tx=titleX+(cover?cover+Math.round(10*s):0),tw=titleW-(cover?cover+Math.round(10*s):0);
+      var cover=handle&&titleW>180*s?Math.min(rh-6,Math.round(38*s)):0,tx=titleX+(cover?cover+Math.round(10*s):0),tw=titleW-(cover?cover+Math.round(10*s):0);
       if(cover){
-        drawCover(gr,titleX,y+Math.round(9*s),cover,rSm,handle,row.album||row.title);
-        if(typeof strokeRound==='function')strokeRound(gr,titleX,y+Math.round(9*s),cover,cover,rSm,1,typeof ssInk==='function'?ssInk(isDark?20:14):COL.line);
+        drawCover(gr,titleX,y+(history?Math.round(9*s):Math.round((rh-cover)/2)),cover,rSm,handle,row.album||row.title);
+        if(typeof strokeRound==='function')strokeRound(gr,titleX,y+(history?Math.round(9*s):Math.round((rh-cover)/2)),cover,cover,rSm,1,typeof ssInk==='function'?ssInk(isDark?20:14):COL.line);
       }
       tL(gr,row.title||'未知歌曲',FONT.rowTitle,COL.text,tx,y+Math.round(8*s),tw,Math.round(22*s));
       tL(gr,(row.artist||'未知歌手')+(wide&&row.album?' · '+row.album:''),FONT.rowArtist,COL.text2,tx,y+Math.round(31*s),tw,Math.round(18*s));
@@ -367,7 +367,7 @@ function drawSmartCollections(gr,r){
     return;
   }
 
-  var wide=w>560*s,rh=Math.max(M.rowH,Math.round(58*s)),contentH=tracks.length*rh,maxPx=Math.max(0,contentH-viewH);
+  var wide=w>560*s,rh=typeof ssListRowHeight==='function'?ssListRowHeight(s):Math.max(M.rowH,Math.round(58*s)),contentH=tracks.length*rh,maxPx=Math.max(0,contentH-viewH);
   SS_SMART_MAX=maxPx;ssSmartScroll=clampPx(ssSmartScroll,maxPx);ssSmartScrollT=clampPx(ssSmartScrollT,maxPx);
   var heartX=rx-Math.round(28*s),durationX=heartX-Math.round(54*s);
   var reasonW=wide?Math.round(160*s):0,reasonX=durationX-reasonW-Math.round(10*s);

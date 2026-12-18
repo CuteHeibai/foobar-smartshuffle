@@ -372,3 +372,71 @@ test('direct platform results distinguish errors, recordings and cache',()=>{
  assert.match(c.ssPlatformResult(s,'qq'),/缓存/);
  assert.doesNotMatch(c.ssPlatformResult(s,'netease'),/失败/);
 });
+
+test('playlist scrolling updates the hover key even when the mouse is stationary',()=>{
+ const c=scene('ui/hover');
+ c.R.main={x:0,y:0,w:500,h:300};
+ Object.assign(c,{view:'playlist',mx:180,my:120,HB_Q:[],ssSceneImage:null,hoverKey:'r0',
+   HB_TR:[{x0:0,x1:500,y0:100,y1:150}],ssFillContinuousRect(){},
+   hoverSig:(x,y)=>{const i=c.HB_TR.findIndex(r=>y>=r.y0&&y<r.y1);return i<0?'':'r'+i;}});
+ c.ssPaintInteractions({},true);
+ c.HB_TR=[{x0:0,x1:500,y0:50,y1:100},{x0:0,x1:500,y0:100,y1:150}];
+ c.ssPaintInteractions({},[c.R.main]);
+ assert.equal(c.hoverKey,'r1','moving back to r0 must trigger a repaint');
+ c.HB_TR=[];
+ c.ssPaintInteractions({},[c.R.main]);
+ assert.equal(c.hoverKey,'','folding header moved the hovered row away');
+});
+test('a clipped playing row keeps its meter until the play button can replace it',()=>{
+ const c=scene('ui/hover'),bars=[];
+ const row={x0:0,x1:500,y0:105,y1:150,rowY:100,rowH:50,pgx0:10,pgx1:40,playOnHover:true};
+ Object.assign(c,{view:'playlist',mx:180,my:120,ssMeterCell:{row,x:10,w:30,scale:1}});
+ const gr={FillSolidRect:(x,y,w,h)=>bars.push([y,y+h])};
+ c.ssDrawMeter(gr);
+ assert.equal(bars.length,3);
+ assert.ok(bars.every(([a,b])=>a>=105&&b<=150));
+ c.fb.IsPaused=true;bars.length=0;c.ssDrawMeter(gr);
+ assert.equal(bars.length,2);assert.deepEqual(bars[0],bars[1]);
+ row.y0=100;bars.length=0;c.ssDrawMeter(gr);assert.equal(bars.length,0);
+});
+
+test('lyrics reserve stable wrapped lines but tighten translation groups and reflow after a spacing change',()=>{
+ const c=scene('data/lyrics'),font={},small={},gr={CalcTextHeight:(_,f)=>f===small?15:26,EstimateLineWrap:t=>t.length>5?[t.slice(0,5),5,t.slice(5),2]:[t,t.length]};
+ c.lyrics={synced:true,lines:[{t:1,text:'longest'},{t:1,text:'翻译'},{t:2,text:'next'}]};
+ const a=c.lyLayout(gr,260,font,small);
+ assert.equal(a.top[1],a.blockH[0]);assert.ok(a.top[2]-a.top[1]-a.blockH[1]<=10);
+ c.ssLyricGap=40;const b=c.lyLayout(gr,260,font,small);assert.notEqual(a,b);assert.deepEqual(a.subs,b.subs);
+ assert.equal(b.top[2]-b.top[1]-b.blockH[1],12);
+});
+test('automatic row heights respond to logical height and preserve measured text bounds',()=>{
+ const c=scene('core/tokens');c.ssTrackTextMetrics=()=>({height:46});
+ for(const [h,target] of [[720,54],[1080,58],[1440,62],[2160,66]]){
+  c.H=h;c.UISCALE=1;assert.equal(c.ssListRowHeight(1.25),target);
+ }
+ c.H=1440;c.UISCALE=1.25;assert.equal(c.ssListRowHeight(1.25),73);
+ c.H=2160;c.UISCALE=2;assert.equal(c.ssListRowHeight(1.25),116);
+ c.UISCALE=1;c.ssRowDensity='compact';assert.ok(c.ssListRowHeight(1)<66);
+ c.ssTrackTextMetrics=()=>({height:91});assert.ok(c.ssListRowHeight(1.25)>=91);
+});
+test('wide desktop tools label the panels and separate preference from changing modes',()=>{
+ const c=scene('views/bar');c.W=2560;c.FONT={plSub:{}};c.R.barToolsW=600;c.ssDesktopLyricsConfig=()=>({enabled:false});
+ const t=c.ssFooterToolLayout(1.5,false);assert.ok(t.preference<t.output&&t.preference>t.modeLeft+t.modeWidth);
+ assert.ok(t.panelLabelFont);assert.ok(t.lyrics-t.desktopLyrics>=80*1.5);
+});
+
+test('wide list actions name the target without stealing space in compact mode',()=>{
+ const c=scene('views/cards');
+ Object.assign(c,{FONT:{},hv:()=>false,ssFillContinuousRect(){},drawIcon(){},tC(){}});
+ const draw=(w,pl)=>c.ssDrawListActions({CalcTextWidth:l=>16*l.length},0,0,36,w,pl,1);
+ assert.equal(draw(900,1).label,'按顺序播放本歌单');
+ assert.equal(draw(900,-1).label,'按顺序播放全部');
+ assert.equal(draw(900,1).shuffle.label,'智能随机播放');
+ assert.ok(draw(100,1).shuffle.x1<=100);
+});
+
+test('blank metadata columns release space for long titles',()=>{
+ const c=scene('views/cards'),list={w:1400,moreX:1300,gap:10};
+ const cols=c.ssListColumns(list,100,1,{artist:[''],album:['']});
+ assert.equal(cols.artistW+cols.albumW,0);
+ assert.equal(cols.titleW,1190);
+});

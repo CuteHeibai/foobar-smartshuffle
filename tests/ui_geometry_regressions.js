@@ -174,7 +174,7 @@ test('playlist header groups metadata and actions beside the cover and rows reve
  }
  assert.ok(!icons.some(i=>i.name==='more'),'idle list hides more actions');
  assert.ok(play.shuffle&&play.shuffle.x0>play.x1&&play.shuffle.x1<sort.x0);
- assert.ok(labels.some(l=>l.s==='顺序播放')&&labels.some(l=>l.s==='智能随机'));
+ assert.ok(labels.some(l=>l.s==='按顺序播放本歌单')&&labels.some(l=>l.s==='智能随机播放'));
  const before=c.HB_TR[0].rowY;
  c.M.rowH=360;c.firstRow=c.firstRowT=64;
  c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});

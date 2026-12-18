@@ -36,7 +36,9 @@ function drawSearchBox(gr,r,layout){
 /* Artists + Songs are one continuously-scrolled document (same model as the home artist grid).
    The search box stays pinned: content is drawn first and allowed to overflow upward, then the
    band above the viewport is painted over and the box redrawn on top. */
+var HB_SEARCH_BROWSE=null;
 function drawSearch(gr,r){
+  HB_SEARCH_BROWSE=null;
   HB_CARD=[]; HB_TR=[];
   computeSearch();
   var layout=ssSearchLayout(r),list=layout.list,s=layout.s,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),x0=list.x,w=list.w,boxH=layout.box.h,boxY=layout.box.y,i;
@@ -48,13 +50,17 @@ function drawSearch(gr,r){
   if(!searchArts.length && !searchTrks.length){
     drawSearchBox(gr,r,layout);
     tC(gr,ssSearchBusy?'正在检索本地索引…':ssSearchError||('未找到相关结果：'+searchQuery),FONT.sect,COL.text2,x0,r.y+Math.round(r.h/2),w,24);
+    if(!ssSearchBusy&&r.h>=180*s&&w>=160*s&&typeof ssDrawLabeledAction==='function'){
+      var bw= Math.min(w,172*s);
+      HB_SEARCH_BROWSE=ssDrawLabeledAction(gr,x0+(w-bw)/2,r.y+Math.round(r.h/2)+38*s,bw,38*s,'浏览全部歌曲','search','browse');
+    }
     return;
   }
   var top=boxY+boxH+Math.round(26*s),cropY=r.y+r.h,viewH=cropY-top;
   // ---- measure the document, then clamp the scroll to it ----
   var gap=Math.round(16*s),cardW=Math.round(300*s),cols=Math.max(1,Math.floor((w+gap)/(cardW+gap)));
   cardW=Math.floor((w-gap*(cols-1))/cols);
-  var cardH=Math.round(76*s),rh=Math.round(M.rowH*s),durW=list.durW,trackHead=Math.round(38*s);
+  var cardH=Math.round(76*s),rh=typeof ssListRowHeight==='function'?ssListRowHeight(s):Math.round(M.rowH*s),durW=list.durW,trackHead=Math.round(38*s);
   var artsH=searchArts.length?(Math.round(36*s)+Math.ceil(searchArts.length/cols)*(cardH+8)+Math.round(12*s)):0;
   var contentH=artsH+(searchTrks.length?(trackHead+searchTrks.length*rh):0);
   var maxPx=Math.max(0,contentH-viewH);
@@ -83,7 +89,7 @@ function drawSearch(gr,r){
   if(searchTrks.length){
     tL(gr,'歌曲',FONT.sect2,COL.text,x0,cy,w,Math.round(28*s));
     var ry0=cy+trackHead,playW=list.playW,moreW=list.moreW,moreX=list.moreX;
-    var artX=x0+playW+list.gap,cs=Math.round(40*s),textX=artX+cs+list.gap;
+    var artX=x0+playW+list.gap,cs=Math.min(rh-6,Math.round(40*s)),textX=artX+cs+list.gap;
     for(i=0;i<searchTrks.length;i++){
       var ry=ry0+i*rh;
       if(ry>=cropY) break;

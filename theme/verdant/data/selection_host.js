@@ -112,11 +112,19 @@ function ssSelectionDown(x,y){
   ssSelectionRepaint();return true;
 }
 function ssMoveOrder(count,chosen,target){var rest=[],moving={},i;for(i=0;i<chosen.length;i++)moving[chosen[i]]=true;for(i=0;i<count;i++)if(!moving[i])rest.push(i);return rest.slice(0,target).concat(chosen,rest.slice(target));}
+var ssSelectionHintSeen=false;
 function ssSelectionUp(x,y){
   ssSelectLeftDown=false;
   if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;ssDropDragOverlay();
   if(!ssSelectOwner)return false;if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;var owner=ssSelectOwner,action=owner.end(x,y);ssSelectOwner=null;if(!action)return false;
   if(action.type==='reorder'&&action.changed)ssCommitSelectionOrder(owner,action);
+  if(action.type!=='click'&&action.type!=='reorder'&&typeof ssFlashFooter==='function'){
+    var count=owner.selectedIndices().length;
+    if(count){
+      ssFlashFooter('已选 '+count+' 首'+(ssSelectionHintSeen?'':' · Ctrl 多选 · 长按拖动'));
+      ssSelectionHintSeen=true;
+    }
+  }
   ssSelectionRepaint();return action.type!=='click';
 }
 function ssCommitSelectionOrder(owner,action){

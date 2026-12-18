@@ -405,7 +405,7 @@ function drawFsLyricsStage(gr,r){
   if(lyrics.synced){
     var wide=!!ssFsSplitGeometry(W,H,ssFsStageBottom(W,H));
     drawRollingLyrics(gr,r.x,r.y,r.w,r.y+r.h,wide?ssFsFont(FONT.fsCurrent,s):font,COL.fsInk,wide?'l':'c',COL.fsInk,
-      wide?ssFsFont(FONT.fsLyric,s*.91):null,wide?ssFsFont(FONT.fsCurrent,s*.80):null);
+      wide?ssFsFont(FONT.fsLyric,s*.91):null,wide?ssFsFont(FONT.fsCurrent,s*.84):null);
   }
   else drawStaticLyrics(gr,r.x,r.w,r.y+Math.round(15*s),r.y+r.h,font,0.4,COL.fsInk);
 }
@@ -605,15 +605,16 @@ function ssPaintFsBg(gr,x,y,w,h){
 function drawFsModeSwitcher(gr){
   if(fsView==='stats')return;
   if(NP){
-    var scale=ssFsScale(W,H),cy=31*scale,pad=36*scale,step=54*scale;
-    if(ssFsIcon(gr,'fullscreen','chevronDown',pad,cy,44*scale,39*scale)){
+    var scale=ssFsScale(W,H),cy=31*scale,pad=36*scale,named=W>=1060*scale,step=(named?122:54)*scale;
+    if(ssFsIcon(gr,'fullscreen','chevronDown',pad,cy,44*scale,39*scale,false,null,named?52*scale:0)||named){
       var mini=fsView==='viz'||(fsView==='lyrics'&&!ssFsSplitGeometry(W,H,ssFsStageBottom(W,H)));
-      tL(gr,'退出全屏',ssFsFont(FONT.fsSrc,scale),COL.fsInk,62*scale,(mini?46:19)*scale,100*scale,24*scale);
+      tL(gr,named?'返回':'退出全屏',ssFsFont(FONT.fsSrc,scale),COL.fsInk,62*scale,(mini&&!named?46:19)*scale,100*scale,24*scale);
     }
-    var modes=[['default','album'],['lyrics','lyric'],['viz','equalizer']];
+    var modes=[['default','album','正在播放'],['lyrics','lyric','歌词'],['viz','equalizer','频谱']];
     for(var j=0;j<modes.length;j++){
-      var name=modes[j][0],cx=W-pad-(2-j)*step;
-      ssFsIcon(gr,'fs-'+name,modes[j][1],cx,cy,38*scale,23*scale,fsView===name,HB_FS);
+      var name=modes[j][0],cx=W-pad-(named?54*scale:0)-(2-j)*step;
+      ssFsIcon(gr,'fs-'+name,modes[j][1],cx,cy,38*scale,23*scale,fsView===name,HB_FS,named?(j?46:78)*scale:0);
+      if(named)tL(gr,modes[j][2],ssFsFont(FONT.fsSrc,scale),COL.fsInk,cx+22*scale,cy-12*scale,74*scale,24*scale);
     }
     return;
   }
@@ -660,12 +661,12 @@ function drawVizBand(gr){
   gr.SetSmoothingMode(2);
   drawVizBody(gr,r.y,r.y+r.h);
 }
-function ssFsIcon(gr,act,icon,cx,cy,box,size,active,targets){
-  var half=box/2,x=cx-half,y=cy-half,hot=hv(x,y,x+box,y+box);
+function ssFsIcon(gr,act,icon,cx,cy,box,size,active,targets,extra){
+  var half=box/2,x=cx-half,y=cy-half,end=x+box+(extra||0),hot=hv(x,y,end,y+box);
   var light=typeof ssBtnAnim==='function'?ssBtnAnim('fs:'+act,hot?1:0,120,'all'):(hot?1:0);
   if(light>.01||active)gr.FillEllipse(x,y,box,box,ssAlpha(COL.fsInk,Math.round((active?36:0)+Math.min(1,light)*42)));
   drawIcon(gr,icon,COL.fsInk,x,y,box,box,size);
-  (targets||HB_CTRL).push({x0:x,y0:y,x1:x+box,y1:y+box,act:act});
+  (targets||HB_CTRL).push({x0:x,y0:y,x1:end,y1:y+box,act:act});
   return hot;
 }
 function ssFsPlaybackBar(gr){

@@ -191,6 +191,7 @@ function ssDrawQueueContent(gr){
       var sx=x+segW+8,sw=r.x+r.w-18-sx;
       if(sw>=56*s){
         var status=ssLyricStatus(ssState);
+        if(typeof ssMeasureText==='function'&&ssMeasureText(gr,status+' · 来源与同步 ›',FONT.meta,segH)<=sw)status+=' · 来源与同步';
         if(typeof ssMeasureText==='function'&&ssMeasureText(gr,status+' ›',FONT.meta,segH)>sw)
           status=ssState.lyrics_search.state==='running'?'搜索中':'详情';
         tR(gr,status+' ›',FONT.meta,COL.text2,sx,segY,sw,segH);
@@ -241,7 +242,7 @@ function ssDrawQueueContent(gr){
     qy+=35;
   }
 
-  var rh=Math.max(56,compactH+6), bottom=r.y+r.h-8, shown=0, qi;
+  var rh=Math.max(typeof ssListRowHeight==='function'?ssListRowHeight(ssDensity):56,compactH+6), bottom=r.y+r.h-8, shown=0, qi;
   if(pbRepeat!==2 && ssDrawNativeQueue(gr,r,x,qy,bottom)) return;
   // real manual queue (explicitly-queued tracks) first, if any
   var mq=null; try{ mq=plman.GetPlaybackQueueHandles(); }catch(e){ mq=null; }

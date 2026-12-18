@@ -712,7 +712,8 @@ test('playing number cell repaints alone and yields to hover or a suspended host
    assert.equal(damage.length,1);assert.equal(c.ssMeterTimer,0);
  }
  c.window.IsVisible=true;c.UIWizard.WindowState=0;
- c.mx=100;c.my=35;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,0);
+ c.mx=100;c.my=35;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,3); // clipped, no play button
+ row.y0=row.rowY;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,0);
  const icons=[];c.drawIcon=(_,icon)=>icons.push(icon);
  c.HB_TR=[{x0:0,x1:400,y0:0,y1:60,rowY:0,rowH:60,pgx0:8,pgx1:46,playOnHover:true,playVisible:false,
    more:{x0:300,x1:324,y0:18,y1:42},favoriteAction:{x0:350,x1:378,y0:16,y1:44,active:false}}];

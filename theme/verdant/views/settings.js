@@ -308,6 +308,8 @@ function ssSettingsLiveBtnPrimary(actId,fallback){
   return !!fallback;
 }
 function ssSettingsLiveSegVal(animKey){
+  if(animKey==='seg-density')return typeof ssRowDensity==='string'?ssRowDensity:'auto';
+  if(animKey==='seg-spacing')return typeof ssLyricGap==='number'?ssLyricGap:28;
   if(animKey==='seg-wheel'){var w=typeof WHEEL_PX==='number'?WHEEL_PX:72;return w<=56?48:(w>=90?108:72);}
   if(animKey==='seg-ceil'){var c=typeof VOL_CEIL==='number'?VOL_CEIL:0;return c<=-9?-12:(c<=-3?-6:0);}
   var st=typeof ssState!=='undefined'&&ssState?ssState:{};
@@ -713,13 +715,13 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.28')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.29')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
   var toggleRows=dly?ssDesktopLyricsToggleRows(dly):[];
   var desktopLyricsRows=7+toggleRows.length;
-  var estH=ssSettingsTab==='appearance'?Math.round(416*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
+  var estH=ssSettingsTab==='appearance'?Math.round(548*s):ssSettingsTab==='playback'?Math.round(586*s):Math.round(270*s);
   if(ssSettingsTab==='duplicates')estH=(ssDuplicateRows.length+2)*rowH;
   if(ssSettingsTab==='shortcuts')estH=(7+ghActions.length)*rowH+3*secH+Math.round(90*s);
   if(ssSettingsTab==='personal')estH=6*rowH+3*secH;
@@ -777,6 +779,14 @@ function drawSettings(gr,r){
     if(typeof ssDrawPaneLabels==='function')ssDrawPaneLabels(g,paintText,rowBg||COL.elev);
     else paintText(g);
   }
+  function spacingSample(ry,rightW,step){
+    if(detailW-pad*2-rightW<286*s)return;
+    var sx=detailX+detailW-pad-rightW-86*s,mid=ry+rowH/2;
+    for(var i=-1;i<=1;i++){
+      var sy=Math.round(mid+i*step*s);
+      g.DrawLine(sx,sy,sx+(i?44:60)*s,sy,Math.max(2,Math.round(3*s)),i?COL.text2:COL.accentText||COL.green);
+    }
+  }
   function drawSep(dy){g.DrawLine(detailX+pad,dy,detailX+detailW-pad,dy,1,COL.line);}
 
   try{
@@ -805,7 +815,7 @@ function drawSettings(gr,r){
       regIfVisible(['appearance-dark'],{kind:'card',x:rCardX,y:y,w:rCardW,h:cardH,label:'深色',darkMode:true,s:s,actId:'appearance-dark',bg:COL.base,bounds:{x:rCardX-5,y:y-5,w:rCardW+10,h:cardH+Math.round(38*s)}});
       y+=cardH+Math.round(46*s);
 
-      var g1=drawGroupBox(rowH*3);
+      var g1=drawGroupBox(rowH*5);
       drawRow(g1,'减少动态效果','停用装饰动效并缩短界面过渡',swW);
       drawToggleRow(detailX+detailW-pad-swW,g1+Math.round((rowH-swH)/2),reducedOn,false,'sw-reduced','toggle-reduced-motion');
 
@@ -816,9 +826,20 @@ function drawSettings(gr,r){
       ],wheelBucket,'seg-wheel');
 
       drawSep(g1+rowH*2);
+      var densities=['自动','紧凑','标准','宽松'].map(function(label,i){return {label:label,act:'list-density',val:['auto','compact','standard','airy'][i]};});
+      var densityW=Math.min(detailW-pad*2-68*s,segWidthFor(densities,Math.round(180*s),.64));
+      drawRow(g1+rowH*2,'显示密度',typeof ssListRowHeight==='function'?'列表行高约 '+ssListRowHeight(s)+' px':'',densityW);
+      if(typeof ssListRowHeight==='function')spacingSample(g1+rowH*2,densityW,ssListRowHeight(s)/(5*Math.max(1,UISCALE)));
+      drawSegRow(detailX+detailW-pad-densityW,g1+rowH*2+Math.round((rowH-segH)/2),densityW,segH,densities,ssSettingsLiveSegVal('seg-density'),'seg-density');
+      drawSep(g1+rowH*3);
+      var spacing=[{label:'紧凑',val:22,act:'lyric-spacing'},{label:'标准',val:28,act:'lyric-spacing'},{label:'宽松',val:40,act:'lyric-spacing'}];
+      drawRow(g1+rowH*3,'歌词行距','右栏和全屏同步生效',seg3W);
+      spacingSample(g1+rowH*3,seg3W,5+ssSettingsLiveSegVal('seg-spacing')/4);
+      drawSegRow(detailX+detailW-pad-seg3W,g1+rowH*3+Math.round((rowH-segH)/2),seg3W,segH,spacing,ssSettingsLiveSegVal('seg-spacing'),'seg-spacing');
+      drawSep(g1+rowH*4);
       var resetW=Math.round(118*s);
-      drawRow(g1+rowH*2,'窗口与栏位布局',hasFeedback?ssSettingsFeedback:'恢复默认侧栏宽度与窗口比例，保留歌单与记录',resetW);
-      drawBtnRow(detailX+detailW-pad-resetW,g1+rowH*2+Math.round((rowH-btnH)/2),resetW,btnH,'恢复默认布局',false,false,'reset-layout');
+      drawRow(g1+rowH*4,'窗口与栏位布局',hasFeedback?ssSettingsFeedback:'恢复默认侧栏宽度与窗口比例，保留歌单与记录',resetW);
+      drawBtnRow(detailX+detailW-pad-resetW,g1+rowH*4+Math.round((rowH-btnH)/2),resetW,btnH,'恢复默认布局',false,false,'reset-layout');
     }else if(ssSettingsTab==='playback'){
       tL(g,'播放与音频',FONT.sect2,COL.text,detailX,y,detailW,secH);
       y+=secH+Math.round(14*s);
@@ -1266,6 +1287,14 @@ function ssSettingsClick(x,y){
     else ssSettingsAnimStart('sw-reduced',liveR,0,175);
     if(!ssSettingsQueueWidgets(['sw-reduced']))ssSettingsRepaint();
     return true;
+  }
+  if(b.act==='list-density'||b.act==='lyric-spacing'){
+    var density=b.act==='list-density';
+    if(density)ssRowDensity=b.val;
+    else{ssLyricGap=b.val;lySnap=true;}
+    try{window.SetProperty('SmartShuffle: '+(density?'list density':'lyric spacing'),b.val);}catch(e){}
+    if(typeof ssInvalidateRowRasters==='function')ssInvalidateRowRasters();
+    repaintAll();return true;
   }
   if(b.act==='wheel-step'){
     WHEEL_PX=b.val;

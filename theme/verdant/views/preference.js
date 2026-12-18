@@ -197,6 +197,7 @@ function drawPreference(gr,staticOnly){
   var cd=ssState&&typeof ssState.cooldown==='number'?ssState.cooldown:25;
   var sigHint=ssPreferenceSignalHint();
   var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  '+sigHint):(ssPreferenceLabel()+'  ·  整轮全覆盖  ·  '+sigHint);
+  if(m.withPreview)subHint=ssQueueSourceSummary().label+'  ·  预览 '+subHint;
   tL(gr,m.compact&&!m.withPreview?noticeForCompact():subHint,FONT.meta,COL.text2,x+Math.round(24*s),y+Math.round(56*s),w-Math.round(48*s),Math.round(26*s));
   var px=x+Math.round(24*s),pw=m.left-Math.round(12*s), available=Math.max(0,m.areaH-Math.round(34*s)), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
   var minRowH=Math.ceil(24*UISCALE*s),capacity=Math.min(8,Math.floor(available/minRowH));
@@ -230,7 +231,7 @@ function drawPreference(gr,staticOnly){
       tC(gr,'待分析',FONT.plSub,COL.text3,bx0,by0,badgeW,bh0);
     }
   }
-  tC(gr,'风格跳跃',FONT.pl,COL.text2,m.rightX,m.top,m.rightW,Math.round(26*s));
+  tC(gr,m.rightW>290*s?'风格跳跃 · 拖动圆点，松开预览':'风格跳跃',FONT.pl,COL.text2,m.rightX,m.top,m.rightW,Math.round(26*s));
   gr.DrawImage(ssGradientGrid(size,rMd),gx,gy,size,size,0,0,size,size);
   strokeRound(gr,gx,gy,size,size,rMd,1,COL.line);
   tC(gr,'极少听',FONT.pl,COL.text2,gx-m.labelW-4,Math.round(gy+size/2-18*s),m.labelW,Math.round(36*s));
@@ -241,7 +242,7 @@ function drawPreference(gr,staticOnly){
   ssButton(gr,m.rightX,fy,btnW,bh,'均衡','balanced',!ssApplyId,false);
   ssButton(gr,m.rightX+btnW+gap,fy,btnW,bh,'常听优先','familiar',!ssApplyId,false);
   ssButton(gr,m.rightX+(btnW+gap)*2,fy,btnW,bh,'少听探索','explore',!ssApplyId,false);
-  var ready=ssReady(), waiting=ssApplyId?'正在应用…':ready?'应用后按此预览顺序播放':ssDragging?'松开后更新预览':count?'正在更新预览…':'';
+  var ready=ssReady(), waiting=ssApplyId?'正在应用…':ready?'应用后才改变后续顺序':ssDragging?'松开后更新预览':count||ssState&&ssState.preview_pending?'正在更新预览…':'请先播放有歌曲的歌单';
   var error=ssError||ssMessage||(ssState&&ssState.error)||'';
   var cancelW=Math.round(108*s),applyW=Math.round(118*s),actH=Math.round(38*s);
   tL(gr,error||waiting,FONT.plSub,error?COL.error:COL.text2,x+Math.round(24*s),fy+Math.round(44*s),Math.max(40,w-cancelW-applyW-Math.round(72*s)),Math.round(28*s));
@@ -359,7 +360,7 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
   var list=(pbShuffle?ssState.remaining:ssState.native_next)||[], priority=ssState.queue||[], rowCount=priority.length+list.length;
   var counts=ssQueueSongCounts(priority,list);
   var metrics=ssTrackTextMetrics(ssDensity,true);
-  var rh=Math.max(56,metrics.height+metrics.title+4);
+  var rh=Math.max(typeof ssListRowHeight==='function'?ssListRowHeight(ssDensity):56,metrics.height+metrics.title+4);
   var headerH=Math.round(30*ssDensity),act=Math.max(34,Math.round(32*ssDensity)),width=r.w-36;
   var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   var source=ssState.source_name,showSource=source&&!isHiddenPl(source);

@@ -55,7 +55,7 @@ test('home primary control retains the discovery action while playing or paused'
  c.getAlbumCatalog=()=>({albums:[{id:'album',album:'A real release',artist:'Artist',handle:{}}]});
  c.drawHome(gr,r);assert.equal(c.HB_HOME_CONTINUE.act,'featured');assert.equal(c.HB_HOME_CONTINUE.album.id,'album');
 });
-test('home fills a panoramic recommendation and a five-column shelf at desktop widths',()=>{
+test('home fills a panoramic recommendation and a responsive shelf at desktop widths',()=>{
  for(const [w,h] of [[1125,750],[1350,780],[2200,1320]]){
   const {c,gr,texts}=harness(),images=[];
   const art={Width:700,Height:900};
@@ -69,10 +69,10 @@ test('home fills a panoramic recommendation and a five-column shelf at desktop w
   assert.ok(Math.abs(dw/dh-sw/sh)<.03);
   assert.ok(sx>0&&sy>=0&&sx+sw<art.Width&&sy+sh<=art.Height,'crop printed margins away from banner edges');
   const cards=c.HB_CARD;
-  assert.equal(cards.length,5);assert.equal(c.HOME_MAXROW,0);
+  assert.equal(cards.length,w===2200?8:5);assert.equal(c.HOME_MAXROW,0);
   assert.equal(cards[0].x0,300+c.M.cpad);
-  assert.equal(cards[4].x1,300+w-c.M.cpad);
-  assert.equal(c.HB_HOME_ALBUMS.x1,cards[4].x1);
+  assert.equal(cards.at(-1).x1,300+w-c.M.cpad);
+  assert.equal(c.HB_HOME_ALBUMS.x1,cards.at(-1).x1);
   assert.ok(cards.every(a=>a.y0===cards[0].y0&&a.y0>y+dh&&a.y1<=40+h));
   const gaps=cards.slice(1).map((a,i)=>a.x0-cards[i].x1);
   assert.ok(Math.max(...gaps)-Math.min(...gaps)<=1);
@@ -194,4 +194,14 @@ test('featured album advances through the catalog, survives reload and stays sta
  vm.runInContext(fs.readFileSync('theme/verdant/views/home.js','utf8'),c);
  assert.equal(c.ssHomeLastId,last);
  assert.notEqual(c.ssHomeAlbumSelection(albums)[0].id,last);
+});
+
+test('one real history album is enough for a listening shortcut without enabling recording',()=>{
+ const {c,gr,texts}=harness(),albums=c.getAlbumCatalog().albums.slice(0,2),byKey=new Map(albums.map(a=>[JSON.stringify([a.artist.toLowerCase(),a.album.toLowerCase()]),a]));
+ Object.assign(c,{ssState:{pid:1,personal:{enabled:true,history_enabled:true,history_count:1,revision:2}},getAlbumCatalog:()=>({albums,byKey}),
+ ssSend(op,args,reply){reply({personal:{kind:'history',revision:2,items:[albums[1]]}});}});
+ c.drawHome(gr,{x:0,y:0,w:1640,h:930});
+ assert.ok(texts.includes('继续收听'));assert.equal(c.HB_HOME_LISTEN.album,albums[1]);
+ assert.ok(c.HB_HOME_LISTEN.x0>c.HB_HOME_CONTINUE.x1);
+ c.ssState.personal.history_enabled=false;c.drawHome(gr,{x:0,y:0,w:1640,h:930});assert.equal(c.HB_HOME_LISTEN,null);
 });

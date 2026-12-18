@@ -252,7 +252,7 @@ for (const surface of ['settings', 'fullscreen', 'modal']) {
             const exit = host.context.HB_CTRL.find(b => b.act === 'fullscreen');
             assert.ok(exit && exit.x0 >= 0 && exit.y0 >= 0 && exit.x1 < 1360 / 2 && exit.y1 < 880 / 2);
             host.move((exit.x0 + exit.x1) / 2, (exit.y0 + exit.y1) / 2);
-            host.expectText(/^退出全屏$/);
+            host.expectText(/^返回$/);
         }
         host.key(27);
         host.expectText(/^首页$/);
@@ -277,7 +277,9 @@ test('fullscreen exit, idle wake and view controls survive both appearance modes
         host.paint();
         assert.equal(c.HB_CTRL.length, 0);
         host.move(42, 30);
-        host.expectText(/^退出全屏$/);
+        host.expectText(/^返回$/);
+        host.expectText(/^频谱$/);
+        host.expectText(/^歌词$/);
         host.clickHit('HB_CTRL', /^fullscreen$/);
         assert.equal(c.fsMode, false);
     }

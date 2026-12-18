@@ -156,10 +156,18 @@ function ssFooterToolLayout(s,fullscreen){
   var mini=fullscreen?0:end-gap;
   var queue=(fullscreen?end:mini)-gap,lyrics=queue-gap;
   var desktopLyrics=!fullscreen&&typeof ssDesktopLyricsConfig==='function'&&ssDesktopLyricsConfig(ssState)?lyrics-gap:0;
-  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round((fullscreen&&W>=1720?34:26)*s)-volW;
+  var room=(W-(R.barInfoW||0))/s;
+  var labels=!fullscreen&&W>=1580&&room>=1000;
+  if(labels){
+    queue=mini-Math.round(56*s);lyrics=queue-Math.round(68*s);
+    if(desktopLyrics)desktopLyrics=lyrics-Math.round(82*s);
+  }
+  var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round((labels?54:fullscreen&&W>=1720?34:26)*s)-volW;
   var output=volX-Math.round(24*s),modeWidth=Math.round((W>=1140?(fullscreen?136:126):38)*s);
-  var modeLeft=output-Math.round(20*s)-modeWidth;
-  return {end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
+  var preference=!fullscreen&&room>=690?output-Math.round(39*s):0;
+  if(labels)modeWidth=Math.round(196*s);
+  var modeLeft=(preference||output)-Math.round(20*s)-modeWidth;
+  return {preference:preference,panelLabelFont:labels?(FONT.plSub||FONT.meta||FONT.pl):null,end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
 }
 function ssOpenDesktopLyricsMenu(x,y){
   var cfg=ssDesktopLyricsConfig(ssState);
@@ -193,6 +201,15 @@ function ssPlaybackModeIndicator(){
   if(order===0)return {icon:'sequence',title:'顺序播放',active:false};
   return {icon:'order',title:'播放模式',active:false};
 }
+var ssFooterNote='',ssFooterNoteTimer=0;
+function ssFlashFooter(text){
+  if(ssFooterNoteTimer)window.ClearTimeout(ssFooterNoteTimer);
+  ssFooterNote=text;
+  ssFooterNoteTimer=window.SetTimeout(function(){
+    ssFooterNoteTimer=0;ssFooterNote='';repaintBar();
+  },2200);
+  repaintBar();
+}
 function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
   var y=ssFooterToolY(by,height),mode=ssPlaybackModeIndicator();
   var lyricsOn=fullscreen?fsView==='lyrics':typeof ssRightOpen!=='undefined'&&ssRightOpen&&R.queue&&R.queue.w>0&&rightTab==='lyrics';
@@ -213,34 +230,44 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
     var textX=modeBox.x0+leftPad+iconSz+iconGap;
     var textW=Math.max(1,modeBox.x1-rightPad-chevSz-Math.round(3*s)-textX);
     drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0+leftPad,modeBox.y0,iconSz,modeH,iconSz);
-    tL(gr,mode.title,tools.modeFont||FONT.plSub,mode.active?accCol:(modeHot?COL.text:subCol),textX,modeBox.y0,textW,modeH);
+    tL(gr,tools.panelLabelFont&&!fullscreen?'当前模式 · '+mode.title:mode.title,tools.modeFont||FONT.plSub,mode.active?accCol:(modeHot?COL.text:subCol),textX,modeBox.y0,textW,modeH);
     drawIcon(gr,'chevronUp',mode.active?accCol:subCol,modeBox.x1-rightPad-chevSz,modeBox.y0,chevSz,modeH,chevSz);
   }else{
     drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0,modeBox.y0,tools.modeWidth,modeH,Math.round(17*s));
   }
   HB_CTRL.push(modeBox);
   var hint=ssDrawFooterTool(gr,tools.output,y,s,'output','volume',false,'音频输出');
+  if(tools.preference)hint=ssDrawFooterTool(gr,tools.preference,y,s,'preference','adjust',false,'调整随机偏好')||hint;
   if(tools.desktopLyrics){
     var dly=ssDesktopLyricsConfig(ssState);
     hint=ssDrawFooterTool(gr,tools.desktopLyrics,y,s,'desktop_lyrics',null,dly.enabled,
-      dly.enabled&&dly.locked?'桌面歌词 · 已锁定':'桌面歌词')||hint;
+      dly.enabled&&dly.locked?'桌面歌词 · 已锁定':'桌面歌词',tools.panelLabelFont)||hint;
   }
-  hint=ssDrawFooterTool(gr,tools.lyrics,y,s,'lyrics','lyric',lyricsOn,'歌词',tools.panelLabelFont)||hint;
+  hint=ssDrawFooterTool(gr,tools.lyrics,y,s,'lyrics','lyric',lyricsOn,'歌词',tools.panelLabelFont,fullscreen)||hint;
   if(fullscreen){
     hint=ssDrawFooterTool(gr,tools.queue,y,s,'viz','equalizer',fsView==='viz','频谱',tools.panelLabelFont)||hint;
   }else{
     var queueOn=typeof ssRightOpen!=='undefined'&&ssRightOpen&&R.queue&&R.queue.w>0&&rightTab==='queue';
-    hint=ssDrawFooterTool(gr,tools.queue,y,s,'queue','queue',queueOn,'播放队列')||hint;
+    hint=ssDrawFooterTool(gr,tools.queue,y,s,'queue','queue',queueOn,'播放队列',tools.panelLabelFont)||hint;
     if(tools.mini)hint=ssDrawFooterTool(gr,tools.mini,y,s,'mini_player','compress',false,'迷你播放器')||hint;
   }
   // Keep the exit toggle aligned on the same centerline as the other fullscreen tools.
   var toggleHint=ssDrawFooterTool(gr,ssFooterToolEnd(s),y,s,'fullscreen',
     fullscreen?'compress':'expand',false,fullscreen?'退出全屏':'全屏');
-  hint=toggleHint||hint;
+  hint=toggleHint||hint||ssFooterNote;
   var labelY=by+Math.round(4*s),labelH=Math.round(19*s);
   if(fullscreen&&toggleHint)labelY=Math.floor(HB_CTRL[HB_CTRL.length-1].y0-labelH-5*s);
   if(hint||modeHot)tR(gr,hint||'播放模式 · '+mode.title,FONT.plSub,subCol,tools.modeLeft,labelY,
     tools.end-tools.modeLeft+Math.round(18*s),labelH);
+  if(!fullscreen&&tools.panelLabelFont&&!hint&&!modeHot&&typeof ssQueueSourceSummary==='function'){
+    var pending=ssState&&ssState.queue?ssState.queue.length:0;
+    var caption=pending?'优先待播 · '+pending+' 首':!NP?'尚未播放':ssQueueSourceSummary().label;
+    var sourceBox={x0:tools.modeLeft,y0:labelY,x1:tools.output,y1:Math.min(labelY+labelH,modeBox.y0),act:'show_source'};
+    if(sourceBox.y1>labelY){
+      tL(gr,caption+' ›',FONT.meta,subCol,sourceBox.x0,labelY,sourceBox.x1-sourceBox.x0,sourceBox.y1-labelY);
+      HB_CTRL.push(sourceBox);
+    }
+  }
   var volTh=Math.max(6,Math.round(6*s/2)*2);
   HB_VOL=drawTrackBar(gr,Math.round(tools.volX),Math.round(y-volTh/2),Math.round(tools.volW),volTh,COL.seekbg,clamp01(vol2pos(fb.Volume)),
     null,fullscreen?COL.base:(COL.footer||COL.black),'vol');
@@ -349,18 +376,22 @@ function ssDrawIdleRecord(gr,x,y,size){
   gr.FillEllipse(lx,ly,labelD,labelD,typeof ssAccent==='function'?ssAccent(isDark?70:46):COL.rowActive);
   gr.FillEllipse(Math.round(x+(size-dot)/2),Math.round(y+(size-dot)/2),dot,dot,COL.elev);
 }
-function ssDrawFooterTool(gr,x,y,s,act,icon,active,label,labelFont){
+function ssDrawFooterTool(gr,x,y,s,act,icon,active,label,labelFont,fullscreen){
   var panel=act==='queue'||act==='lyrics'||act==='desktop_lyrics'||act==='fullscreen'||act==='viz'||act==='mini_player';
   var size=panel?Math.max(36,Math.round((labelFont?52:38)*s)):Math.max(34,Math.round(34*s)),r=size/2;
-  var box={x0:x-r,y0:y-r,x1:x+r,y1:y+r,act:act};
+  var wide=labelFont&&(act==='desktop_lyrics'||act==='queue'||act==='lyrics'&&!fullscreen);
+  var width=wide?Math.round((act==='desktop_lyrics'?92:64)*s):size;
+  if(wide){size=Math.round(34*s);r=size/2;}
+  var box={x0:x-width/2,y0:y-r,x1:x+width/2,y1:y+r,act:act,label:label};
   var hot=hv(box.x0,box.y0,box.x1,box.y1),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  if(hot||(panel&&active))ssFillContinuousRect(gr,box.x0,box.y0,size,size,rMd,rMd,panel&&active?(COL.accentTint||COL.rowActive):COL.rowHover);
+  if(hot||(panel&&active))ssFillContinuousRect(gr,box.x0,box.y0,width,size,rMd,rMd,panel&&active?(COL.accentTint||COL.rowActive):COL.rowHover);
   var color=active?(COL.accentText||COL.green):hot?COL.text:(COL.textSecondary||COL.text2),iconW=labelFont?Math.round(18*s):size;
-  if(act==='desktop_lyrics')tC(gr,'词',FONT.pl,color,box.x0,box.y0,size,size);
+  if(wide)tC(gr,act==='desktop_lyrics'?'桌面歌词':act==='queue'?'队列':'歌词',labelFont,color,box.x0,box.y0,width,size);
+  else if(act==='desktop_lyrics')tC(gr,'词',FONT.pl,color,box.x0,box.y0,size,size);
   else drawIcon(gr,icon,color,box.x0,box.y0,iconW,size,Math.round((act==='fullscreen'?22:labelFont?15:18)*s));
-  if(labelFont)tL(gr,label,labelFont,color,box.x0+iconW+Math.round(2*s),box.y0,size-iconW-Math.round(3*s),size);
+  if(labelFont&&!wide)tL(gr,label,labelFont,color,box.x0+iconW+Math.round(2*s),box.y0,size-iconW-Math.round(3*s),size);
   HB_CTRL.push(box);
-  return hot&&!labelFont?label:'';
+  return (hot||typeof ssKeyboardFocus==='string'&&ssKeyboardFocus==='control:'+act)&&!labelFont?label:'';
 }
 var ssFooterResumeId='',ssFooterResumeHandle=null;
 function ssFooterCoverHandle(resume){

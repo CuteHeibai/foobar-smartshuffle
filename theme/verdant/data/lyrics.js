@@ -113,8 +113,9 @@ function ssTickLyricLine(){
 // wrap each phrase to width+font, precompute cumulative block geometry (cached by width+font)
 function lyLayout(gr,maxW,font,translationFont){
   font=font||FONT.lyric;
-  if(lyLay.lyr===lyrics && lyLay.w===maxW && lyLay.font===font && lyLay.translationFont===translationFont) return lyLay;
-  var subLh=Math.round(gr.CalcTextHeight('Ag',font))+4, gap=Math.round(subLh*0.55);
+  var spacing=typeof ssLyricGap==='number'?ssLyricGap:28;
+  if(lyLay.spacing===spacing && lyLay.lyr===lyrics && lyLay.w===maxW && lyLay.font===font && lyLay.translationFont===translationFont) return lyLay;
+  var subLh=Math.round(gr.CalcTextHeight('Ag',font))+4, gap=Math.round(subLh*spacing/100);
   var subs=[], top=[], cen=[], blockH=[], acc=0,groupEnd=[],translated=[],groupStart=0;
   var smallH=translationFont?Math.round(gr.CalcTextHeight('Ag',translationFont))+4:0;
   for(var i=0;i<lyrics.lines.length;i++){
@@ -131,13 +132,14 @@ function lyLayout(gr,maxW,font,translationFont){
     }
   }
   ssReleaseWordInk(lyLay);
-  lyLay={lyr:lyrics,w:maxW,font:font,subs:subs,top:top,cen:cen,blockH:blockH,subLh:subLh,
+  lyLay={spacing:spacing,lyr:lyrics,w:maxW,font:font,subs:subs,top:top,cen:cen,blockH:blockH,subLh:subLh,
     translationFont:translationFont,smallH:smallH,groupEnd:groupEnd,translated:translated};
   return lyLay;
 }
 // rolling synced lyrics (queue tab + fullscreen). align: 'c' centred / 'l' left
 function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translationFont,contextFont){
   if(!translationFont&&typeof FONT!=='undefined')translationFont=FONT.plSub;
+  if(!contextFont&&font&&font.Size&&typeof ssFsFont==='function')contextFont=ssFsFont(font,.84);
   var viewMid=Math.round((top+bot)/2), L=lyLayout(gr,w,font,translationFont), subLh=L.subLh, li,s;
   var nextCur=currentLyricLine();
   if(nextCur!==lyCur){
@@ -151,10 +153,11 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
   }
   var animFade=typeof ssAnimHas==='function'&&ssAnimHas('lyrics:highlight')?ssAnimGet('lyrics:highlight',lyLineFade):1;
   lyTarget=L.cen[Math.max(0,lyCur)]||0;
-  if(translationFont&&L.translated[lyCur]){
+  if(lyCur>=0&&L.groupEnd[lyCur]>0&&(L.translated[lyCur]||L.groupEnd[lyCur]!==lyCur)){
     var first=lyCur;
     while(first>0&&L.translated[first])first--;
-    lyTarget=(L.top[first]+L.top[lyCur]+L.blockH[lyCur])/2;
+    var last=L.groupEnd[lyCur];
+    lyTarget=(L.top[first]+L.top[last]+L.blockH[last])/2;
   }
   var animOff=typeof ssAnimEnabled==='function'?!ssAnimEnabled():(typeof ssReducedMotion!=='undefined'&&ssReducedMotion);
   if(lySnap||animOff){ lyScroll=lyTarget; lySnap=false; lyLineFade=1; lyPrevCur=-1; } else if(Math.abs(lyTarget-lyScroll)>0.5) startLyAnim();
@@ -166,14 +169,14 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
     var idx=L.groupEnd[li];
     var hi=(idx===lyCur)?animFade:(idx===lyPrevCur&&animFade<1?(1-animFade):0);
     var baseAlpha=contextCol===undefined?Math.round(32+140*smoothProx):Math.round(118+110*smoothProx);
-    if(contextFont)baseAlpha=Math.round(108+50*smoothProx);
+    if(contextFont)baseAlpha=Math.round(50+128*smoothProx);
     var dimCol=contextCol===undefined?ssInk(baseAlpha):ssAlpha(contextCol,baseAlpha);
     var col=hi>=0.99?curCol:(hi<=0.01?dimCol:(typeof blend==='function'?ssAlpha(blend(dimCol,curCol,hi),Math.round(baseAlpha+(255-baseAlpha)*hi)):curCol));
     if(L.translated[li]&&idx===lyCur)col=ssAlpha(curCol,208);
     var lineFont=L.translated[li]?translationFont:font;
     // Wrap against the largest state once, so changing emphasis never shifts line breaks.
     if(contextFont&&!L.translated[li]&&hi<.99){
-      lineFont=hi<=.01?contextFont:ssFsFont(font,.8+.2*hi);
+      lineFont=hi<=.01?contextFont:ssFsFont(font,.84+.16*hi);
     }
     subLh=L.translated[li]?L.smallH:L.subLh;
     if(!translationFont&&hi>0.25&&typeof ssFsFont==='function'&&font&&font.Size){

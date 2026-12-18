@@ -24,7 +24,7 @@ function ssDrawTrackLead(gr,x,y,w,h,active){
 }
 function ssDrawTrackLabels(gr,title,detail,color,x,y,w,h,s,compact){
   if(!detail){ssDrawFixedLabel(gr,title,FONT.rowTitle,color,x,y,w,h);return;}
-  var text=ssTrackTextMetrics(s,compact),top=y+Math.round((h-text.title-text.detail)/2);
+  var text=ssTrackTextMetrics(Math.min(s,1.10),compact),top=y+Math.round((h-text.title-text.detail)/2);
   ssDrawFixedLabel(gr,title,FONT.rowTitle,color,x,top,w,text.title);
   ssDrawFixedLabel(gr,detail,FONT.rowArtist,COL.text2,x,top+text.title,w,text.detail);
 }

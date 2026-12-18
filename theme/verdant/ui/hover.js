@@ -13,6 +13,10 @@ function ssQueueInteractionDamage(rect){
 }
 function ssPaintInteractions(gr,sceneUpdated){
   var hover=ssHoverRow(),current=typeof ssSelectionRects==='function'?ssSelectionRects():[];
+  // Scrolling rebuilds the visible row indices without a mouse-move event.
+  // Compare the next pointer event with the row and action actually painted.
+  if(sceneUpdated&&(hover||ssHoverPainted)&&typeof hoverSig==='function'&&typeof hoverKey!=='undefined')
+    hoverKey=hoverSig(mx,my);
   if(hover)current.push(hover);
   ssMeterDirty=false;
   var all=ssInteractionPainted.concat(current,ssInteractionDamage),rects=[];ssInteractionDamage=[];
@@ -85,10 +89,12 @@ function ssDrawMeter(gr){
   var c=ssMeterCell,r=c.row,s=c.scale,unit=Math.max(2,Math.round(2.5*s));
   var cx=Math.round(c.x+c.w/2),cy=Math.round(r.rowY+r.rowH/2);
   // Hover substitutes the clickable play glyph in the same cell.
-  if(ssMeterHovered())return;
+  if(ssMeterHovered()&&r.y0===r.rowY&&r.y1===r.rowY+r.rowH)return;
   var base=cy+Math.round(6*s),rad=Math.max(1,Math.floor(unit/2));
+  var paused=typeof fb!=='undefined'&&fb.IsPaused;
   for(var i=0;i<3;i++){
-    var height=Math.round((3.5+9.5*(.5+.5*Math.sin(ssMeterPhase*(1+i*.28)+i*2.1)))*s);
+    if(paused&&i===1)continue;
+    var height=paused?Math.round(12*s):Math.round((3.5+9.5*(.5+.5*Math.sin(ssMeterPhase*(1+i*.28)+i*2.1)))*s);
     var top=Math.max(r.y0,base-height),bottom=Math.min(r.y1,base),bh=bottom-top;
     if(bh>0){
       var bx=cx+(i-1)*(unit+Math.max(2,Math.round(2*s)))-Math.floor(unit/2);

@@ -43,7 +43,9 @@ function drawNavRow(gr,y,h,on,hov,pi,name,sub,picked,isSource){
   }
   var right=R.navLib.x+R.navLib.w,tx=cx+cs+Math.round(9*s),font=FONT.pl||FONT.nav;
   var tw=right-pad-Math.round(8*s)-tx;
-  if(picked||isSource)tw-=Math.round((picked?28:21)*s);
+  var sourceLabel=isSource&&!picked&&R.navLib.w>=206*s;
+  if(picked||isSource)tw-=Math.round((picked?28:sourceLabel?60:21)*s);
+  if(sourceLabel&&!(hov&&pi>=0))tR(gr,'来源',FONT.plSub,COL.text2,right-pad-60*s,y,34*s,h);
   else if(pi>=0&&R.navLib.w>=200*s){
     var count=String(sub),cw=Math.round(Math.max(18,count.length*8)*s),reserve=cw+Math.round(7*s);
     if(typeof ssMeasureText==='function'&&ssMeasureText(gr,name,font,h)<=tw-reserve){

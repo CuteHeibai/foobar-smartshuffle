@@ -178,9 +178,21 @@ function ssListLabels(gr,tinted,draw){
   else draw(gr);
 }
 // Keep one set of column boundaries for the table heading and every track.
-function ssListColumns(list,titleX,s){
+function ssListFields(meta){
+  if(meta.listFields)return meta.listFields;
+  var tracks=Array.isArray(meta);
+  function present(key){
+    var values=tracks?meta:meta[key];
+    return !values||Array.prototype.some.call(values,function(item){
+      return !!(tracks?item[key]:item);
+    });
+  }
+  return meta.listFields={artist:present('artist'),album:present('album')};
+}
+function ssListColumns(list,titleX,s,meta){
   var gap=list.gap,end=list.moreX-gap,space=Math.max(0,end-titleX);
-  var wide=space>=840*s,showAlbum=list.w>=680*s;
+  var fields=meta?ssListFields(meta):null;
+  var wide=space>=840*s&&(!fields||fields.artist),showAlbum=list.w>=680*s&&(!fields||fields.album);
   var albumW=showAlbum?Math.round((space-gap)*(wide ? .30 : .43)):0;
   var albumX=end-albumW;
   var artistW=wide?Math.round(space*.22):0;
@@ -198,9 +210,13 @@ function ssDrawListActions(gr,x,y,h,available,pl,s){
   var actionFont=FONT.action||FONT.pl;
   function labelWidth(label){return typeof ssMeasureText==='function'?ssMeasureText(gr,label,actionFont,h):gr.CalcTextWidth(label,actionFont)||0;}
   var textW=Math.ceil(Math.max(64*s,labelWidth('顺序播放'),labelWidth('智能随机')))+4;
+  var nativeText=pl<0?'按顺序播放全部':'按顺序播放本歌单',smartText='智能随机播放';
+  var expanded=Math.ceil(Math.max(labelWidth(nativeText),labelWidth(smartText)))+4;
+  if(available>=2*(2*pad+icon+gap+expanded)+gap)textW=Math.max(textW,expanded);
+  else{nativeText='顺序播放';smartText='智能随机';}
   var full=2*pad+icon+gap+textW,wide=available>=2*full+gap,w=wide?full:h;
   function action(left,smart){
-    var box={x0:left,y0:y,x1:left+w,y1:y+h,pl:pl,library:pl<0,mode:smart?'smart':'native',label:smart?'智能随机':'顺序播放'};
+    var box={x0:left,y0:y,x1:left+w,y1:y+h,pl:pl,library:pl<0,mode:smart?'smart':'native',label:smart?smartText:nativeText};
     var hot=hv(left,y,left+w,y+h),radius=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
     var normal=smart?COL.elev:COL.accentFill||COL.green,over=smart?COL.buttonHover:COL.accentFillHover||COL.greenHover;
     var amount=typeof ssBtnAnim==='function'?ssBtnAnim('list:'+box.mode,hot?1:0,110,'main'):(hot?1:0);

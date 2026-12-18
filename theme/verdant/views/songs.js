@@ -14,6 +14,15 @@ function drawSongs(gr,r){
   // header: gradient wash + mosaic cover + title/meta, mirroring the playlist header
   var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   var flat=g==='none',showArtist=g==='album';
+  if(flat&&typeof ssListRowHeight==='function'&&songsRows.length){
+    var logicalRow=ssListRowHeight(s)/s;
+    if(songsRows[0].h!==logicalRow){
+      for(var ri=0;ri<songsRows.length;ri++){
+        songsRows[ri].y=ri*logicalRow;songsRows[ri].h=logicalRow;
+      }
+      songsContentH=songsRows.length*logicalRow+24;
+    }
+  }
   var list=ssLibraryTrackLayout(r,s),lx=list.x,rx=list.right;
   var header=ssListHeader(r,list,Math.round(songsContentH*s),typeof songsScroll==='number'?songsScroll:0,s),art=header.art;
   var coverRadius=ssDrawListBackdrop(gr,r,list,header,artHue(cov.single,'__lib__'),s,cov.single);
@@ -48,9 +57,9 @@ function drawSongs(gr,r){
   var tind=flat?0:Math.round(SG_IND*(g==='both'?2:1)*s);
   var durW=list.durW,cgap=list.gap,moreW=list.moreW,moreX=list.moreX;
   var playX=lx+tind,numX=playX,numW=Math.max(list.playW,ssTrackNumberWidth(s,songsTracks.length));
-  var coverX=numX+numW+cgap,cs=Math.round(Math.min(40,M.rowH-10)*s),titleX=coverX+(flat?cs+cgap:0);
+  var coverX=numX+numW+cgap,cs=Math.min(flat&&songsRows.length?Math.round(songsRows[0].h*s)-6:Infinity,Math.round(Math.min(40,M.rowH-10)*s)),titleX=coverX+(flat?cs+cgap:0);
   var colSpace=Math.max(0,moreX-titleX-cgap*2);
-  var columns=flat?ssListColumns(list,titleX,s):null;
+  var columns=flat?ssListColumns(list,titleX,s,songsTracks):null;
   var colW=flat?columns.albumW:(showArtist?Math.round(colSpace*.28):0),showAlbum=flat&&colW>0;
   var colX=flat?columns.albumX:moreX-cgap-colW;
   var titleW=flat?columns.titleW:(colW?colX:moreX)-cgap-titleX;

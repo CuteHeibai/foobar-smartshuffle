@@ -206,6 +206,10 @@ function ssAcceptState(s){
     if(!ssModal)ssError=ssMessage;
     if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
   }else if(done){ ssMessage=''; }
+  if(done&&s.response&&s.response.ok===true&&typeof ssFlashFooter==='function'){
+    if(done.op==='apply')ssFlashFooter('已应用随机偏好');
+    if(done.op==='queue_add'||done.op==='queue_add_playlists')ssFlashFooter('已加入待播');
+  }
   var wasModal=ssModal;
   if(done&&done.id===ssApplyId){
     ssApplyId='';
@@ -310,7 +314,7 @@ function ssPoll(){
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.28',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.29',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});
