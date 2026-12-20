@@ -83,8 +83,8 @@ function drawPlaylistPlay(gr,x,y,size,pl){
   return box;
 }
 function playPlaylistItem(pl,item){
-  if(pbShuffle) ssSend('play',{playlist:pl,item:item});
-  else plman.ExecutePlaylistDefaultAction(pl,item);
+  // Both orders need the engine to change source and preserve manual requests.
+  ssSend('play',{playlist:pl,item:item});
 }
 function playQueueNext(pl,item){ playPlaylistItem(pl,item); }
 function ssRemoveQueueRow(row){

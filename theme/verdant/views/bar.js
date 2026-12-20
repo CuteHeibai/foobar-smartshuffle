@@ -83,8 +83,8 @@ function ssPaintSeekPreview(gr,b){
   tR(gr,fmtTime(ssSeekPreviewSeconds(b,mx)),p.font,COL.accentText||COL.green,p.x,p.y,p.w,p.h);
   gr.FillSolidRect(Math.round(mx)-1,Math.round(d.cy)-5,2,10,COL.text);
 }
-function ssTransportLayout(w,left,right,s){
-  var half=80*s,center=Math.round(w/2);
+function ssTransportLayout(w,left,right,s,labelled){
+  var half=labelled?Math.max(80*s,Math.min(166*s,(right-left)/2)):(w<980*s?Math.max(80*s,Math.min(100*s,(right-left)/2)):80*s),center=Math.round(w/2);
   if(right-left>=half*2)center=Math.round(Math.max(left+half,Math.min(center,right-half)));
   else center=Math.round((left+right)/2);
   var room=Math.max(0,Math.min(center-left,right-center));
@@ -157,7 +157,7 @@ function ssFooterToolLayout(s,fullscreen){
   var queue=(fullscreen?end:mini)-gap,lyrics=queue-gap;
   var desktopLyrics=!fullscreen&&typeof ssDesktopLyricsConfig==='function'&&ssDesktopLyricsConfig(ssState)?lyrics-gap:0;
   var room=(W-(R.barInfoW||0))/s;
-  var labels=!fullscreen&&W>=1580&&room>=1000;
+  var labels=!fullscreen&&room>=935;
   if(labels){
     queue=mini-Math.round(56*s);lyrics=queue-Math.round(68*s);
     if(desktopLyrics)desktopLyrics=lyrics-Math.round(82*s);
@@ -165,9 +165,9 @@ function ssFooterToolLayout(s,fullscreen){
   var volW=Math.min(Math.round(74*s),Math.max(44,R.barToolsW-236)),volX=(desktopLyrics||lyrics)-Math.round((labels?54:fullscreen&&W>=1720?34:26)*s)-volW;
   var output=volX-Math.round(24*s),modeWidth=Math.round((W>=1140?(fullscreen?136:126):38)*s);
   var preference=!fullscreen&&room>=690?output-Math.round(39*s):0;
-  if(labels)modeWidth=Math.round(196*s);
+  if(labels)modeWidth=Math.round((room<1030?182:196)*s);
   var modeLeft=(preference||output)-Math.round(20*s)-modeWidth;
-  return {preference:preference,panelLabelFont:labels?(FONT.plSub||FONT.meta||FONT.pl):null,end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
+  return {infoLimit:Math.max(Math.round(124*s),modeLeft-Math.ceil(202*s)),preference:preference,panelLabelFont:labels?(FONT.plSub||FONT.meta||FONT.pl):null,end:end,mini:mini,queue:queue,lyrics:lyrics,desktopLyrics:desktopLyrics,volW:volW,volX:volX,output:output,modeLeft:modeLeft,modeWidth:modeWidth};
 }
 function ssOpenDesktopLyricsMenu(x,y){
   var cfg=ssDesktopLyricsConfig(ssState);
@@ -230,7 +230,13 @@ function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){
     var textX=modeBox.x0+leftPad+iconSz+iconGap;
     var textW=Math.max(1,modeBox.x1-rightPad-chevSz-Math.round(3*s)-textX);
     drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0+leftPad,modeBox.y0,iconSz,modeH,iconSz);
-    tL(gr,tools.panelLabelFont&&!fullscreen?'当前模式 · '+mode.title:mode.title,tools.modeFont||FONT.plSub,mode.active?accCol:(modeHot?COL.text:subCol),textX,modeBox.y0,textW,modeH);
+    var modeFont=tools.modeFont||FONT.plSub,modeText=mode.title;
+    if(tools.panelLabelFont&&!fullscreen){
+      var fullMode='当前模式 · '+mode.title,shortMode='当前 · '+mode.title;
+      var fits=function(label){return typeof ssMeasureText!=='function'||ssMeasureText(gr,label,modeFont,modeH)+5<=textW;};
+      modeText=fits(fullMode)?fullMode:fits(shortMode)?shortMode:mode.title;
+    }
+    tL(gr,modeText,modeFont,mode.active?accCol:(modeHot?COL.text:subCol),textX,modeBox.y0,textW,modeH);
     drawIcon(gr,'chevronUp',mode.active?accCol:subCol,modeBox.x1-rightPad-chevSz,modeBox.y0,chevSz,modeH,chevSz);
   }else{
     drawIcon(gr,mode.icon,mode.active?accCol:(modeHot?COL.text:subCol),modeBox.x0,modeBox.y0,tools.modeWidth,modeH,Math.round(17*s));
@@ -332,9 +338,17 @@ function ssPaintMarqueeDamage(gr){
   if(!m||!m.image||!ssFooterMarqueeAllowed()||dirtyAll||(typeof anyDirty==='function'&&anyDirty())||
      (typeof ssHoverDirty!=='undefined'&&ssHoverDirty)||(typeof ssSelectionDirty!=='undefined'&&ssSelectionDirty)||
      (typeof ssTransDirty!=='undefined'&&ssTransDirty))return false;
+  if(typeof ssSceneImage==='undefined'||!ssSceneImage||ssSceneW!==W||ssSceneH!==H)return false;
+  // Keep the cached title current. The host can erase a much larger area
+  // than requested when several invalidations share one paint.
   m.offset=ssFooterMarqueeOffset(Date.now());
-  gr.DrawImage(m.image,m.x,m.y,m.w,m.h,m.offset,0,m.w,m.h);
-  ssDrawMarqueeFade(gr,m.x,m.y,m.w,m.h,m.offset,m.distance);
+  var base=ssSceneImage.GetGraphics();
+  try{
+    base.DrawImage(m.image,m.x,m.y,m.w,m.h,m.offset,0,m.w,m.h);
+    ssDrawMarqueeFade(base,m.x,m.y,m.w,m.h,m.offset,m.distance);
+  }finally{ssSceneImage.ReleaseGraphics(base);}
+  gr.DrawImage(ssSceneImage,0,0,W,H,0,0,W,H);
+  ssPaintInteractions(gr,true);
   return true;
 }
 function ssDrawFooterTitle(gr,text,font,col,x,y,w,h){
@@ -423,10 +437,13 @@ function drawBar(gr){
   HB_CTRL=[];HB_BAR_TRACK=null;
   var by=R.barY;
   var s=ssDensity;
+  // Reserve the actual tool strip and a usable seek range before measuring title text.
+  var tools=ssFooterToolLayout(s);
+  var infoW=Math.min(R.barInfoW,tools.infoLimit||R.barInfoW);
   gr.FillSolidRect(0,by,W,M.barH,COL.footer||COL.black);
   gr.FillSolidRect(0,by,W,1,COL.line);
   // left: cover + title/artist
-  var compactInfo=R.barInfoW<240*s,cs=Math.round((compactInfo?44:70)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
+  var compactInfo=infoW<240*s,cs=Math.round((compactInfo?44:70)*s),cx=Math.round((compactInfo?10:16)*s),cy=by+(M.barH-cs)/2;
   ssBarCoverRect={x:cx,y:cy,size:cs,w:W,h:typeof H==='number'?H:(by+M.barH)};
   var resume=ssResumeTrack(),cover=ssFooterCoverHandle(resume),rCovSm=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   if(cover){
@@ -438,18 +455,18 @@ function drawBar(gr){
   }else ssDrawIdleRecord(gr,cx,cy,cs);
   var tx=cx+cs+14*s;
   var activeTrack=NP||resume;
-  var personalSpace=R.barInfoW-tx>=216*s&&activeTrack&&typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()?56*s:0;
-  var titleW=Math.max(20,R.barInfoW-tx-12*s-personalSpace),idleTitle=!NP&&!resume;
-  if(activeTrack)HB_BAR_TRACK={x0:cx,y0:by+Math.round(4*s),x1:Math.max(cx+cs,R.barInfoW-personalSpace-Math.round(8*s)),y1:by+M.barH-Math.round(4*s)};
+  var personalSpace=infoW-tx>=216*s&&activeTrack&&typeof ssPersonalEnabled==='function'&&ssPersonalEnabled()?56*s:0;
+  var titleW=Math.max(20,infoW-tx-12*s-personalSpace),idleTitle=!NP&&!resume;
+  if(activeTrack)HB_BAR_TRACK={x0:cx,y0:by+Math.round(4*s),x1:Math.max(cx+cs,infoW-personalSpace-Math.round(8*s)),y1:by+M.barH-Math.round(4*s)};
   var titleY=idleTitle?by+Math.round((M.barH-20*s)/2):by+23*s;
   ssDrawFooterTitle(gr,NP?npTitleStr:resume?resume.title:'尚未播放',FONT.npTitle,idleTitle?(COL.textSecondary||COL.text2):COL.text,tx,titleY,titleW,23*s);
   if(!idleTitle)tL(gr,resume?resume.artist:npArtistStr,FONT.npArtist,COL.textSecondary||COL.text2,tx,by+49*s,titleW,21*s);
   if(ssPlaybackRevealAt&&NP){
     var remaining=Math.max(0,1-(Date.now()-ssPlaybackRevealAt)/140);
-    gr.FillSolidRect(cx,cy,Math.max(cs,R.barInfoW-cx-personalSpace-12*s),cs,ssAlpha((COL.footer||COL.black),Math.round(175*remaining*remaining)));
+    gr.FillSolidRect(cx,cy,Math.max(cs,infoW-cx-personalSpace-12*s),cs,ssAlpha((COL.footer||COL.black),Math.round(175*remaining*remaining)));
   }
   if(personalSpace){
-    var summary=ssState&&ssState.personal||{},fx=R.barInfoW-personalSpace-6*s,fy=by+(M.barH-28*s)/2;
+    var summary=ssState&&ssState.personal||{},fx=infoW-personalSpace-6*s,fy=by+(M.barH-28*s)/2;
     var favOn=!!summary.now_favorite,laterOn=!!summary.now_later;
     if(!NP&&resume&&resume.id){
       if((typeof summary.resume_favorite!=='boolean'||typeof summary.resume_later!=='boolean')&&typeof ssPersonalFlags!=='undefined'&&ssPersonalFlags&&!ssPersonalFlags[resume.id]&&typeof ssPersonalVisible==='function'){
@@ -471,7 +488,7 @@ function drawBar(gr){
     drawIcon(gr,laterOn?'bookmarkFilled':'bookmark',laterOn?COL.green:(laterHot?COL.text:COL.text2),fx+28*s,fy,28*s,28*s,18*s);
     HB_CTRL.push({x0:fx+28*s,y0:fy,x1:fx+56*s,y1:fy+28*s,act:'later'});
   }
-  var tools=ssFooterToolLayout(s),transport=ssTransportLayout(W,R.barInfoW,tools.modeLeft-Math.round(8*s),s);
+  var transport=ssTransportLayout(W,infoW,tools.modeLeft-Math.round(8*s),s,tools.panelLabelFont);
   R.transport=transport;
   ssDrawTransport(gr,by,M.barH,s,transport,(COL.footer||COL.black));
   ssDrawFooterTools(gr,by,M.barH,s,tools,false);

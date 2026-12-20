@@ -200,7 +200,7 @@ test('one real history album is enough for a listening shortcut without enabling
  const {c,gr,texts}=harness(),albums=c.getAlbumCatalog().albums.slice(0,2),byKey=new Map(albums.map(a=>[JSON.stringify([a.artist.toLowerCase(),a.album.toLowerCase()]),a]));
  Object.assign(c,{ssState:{pid:1,personal:{enabled:true,history_enabled:true,history_count:1,revision:2}},getAlbumCatalog:()=>({albums,byKey}),
  ssSend(op,args,reply){reply({personal:{kind:'history',revision:2,items:[albums[1]]}});}});
- c.drawHome(gr,{x:0,y:0,w:1640,h:930});
+ c.drawHome(gr,{x:0,y:0,w:976,h:720});
  assert.ok(texts.includes('继续收听'));assert.equal(c.HB_HOME_LISTEN.album,albums[1]);
  assert.ok(c.HB_HOME_LISTEN.x0>c.HB_HOME_CONTINUE.x1);
  c.ssState.personal.history_enabled=false;c.drawHome(gr,{x:0,y:0,w:1640,h:930});assert.equal(c.HB_HOME_LISTEN,null);

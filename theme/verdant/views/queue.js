@@ -68,8 +68,9 @@ function ssDrawQueueTrackLabels(gr,title,artist,x,y,w,h,metrics,next){
   }
   var inset=0;
   if(next){
-    var nextWidth=Math.ceil(ssMeasureText(gr,'下一首',FONT.qArtist))+2;
-    ssDrawFixedLabel(gr,'下一首',FONT.qArtist,COL.green,x,top,nextWidth,metrics.detail);
+    var nextLabel=typeof next==='string'?next:'下一首';
+    var nextWidth=Math.ceil(ssMeasureText(gr,nextLabel,FONT.qArtist))+2;
+    ssDrawFixedLabel(gr,nextLabel,FONT.qArtist,COL.accentText||COL.green,x,top,nextWidth,metrics.detail);
     inset=nextWidth+Math.round(8*ssDensity);
   }
   if(artist)ssDrawFixedLabel(gr,artist,FONT.rowArtist,COL.text2,x+inset,top,w-inset,metrics.detail);
@@ -187,14 +188,14 @@ function ssDrawQueueContent(gr){
       ssDrawLyricsNotice(gr,r,'尚未播放','播放后在此显示歌词','',ssHasTransportSource());
       return;
     }
-    if(typeof ssState!=='undefined'&&ssState&&ssState.lyrics_search&&typeof ssLyricStatus==='function'){
+    if(typeof ssState!=='undefined'&&ssState&&typeof ssLyricStatus==='function'){
       var sx=x+segW+8,sw=r.x+r.w-18-sx;
       if(sw>=56*s){
         var status=ssLyricStatus(ssState);
         if(typeof ssMeasureText==='function'&&ssMeasureText(gr,status+' · 来源与同步 ›',FONT.meta,segH)<=sw)status+=' · 来源与同步';
         if(typeof ssMeasureText==='function'&&ssMeasureText(gr,status+' ›',FONT.meta,segH)>sw)
-          status=ssState.lyrics_search.state==='running'?'搜索中':'详情';
-        tR(gr,status+' ›',FONT.meta,COL.text2,sx,segY,sw,segH);
+          status=ssState.lyrics_search&&ssState.lyrics_search.state==='running'?'搜索中':ssMeasureText(gr,'来源与同步 ›',FONT.meta,segH)<=sw?'来源与同步':'同步';
+        tR(gr,status+' ›',FONT.meta,COL.accentText||COL.green,sx,segY,sw,segH);
         ssLyricStatusBox={x0:sx,x1:sx+sw,y0:segY,y1:segY+segH};
       }
     }
@@ -220,6 +221,7 @@ function ssDrawQueueContent(gr){
       if(typeof ssLyricWaiting==='function'&&ssLyricWaiting()){
         ssDrawLyricsNotice(gr,r,'正在查找歌词…','找到后会自动显示','',false);return;
       }
+      if(typeof ssLyricsIssue!=='undefined'&&ssLyricsIssue){ssDrawLyricsNotice(gr,r,ssLyricsIssue,ssCanReadLyricDocument()?'右键可重试，播放不受影响':'后台仍在查找，找到后自动显示','',false);return;}
       ssDrawLyricsNotice(gr,r,'未找到歌词','将 .lrc 保存到歌曲旁，','或播放器的 lyrics 文件夹。',false);
       return;
     }
@@ -244,6 +246,8 @@ function ssDrawQueueContent(gr){
 
   var rh=Math.max(typeof ssListRowHeight==='function'?ssListRowHeight(ssDensity):56,compactH+6), bottom=r.y+r.h-8, shown=0, qi;
   if(pbRepeat!==2 && ssDrawNativeQueue(gr,r,x,qy,bottom)) return;
+  if(pbRepeat===2&&typeof ssState!=='undefined'&&ssState&&ssState.return_source)
+    qy=ssDrawQueueSourceHeader(gr,r,x,qy);
   // real manual queue (explicitly-queued tracks) first, if any
   var mq=null; try{ mq=plman.GetPlaybackQueueHandles(); }catch(e){ mq=null; }
   if(mq && mq.Count){

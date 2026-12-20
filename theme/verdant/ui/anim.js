@@ -70,6 +70,10 @@ function ssAnimStepSpring(key,current,target,dtMs,omega,epsilon){
     // External snap/clamp occurred (e.g. view switch or drag sync); re-sync position cleanly.
     st.value=current;st.velocity=0;
   }
+  // A wheel reversal or a snap must not carry momentum into the wrong row.
+  if(key.indexOf('scroll:')===0&&(target-current)*st.velocity<=0){
+    st.velocity=0;st.value=current;
+  }
   var d=st.value-target;
   if(Math.abs(d)<epsilon&&Math.abs(st.velocity)<epsilon*2){
     delete ssAnimSprings[key];

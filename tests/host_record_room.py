@@ -80,6 +80,7 @@ def main():
     parser.add_argument('--restore', action='store_true')
     monitor_mode = parser.add_mutually_exclusive_group()
     monitor_mode.add_argument('--monitor-fullscreen', action='store_true')
+    parser.add_argument('--size', help='Override isolated background bitmap dimensions, e.g. 1554x960')
     monitor_mode.add_argument('--monitor-pages', action='store_true')
     parser.add_argument('--background', action='store_true', help='Render at the monitor dimensions in hidden test bitmaps')
     parser.add_argument('--timeout', type=float, default=150)
@@ -94,6 +95,16 @@ def main():
         BACKUP = OUT / 'app.original'
         RESULT = OUT / 'acceptance.json'
         monitor = physical_monitor_size()
+    if args.size:
+        if not (args.isolated and args.background and args.monitor_pages):
+            parser.error('--size requires --isolated --background --monitor-pages')
+        try:
+            width, height = map(int, args.size.lower().split('x'))
+        except ValueError:
+            parser.error('Expected WIDTHxHEIGHT')
+        if not (800 <= width <= 4096 and 540 <= height <= 2160):
+            parser.error('Unsupported bitmap dimensions')
+        monitor = dict(width=width, height=height)
     if args.isolated:
         if not args.background or args.restore or args.collect_only or args.prepare_only:
             parser.error('--isolated is for complete background captures')

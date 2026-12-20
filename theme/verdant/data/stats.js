@@ -17,7 +17,7 @@ function ssStatsRange(days,now){
 function ssStatsOpen(){
   if(fsMode){if(fsView!=='stats'){ssFsStatsPrevious=fsView;setFsView('stats');}}
   else view='stats';
-  ssStats.tab='rank';ssStats.edit=null;
+  ssStats.tab='rank';ssStats.edit=null;ssStats.previousPeriod=null;
   if(!ssStats.from){var range=ssStatsRange(30);ssStats.from=range[0];ssStats.to=range[1];}
   ssStatsStart();
   var state=typeof ssState==='undefined'?null:ssState;
@@ -142,6 +142,7 @@ function ssStatsApplyRange(from,to){
   if(!ssStatsValidDate(from)||!ssStatsValidDate(to)||from>to){
     ssStats.error='请输入有效的日期范围，格式 YYYY-MM-DD';ssStatsRepaint();return false;
   }
+  if(ssStats.edit)ssStats.previousPeriod=null;
   ssStats.from=from;ssStats.to=to;ssStats.offset=0;ssStats.edit=null;applyKeyMode();ssStatsChanged();return true;
 }
 function ssStatsValidDate(s){
@@ -163,9 +164,20 @@ function ssStatsInput(code){
 }
 function ssStatsActivate(item){
   if(!item||item.hoverOnly)return;
+  if(item.toggleDates){ssStats.showDates=!ssStats.showDates;ssStatsRepaint();return;}
+  if(item.heatmapCell&&ssStatsValidDate(item.heatmapCell.date)){
+    var day=item.heatmapCell.date;
+    ssStats.previousPeriod=[ssStats.from,ssStats.to];
+    ssStats.tab='rank';ssStatsApplyRange(day,day);return;
+  }
+  if(item.tab==='overview'&&ssStats.previousPeriod){
+    var period=ssStats.previousPeriod;ssStats.previousPeriod=null;ssStats.tab='overview';
+    ssStatsApplyRange(period[0],period[1]);return;
+  }
   if(item.settings){if(typeof ssOpenSettings==='function')ssOpenSettings(false);else ssSend('settings');return;}
   if(item.tab){ssStats.tab=item.tab;ssStatsScroll=ssStatsScrollT=0;ssStatsRepaint();return;}
   if(item.mergeToggle){ssStats.mergeByTrack=!ssStats.mergeByTrack;ssStats.offset=0;ssStatsChanged();return;}
+  if(item.days||item.apply)ssStats.previousPeriod=null;
   if(item.days){var r=ssStatsRange(item.days);ssStatsApplyRange(r[0],r[1]);return;}
   if(item.field){
     if(!ssStats.edit)ssStats.edit={from:ssStats.from,to:ssStats.to};

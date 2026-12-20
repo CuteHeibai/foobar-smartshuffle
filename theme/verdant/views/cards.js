@@ -127,7 +127,7 @@ function ssLibraryHeaderColor(art){
 // row translation share one pixel offset so the first track never jumps.
 function ssListHeader(r,list,contentH,offset,s){
   var wide=list.w>=760*s&&r.h>=490*s;
-  var art=wide?Math.round(Math.min(248*s,list.w*.218,r.h*.33)):Math.min(M.artSz,Math.round(168*s));
+  var art=wide?Math.round(Math.min(214*s,list.w*.20,Math.max(146*s,r.h*.215))):Math.min(M.artSz,Math.round(168*s));
   var height=wide?art+Math.round(32*s):art+Math.round(66*s);
   var viewport=r.h-height-Math.round(8*s)-Math.round(34*s);
   var max=Math.max(0,contentH-viewport);

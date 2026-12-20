@@ -60,9 +60,12 @@ function ssTouchesMeter(r){
 }
 function ssMeterHovered(){
   var r=ssMeterCell.row;
-  return mx>=r.x0&&mx<r.x1&&my>=r.y0&&my<r.y1;
+  return mx>=ssMeterCell.x&&mx<ssMeterCell.x+ssMeterCell.w&&my>=r.y0&&my<r.y1;
 }
 function ssMeterAllowed(){
+  // Keep the static bars on a hovered title. A cell-only update would erase the tint.
+  var row=ssMeterCell&&ssMeterCell.row;
+  if(row&&mx>=row.x0&&mx<row.x1&&my>=row.y0&&my<row.y1)return false;
   return ssMeterCell&&NP&&ssSceneImage&&(view==='playlist'||view==='songs')&&
     ssMeterFocused&&!ssMeterHidden&&!ssMeterPaused&&!fsMode&&!ssReducedMotion&&
     !ssModal&&!ssPopup&&!confirmDel&&!renameEdit&&!dupPrompt&&!rgPrompt&&!sgMenuOpen&&!plSortMenuOpen&&
@@ -139,7 +142,7 @@ function ssRequestRowHover(){
   ssHoverFrame=window.SetTimeout(function(){
     ssHoverFrame=0;if(!ssSceneImage)return;
     ssHoverDirty=true;var rows=[ssHoverPainted,ssHoverRow()];
-    for(var i=0;i<rows.length;i++){var r=rows[i];if(r){r=ssPixelRect(r);ssQueueInteractionDamage(r);window.RepaintRect(r.x,r.y,r.w,r.h);}}
+    for(var i=0;i<rows.length;i++){var r=rows[i];if(r){r=ssPixelRect(r);ssQueueInteractionDamage(r);window.RepaintRect(r.x,r.y,r.w,r.h,false);}}
   },8);
 }
 function ssPaintRowHover(gr,restore,row){
@@ -150,15 +153,15 @@ function ssPaintRowHover(gr,restore,row){
   }
   if(row){
     // The original number is hidden only when the complete glyph cell is visible.
-    var replaceNumber=!row.playVisible&&row.pgx0!==undefined&&row.y===row.rowY&&row.h===row.rowH;
+    var replaceNumber=!row.playVisible&&row.pgx0!==undefined&&mx>=row.pgx0&&mx<row.pgx1&&row.y===row.rowY&&row.h===row.rowH;
     if(replaceNumber&&(typeof ssMeterCell==="undefined"||!ssMeterCell||ssMeterCell.row.pgx0!==row.pgx0||ssMeterCell.row.rowY!==row.rowY))gr.FillSolidRect(row.pgx0,row.y,row.pgx1-row.pgx0,row.h,row.rowBase||COL.base);
     var rSm=typeof ssRad==='function'?ssRad('sm'):4;
     ssFillContinuousRect(gr,row.x,row.y,row.w,row.h,rSm,rSm,COL.rowHover);
     if(replaceNumber){
-      var cell=row.pgx1-row.pgx0,hotPlay=mx>=row.pgx0&&mx<row.pgx1;
+      var cell=row.pgx1-row.pgx0;
       var diameter=Math.round(Math.min(cell,row.h)*.76);
-      if(hotPlay&&typeof gr.FillEllipse==='function')gr.FillEllipse(row.pgx0+Math.round((cell-diameter)/2),row.y+Math.round((row.h-diameter)/2),diameter,diameter,COL.accentFill||COL.green);
-      drawIcon(gr,'play',hotPlay?(COL.onAccentFill||COL.onAccent):COL.text,row.pgx0,row.y,cell,row.h,Math.max(12,Math.round(diameter*.5)));
+      if(typeof gr.FillEllipse==='function')gr.FillEllipse(row.pgx0+Math.round((cell-diameter)/2),row.y+Math.round((row.h-diameter)/2),diameter,diameter,COL.accentFill||COL.green);
+      drawIcon(gr,'play',COL.onAccentFill||COL.onAccent,row.pgx0,row.y,cell,row.h,Math.max(12,Math.round(diameter*.5)));
     }
     var favorite=row.favoriteAction;
     if(favorite&&(inRect(mx,my,favorite)||row.quietActions&&!favorite.active))

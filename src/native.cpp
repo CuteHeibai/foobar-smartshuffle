@@ -396,6 +396,35 @@ public:
     std::optional<size_t> pendingMode;
     std::optional<t_playback_queue_item> nativeBridge;
     std::string nativeBridgeSource;
+    // A loose queue handle has no reliable playlist position. Keep the last
+    // source position separately, including duplicate occurrences.
+    struct SourceCursor {std::string guid,id;size_t item=~size_t(0);};
+    SourceCursor nativeCursor,returnCursor;
+    bool playingRequest=false;
+    std::string continuingSource;
+    size_t native_position(const metadb_handle_list& list){
+        const auto& id=resumeReady?lastTrack.at("id").get_ref<const std::string&>():
+            (playingRequest&&nativeCursor.guid==source?nativeCursor.id:nowId);
+        if(nativeCursor.guid==source&&nativeCursor.item<list.get_count()&&idof(list[nativeCursor.item])==id)return nativeCursor.item;
+        for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==id)return i;
+        return ~size_t(0);
+    }
+    void continue_native_source(){
+        if(enabled||continuingSource.empty()||continuingSource!=source)return;
+        auto pm=playlist_manager::get();const auto pi=index_of_source();
+        if(pi>=pm->get_playlist_count()||pm->queue_get_count())return;
+        metadb_handle_list list;pm->playlist_get_all_items(pi,list);
+        if(!list.get_count()){continuingSource.clear();return;}
+        const auto at=native_position(list);const auto order=pm->playback_order_get_active();
+        size_t next=at==~size_t(0)?0:(order==2?at:at+1);
+        if(next==list.get_count()&&order==1)next=0;
+        pm->set_playing_playlist(pi);
+        if(next<list.get_count()&&order<=2){
+            t_playback_queue_item bridge{};bridge.m_playlist=pi;bridge.m_item=next;
+            bridge.m_handle=list[next];nativeBridge=bridge;nativeBridgeSource=source;
+            pm->queue_add_item_playlist(pi,next);
+        }else continuingSource.clear();
+    }
     std::deque<NewTrack> events;
     std::vector<metadb_handle_ptr> played;
     size_t playedCursor=0;
@@ -762,6 +791,7 @@ public:
         if(!source.empty()&&is_real_user_playlist(pi)){
             returnSource=source;
             returnSourceName=source_name();
+            returnCursor=nativeCursor;
         }
     }
     bool return_to_previous_source(bool startPlaying){
@@ -770,6 +800,7 @@ public:
         if(!returnSource.empty()){
             size_t cand=pm->find_playlist_by_guid(parseguid(returnSource));
             if(is_real_user_playlist(cand)&&pm->playlist_get_item_count(cand)>0)pi=cand;
+            else if(source_name()=="__verdant_np__")return false;
         }
         if(pi==~size_t(0)){
             for(size_t i=0;i<pm->get_playlist_count();++i){
@@ -784,11 +815,31 @@ public:
             play_source_playlist(pi,false,true);
         }else{
             select_source(pi);
+            if(!enabled){
+                nativeCursor=returnCursor;playingRequest=true;continuingSource=source;
+                continue_native_source();
+            }else if(handles.count(nowId)){
+                // This track started in a different list. Account for it in the
+                // restored round without treating any preceding entries as skipped.
+                if(free_mode()){
+                    ss::consume_free(round(),nowId,ss::cooldown_size(tracks.size()));
+                    topup_free(false);
+                }else ss::consume(round(),nowId);
+            }
             invalidate();rebuild();
         }
         return true;
     }
-    void select_source(size_t pi){auto pm=playlist_manager_v5::get();if(pi>=pm->get_playlist_count()||internal(pi))return;source=guidstr(pm->playlist_get_guid(pi));pfc::string8 name;pm->playlist_get_name(pi,name);if(temporary_source_name(name))temporarySources.insert(source);else{returnSource.clear();returnSourceName.clear();radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();smartCollectionId.clear();smartCollectionTitle.clear();}refresh();lastScan=Clock::now()-std::chrono::seconds(30);changed=true;}
+    void select_source(size_t pi){
+        auto pm=playlist_manager_v5::get();
+        if(pi>=pm->get_playlist_count()||internal(pi))return;
+        auto nextSource=guidstr(pm->playlist_get_guid(pi));
+        if(nextSource!=source){
+            continuingSource.clear();
+            if(nativeBridge)remove_owned_queue();
+        }
+        source=nextSource;
+        pfc::string8 name;pm->playlist_get_name(pi,name);if(temporary_source_name(name))temporarySources.insert(source);else{returnSource.clear();returnSourceName.clear();radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();smartCollectionId.clear();smartCollectionTitle.clear();}refresh();lastScan=Clock::now()-std::chrono::seconds(30);changed=true;}
     void select_fallback_source(){
         if(!source.empty()&&index_of_source()!=~size_t(0))return;
         source.clear();
@@ -887,7 +938,7 @@ public:
         {
             json retSrc=nullptr;
             const auto curName=source_name();
-            if((curName==Radio||curName==SmartCollection)&&!returnSource.empty()){
+            if((curName==Radio||curName==SmartCollection||curName=="__verdant_np__")&&!returnSource.empty()){
                 auto pm5=playlist_manager_v5::get();
                 auto rpi=pm5->find_playlist_by_guid(parseguid(returnSource));
                 if(is_real_user_playlist(rpi)){
@@ -913,12 +964,12 @@ public:
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
         j["playlists"]=json::array();for(size_t i=0;i<pm->get_playlist_count();++i){pfc::string8 name;pm->playlist_get_name(i,name);j["playlists"].push_back({{"index",i},{"guid",guidstr(playlist_manager_v5::get()->playlist_get_guid(i))},{"name",name.c_str()},{"writable",playlist_writable(i)},{"reorderable",playlist_reorderable(i)},{"autoplaylist",autoplaylist_manager::get()->is_client_present(i)}});}
         bool bridgeUsed=false;for(auto& v:q)if(!owned_queue(v,bridgeUsed))j["queue"].push_back(track_json(idof(v.m_handle)));
+        j["queue_insert_next"]=true;
         j["native_next"]=json::array();size_t nativeNextTotal=0;
         if(!enabled){
             auto pi=index_of_source();size_t at=~size_t(0);if(pi<pm->get_playlist_count()){
                 metadb_handle_list list;pm->playlist_get_all_items(pi,list);
-                const auto curId=resumeReady?lastTrack.at("id").get_ref<const std::string&>():nowId;
-                for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==curId){at=i;break;}
+                at=native_position(list);
                 auto append=[&](size_t i){
                     ++nativeNextTotal;
                     if(j["native_next"].size()<stateQueueLimit){
@@ -1475,7 +1526,7 @@ public:
         lyricsSeekPosition.reset();
         reset_lyrics_lookup();
         desktopLyrics->set_playback(false,false,0);
-        if(r!=play_control::stop_reason_starting_another){trackStarting=false;queuedStarts.clear();}
+        if(r!=play_control::stop_reason_starting_another){trackStarting=false;queuedStarts.clear();continuingSource.clear();}
         accrue();
         if(r==play_control::stop_reason_starting_another)personalAwaitingStart=personal.active();
         else{
@@ -1526,6 +1577,11 @@ public:
             auto pi=playlist_manager_v5::get()->find_playlist_by_guid(parseguid(e.playlist));
             select_source(pi);
         }
+        playingRequest=e.queued;
+        if(!e.queued){
+            continuingSource.clear();
+            if(!enabled&&e.playlist==source)nativeCursor={source,nowId,e.index};
+        }else continue_native_source();
         if(!enabled){changed=true;return;}
         if(source.empty()){changed=true;return;}
         if(!e.historyReplay&&handles.count(nowId)){
@@ -1625,6 +1681,7 @@ public:
         auto pm=playlist_manager::get();
         if(order>=pm->playback_order_get_count())throw std::runtime_error("未知播放顺序");
         inside=true;enabled=smart;remove_owned_queue();
+        if(smart||order>2)continuingSource.clear();
         pm->playback_order_set_active(smart?0:order);
         auto sourceIndex=index_of_source();
         if(!smart&&sourceIndex!=~size_t(0)){
@@ -1635,16 +1692,12 @@ public:
             if(internal(playing)&&order<=2){
                 metadb_handle_ptr h;size_t at=~size_t(0),count=pm->playlist_get_item_count(sourceIndex);
                 if(playback_control::get()->get_now_playing(h)&&pm->playlist_find_item(sourceIndex,h,at)&&count){
-                    size_t next=order==2?at:at+1;
-                    if(next>=count&&order==1)next=0;
-                    if(next<count){
-                        pm->set_playing_playlist(sourceIndex);
-                        if(pm->queue_get_count()==0){
-                            t_playback_queue_item bridge{};bridge.m_playlist=sourceIndex;bridge.m_item=next;
-                            pm->playlist_get_item_handle(bridge.m_handle,sourceIndex,next);nativeBridge=bridge;nativeBridgeSource=source;
-                            pm->queue_add_item_playlist(sourceIndex,next);
-                        }
+                    nativeCursor={source,idof(h),at};
+                    if(order!=0||at+1<count){
+                        continuingSource=source;
+                        continue_native_source();
                     }else{
+                        continuingSource.clear();
                         // Last track in non-looping order: leave no managed successors.
                         pfc::bit_array_bittable tail(pm->playlist_get_item_count(playing));
                         for(size_t i=current+1;i<pm->playlist_get_item_count(playing);++i)tail.set(i,true);
@@ -1734,7 +1787,12 @@ public:
         // Flush before the default action so it cannot start the old queue head
         // and then have that same entry restored as a future track.
         if(queue.get_count())pm->queue_flush();
-        pm->playlist_execute_default_action(target,index);
+        try{pm->playlist_execute_default_action(target,index);}
+        catch(...){restore_queue(queue);throw;}
+        restore_queue(queue);
+    }
+    void restore_queue(pfc::list_t<t_playback_queue_item>& queue){
+        auto pm=playlist_manager::get();
         if(queue.get_count()){
             for(auto& item:queue){
                 if(item.m_playlist<pm->get_playlist_count()&&item.m_item<pm->playlist_get_item_count(item.m_playlist)){
@@ -2704,15 +2762,18 @@ public:
             if(!pm->playlist_remove_items(pi,mask))throw std::runtime_error("歌单拒绝移除歌曲");response["count"]=list.get_count();
         }
         else if(op=="queue_add"){
-            auto list=selected_handles(req);auto pm=playlist_manager::get();bool play=req.value("play",false);pendingSeek.reset();
+            auto list=selected_handles(req);auto pm=playlist_manager::get();bool play=req.value("play",false);
+            const bool prepend=play||req.value("position",std::string{})=="next";
+            if(play)pendingSeek.reset();
             pfc::vartoggle_t<bool> guard(inside,true);
             remove_owned_queue();
             {
                 pfc::vartoggle_t<bool> qguard(appendingPlaylists,true);
                 pfc::list_t<t_playback_queue_item> old;
-                if(play){pm->queue_get_contents(old);pm->queue_flush();}
-                for(auto& h:list)pm->queue_add_item(h);
-                if(play){for(auto& q:old)pm->queue_add_item(q.m_handle);}
+                if(prepend){pm->queue_get_contents(old);pm->queue_flush();}
+                try{for(auto& h:list)pm->queue_add_item(h);}
+                catch(...){if(prepend){pm->queue_flush();restore_queue(old);}throw;}
+                if(prepend)restore_queue(old);
             }
             queue_changed(playback_queue_callback::changed_user_added);
             if(play)playback_control::get()->next();
@@ -2771,9 +2832,7 @@ public:
                 auto pm=playlist_manager::get();auto pi=index_of_source();
                 if(pi<pm->get_playlist_count()){
                     metadb_handle_list list;pm->playlist_get_all_items(pi,list);
-                    const auto curId=resumeReady?lastTrack.at("id").get_ref<const std::string&>():nowId;
-                    size_t at=~size_t(0);
-                    for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==curId){at=i;break;}
+                    const size_t at=native_position(list);
                     std::vector<size_t> seq;
                     for(size_t i=(at==~size_t(0)?0:at+1);i<list.get_count();++i)seq.push_back(i);
                     if(pm->playback_order_get_active()==1&&at!=~size_t(0))for(size_t i=0;i<=at;++i)seq.push_back(i);
@@ -3017,10 +3076,10 @@ public:
             metadb_handle_ptr h;pm->playlist_get_item_handle(h,pi,item);
             if(seek)pendingSeek=SeekTarget{idof(h),*seek,Clock::now()+std::chrono::seconds(15)};
             select_source(pi);
-            if(!enabled){remove_owned_queue();invalidate();pm->playlist_execute_default_action(pi,item);return;}
+            if(!enabled){remove_owned_queue();invalidate();start_preserving_queue(pi,item);return;}
             auto owned=pm->find_or_create_playlist(Managed);remove_owned_queue();pm->playlist_clear(owned);metadb_handle_list all;all.add_item(h);
             for(auto& id:round().remaining)if(id!=idof(h)&&handles.count(id))all.add_item(handles[id]);pm->playlist_insert_items(owned,0,all,pfc::bit_array_false());
-            pm->playback_order_set_active(0);invalidate();managedRequested=true;pm->playlist_execute_default_action(owned,0);
+            pm->playback_order_set_active(0);invalidate();managedRequested=true;start_preserving_queue(owned);
         }
         else if(op=="play_match"){
             auto id=req.at("track_id").get<std::string>();auto sequence=req.at("tracks").get<std::vector<std::string>>();
@@ -3091,6 +3150,7 @@ public:
             }
             metadb_handle_list list;
             for(auto& identity:sequence){auto cut=identity.rfind('|');if(cut==std::string::npos)throw std::runtime_error("搜索歌曲标识无效");metadb_handle_ptr handle;metadb::get()->handle_create(handle,make_playable_location(identity.substr(0,cut).c_str(),std::stoul(identity.substr(cut+1))));list.add_item(handle);}
+            remember_return_source();
             auto pm=playlist_manager::get();auto pi=pm->find_or_create_playlist("__verdant_np__");pm->playlist_clear(pi);pm->playlist_insert_items(pi,0,list,pfc::bit_array_false());
             json play={{"version",1},{"op","play"},{"playlist",pi},{"item",size_t(selected-sequence.begin())}};if(seek)play["seek_seconds"]=*seek;dispatch(play,replyFile,response);
         }
@@ -3418,6 +3478,10 @@ public:
         pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);externalQueue.clear();bool own=false,bridgeUsed=false;
         for(auto& item:q){if(owned_queue(item,bridgeUsed))own=true;else externalQueue.insert(idof(item.m_handle));}
         if(own&&!externalQueue.empty())remove_owned_queue();
+        // A manual entry can displace the source bridge and then be removed
+        // from either UI without a new-track callback. Reconnect only at rest.
+        if(!enabled&&!continuingSource.empty()&&!starting&&events.empty()&&
+           !q.get_count()&&pc->is_playing())continue_native_source();
         if(!starting&&events.empty()&&enabled&&pc->is_playing()&&q.get_count()==0&&!source.empty()){
             size_t p=~size_t(0),i=~size_t(0);pm->get_playing_item_location(&p,&i);if(!internal(p)&&!round().remaining.empty())rebuild();
         }

@@ -193,9 +193,9 @@ function ssSceneTransitionKey(){
   var rOpen=typeof ssRightOpen!=='undefined'?ssRightOpen:false;
   return [view,active,viewArtist,album,rightTab,fsMode,smartSel,statTab,rOpen].map(function(v){return String(v).replace(/\|/g,'%7C');}).join('|');
 }
-var SS_TRANS_SLIDE=4,SS_TRANS_REMAINING=0.035;
+var SS_TRANS_REMAINING=0.035;
 function ssTransitionRemaining(now){
-  // Short settling time keeps the outgoing page from obscuring new targets.
+  // Navigation tints only the incoming surface. Palette changes can blend snapshots.
   var wt=(ssFadeZone==='palette'?42:48)*Math.max(0,now-ssFadeStart)/1000;
   return (1+wt)*Math.exp(-wt);
 }
@@ -219,31 +219,10 @@ function ssCaptureTransition(){
   var rx=Math.max(0,Math.floor(r.x)),ry=Math.max(0,Math.floor(r.y));
   var rw=Math.min(W-rx,Math.ceil(r.w)),rh=Math.min(H-ry,Math.ceil(r.h));
   if(rw<=0||rh<=0){ssDropTransition();return;}
-  var active=ssFadeStart&&ssTransRect,source=null;
-  if(active){
-    // Keep both panes covered when a second action changes a different pane.
-    var right=Math.max(rx+rw,ssTransRect.x+ssTransRect.w),bottom=Math.max(ry+rh,ssTransRect.y+ssTransRect.h);
-    rx=Math.min(rx,ssTransRect.x);ry=Math.min(ry,ssTransRect.y);rw=right-rx;rh=bottom-ry;
-  }
-  try{
-    if(typeof ssSceneImage.Clone==='function'&&!Array.isArray(ssSceneImage.draws)){
-      source=ssSceneImage.Clone(rx,ry,rw,rh);
-      if(active&&source){
-        // The cached scene already holds the previous destination. Add the layers from its last painted frame.
-        var g=source.GetGraphics();
-        try{
-          g.SetInterpolationMode(5);
-          ssPaintTransitionLayers(g,ssTransPaintedRemaining,rx,ry);
-        }finally{source.ReleaseGraphics(g);}
-      }
-    }
-  }catch(e){
-    if(source&&typeof source.Dispose==='function')try{source.Dispose();}catch(disposeError){}
-    ssDropTransition();return;
-  }
+  // Only shade the incoming page. Reusing the outgoing bitmap doubles
+  // text and leaves a detached hit area whenever navigation is interrupted.
   ssDropTransition();
-  if(!source&&typeof ssSceneImage.Clone==='function'&&!Array.isArray(ssSceneImage.draws))return;
-  ssTransImg=source;ssTransRect={x:rx,y:ry,w:rw,h:rh};ssFadeStart=Date.now();
+  ssTransRect={x:rx,y:ry,w:rw,h:rh};ssFadeStart=Date.now();
 }
 function ssScheduleTransitionFrame(){
   if(ssFrame||!ssFadeStart||!ssTransRect)return;
@@ -255,7 +234,7 @@ function ssScheduleTransitionFrame(){
         // Request the final paint below even if the window has not painted the previous frames.
         ssAnimUnregister('view:transition');ssFrame=0;
       }
-      if(ssTransImg){
+      if(ssTransRect){
         ssTransDirty=true;
         window.RepaintRect(ssTransRect.x,ssTransRect.y,ssTransRect.w,ssTransRect.h,false);
       }else if(ssFadeZone==='queue')repaintQueue(true);
@@ -265,7 +244,7 @@ function ssScheduleTransitionFrame(){
   }
   ssFrame=window.SetTimeout(function(){
     ssFrame=0;if(!ssFadeStart||!ssTransRect)return;
-    if(ssTransImg){
+    if(ssTransRect){
       ssTransDirty=true;
       window.RepaintRect(ssTransRect.x,ssTransRect.y,ssTransRect.w,ssTransRect.h,false);
     }else if(ssFadeZone==='queue')repaintQueue(true);
@@ -283,7 +262,7 @@ function ssHasOtherPendingDamage(){
 function ssPaintTransitionDamage(gr){
   if(!ssTransDirty)return false;
   ssTransDirty=false;
-  if(!ssFadeStart||!ssTransImg||!ssTransRect||!ssSceneImage||ssSceneW!==W||ssSceneH!==H||fsMode||
+  if(!ssFadeStart||!ssTransRect||!ssSceneImage||ssSceneW!==W||ssSceneH!==H||fsMode||
      ssHasOtherPendingDamage()||ssModal||ssPopup||renameEdit||confirmDel||dupPrompt||rgPrompt||sgMenuOpen||plSortMenuOpen)return false;
   // Always blit full ssSceneImage (1:1 NearestNeighbor <0.5ms) so coalesced Windows paint rects
   // can NEVER expose an unpainted black JSplitter backbuffer outside ssTransRect.
@@ -295,18 +274,11 @@ function ssPaintTransitionDamage(gr){
 function ssPaintTransitionLayers(gr,remaining,ox,oy){
   var r=ssTransRect,x=r.x-ox,y=r.y-oy;
   if(ssTransImg&&gr&&typeof gr.DrawImage==='function'){
-    var slide=ssFadeZone==='main'&&r.h>24?Math.round(SS_TRANS_SLIDE*remaining):0;
-    var hasScene=ssSceneImage&&ssSceneW===W&&ssSceneH===H;
-    if(slide>0&&hasScene){
-      gr.DrawImage(ssTransImg,x,y,r.w,r.h,0,0,r.w,r.h,0,255);
-      var newAlpha=Math.max(0,Math.min(255,Math.round(255*(1-remaining))));
-      if(newAlpha>2)gr.DrawImage(ssSceneImage,x,y+slide,r.w,r.h-slide,r.x,r.y,r.w,r.h-slide,0,newAlpha);
-    }else{
-      var alpha=Math.max(0,Math.min(255,Math.round(255*remaining)));
-      if(alpha>3)gr.DrawImage(ssTransImg,x,y,r.w,r.h,0,0,r.w,r.h,0,alpha);
-    }
+    // The new scene and its live controls are already painted at their final coordinates.
+    var alpha=Math.max(0,Math.min(255,Math.round(255*remaining)));
+    if(alpha>3)gr.DrawImage(ssTransImg,x,y,r.w,r.h,0,0,r.w,r.h,0,alpha);
   }else if(gr&&typeof gr.FillSolidRect==='function'&&typeof ssAlpha==='function'){
-    var veil=Math.max(0,Math.round(90*remaining));
+    var veil=Math.max(0,Math.round(42*remaining));
     if(veil>2)gr.FillSolidRect(x,y,r.w,r.h,ssAlpha(COL.base,veil));
   }
 }

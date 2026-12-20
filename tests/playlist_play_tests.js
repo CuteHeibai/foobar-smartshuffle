@@ -113,6 +113,7 @@ test('transport button and Space share the native smart-start path instead of st
  Object.assign(c.window,{Width:1180,Height:780,GetProperty:(k,d)=>d,Repaint(){},RepaintRect(){}});
  vm.runInContext(app.slice(0,app.lastIndexOf('\nlayout();')),c);
  Object.assign(c,{ssModal:false,ssPopup:null,ctxMenu:null,confirmDel:null,dupPrompt:null,rgPrompt:null,sgMenuOpen:false,plSortMenuOpen:false,vizMenuOpen:false,renameEdit:null,view:'playlist'});
+ h.load('data/discovery.js');
  c.fb.PlayOrPause=()=>{throw Error('transport must start from the engine remaining order');};
  c.doCtrl('play');assert.equal(h.writes.at(-1).op,'play_pause');
  // Resolve the first bridge flight, so the second request is observable.

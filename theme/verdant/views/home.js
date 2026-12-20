@@ -166,6 +166,10 @@ function ssDrawHomeBanner(gr,x,y,w,h,album,s){
     gr.FillGradRect(x,y,w-dw+2,h,0,base,tint);
     gr.FillGradRect(dx+1,y,Math.ceil(dw*.53),h,0,tint,ssAlpha(tint,0));
   }
+  if(!art&&w>=440*s&&typeof ssDrawIdleRecord==='function'&&typeof gr.DrawEllipse==='function'){
+    var recordSize=Math.round(Math.min(h*.76,w*.24));
+    ssDrawIdleRecord(gr,Math.round(x+w-recordSize-h*.16),Math.round(y+(h-recordSize)/2),recordSize);
+  }
   // Mask only the four small outside corners against the flat page background.
   var path=ssContinuousRectPoints(x,y,w,h,rad,rad),n=path.length/4;
   for(var i=0;i<4;i++){
@@ -174,7 +178,7 @@ function ssDrawHomeBanner(gr,x,y,w,h,album,s){
     gr.FillPolygon(COL.base,0,corner);
   }
   var pad=Math.min(Math.round(42*s),Math.max(Math.round(14*s),Math.round(w*.039)));
-  var tx=x+pad,tw=Math.max(1,Math.round(w*.46)-pad),compact=h<184*s||w<500*s;
+  var tx=x+pad,tw=Math.max(1,Math.round(w*(art ? .46 : .64))-pad),compact=h<184*s||w<500*s;
   var labelH=Math.round(22*s),titleH=Math.round((compact?32:46)*s),subH=Math.round(24*s);
   var buttonH=Math.round((compact?38:40)*s),gap=Math.round((compact?8:14)*s);
   var ty=y+Math.round((h-labelH-titleH-subH-buttonH-gap)/2);
@@ -193,7 +197,7 @@ function drawHome(gr,r){
   var featured=r.h>=Math.round(285*s)&&w>=Math.round(180*s)?selection[0]:null;
   var recent=hasAlbums?ssHomeRecent(catalog):[],useRecent=recent.length>0,playingRelease=ssHomePlayingRelease();
   var limit=Math.max(5,Math.min(8,Math.floor(w/(230*s))));
-  var listen=featured&&useRecent&&w>=1160*s?recent[0]:null;
+  var listen=featured&&useRecent&&w>=840*s?recent[0]:null;
   if(listen&&listen===featured&&selection.length>1)featured=selection[1];
   var albums=useRecent?recent.slice(0,limit):selection.filter(function(album){
     return album!==featured&&(!playingRelease||ssHomeReleaseKey(album.album)!==playingRelease);
@@ -212,7 +216,7 @@ function drawHome(gr,r){
     var available=bottom-artY-space-headingH-Math.round(26*s)-cardH;
     var bannerH=Math.max(Math.round(144*s),Math.min(available,Math.round(w*.25),Math.round(r.h*.43)));
     if(selection.length<3||typeof getArt!=='function'||!getArt(featured.handle))bannerH=Math.min(bannerH,Math.round(182*s));
-    var sideW=listen?Math.round(w*.32):0;
+    var sideW=listen?Math.round(w*.35):0;
     ssDrawHomeBanner(gr,x-inset,artY,w+2*inset-(listen?sideW+gap:0),bannerH,featured,s);
     if(listen){
       var sx=right+inset-sideW,pad=Math.round(20*s),tx=sx+pad,tw=sideW-2*pad;

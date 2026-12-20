@@ -299,6 +299,7 @@ var HB_QUEUE_HDR=[];
 function ssQueueSourceSummary(){
   if(!ssState)return {label:'未选择播放来源',temp:false,kind:'none'};
   var src=ssState.source_name||'';
+  if(src==='__verdant_np__')return {label:'临时歌曲列表',temp:true,kind:'temporary'};
   if(src==='__smartshuffle_library__')return {label:'来源 · 全部歌曲',temp:false,kind:'library'};
   if(src==='__smartshuffle_radio__'){
     var title=ssState.radio&&ssState.radio.title?ssState.radio.title:'';
@@ -354,20 +355,8 @@ function ssActivateQueueHeader(act){
   if(act.act==='reshuffle'){ssSend('restart');repaintAll();return true;}
   return false;
 }
-function ssDrawNativeQueue(gr,r,x,qy,bottom){
-  if(!ssState) return false;
-  HB_QUEUE_HDR=[];
-  var list=(pbShuffle?ssState.remaining:ssState.native_next)||[], priority=ssState.queue||[], rowCount=priority.length+list.length;
-  var counts=ssQueueSongCounts(priority,list);
-  var metrics=ssTrackTextMetrics(ssDensity,true);
-  var rh=Math.max(typeof ssListRowHeight==='function'?ssListRowHeight(ssDensity):56,metrics.height+metrics.title+4);
-  var headerH=Math.round(30*ssDensity),act=Math.max(34,Math.round(32*ssDensity)),width=r.w-36;
-  var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s),rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
-  var source=ssState.source_name,showSource=source&&!isHiddenPl(source);
-  var radio=source==='__smartshuffle_radio__'&&ssState.radio&&ssState.radio.title?ssState.radio:null;
-  var smartCol=source==='__smartshuffle_smart__'&&ssState.smart_collection&&ssState.smart_collection.title?ssState.smart_collection:null;
-  var autoLabel=radio?('相似电台 · '+radio.title):smartCol?('智能合集 · '+smartCol.title):(source==='__smartshuffle_radio__'?'相似电台':source==='__smartshuffle_smart__'?'智能合集':pbShuffle?(ssState.shuffle_strategy==='free'?'智能随机 · 自由偏好':'智能随机 · 本轮剩余'):showSource?'歌单 · '+source:'歌单后续');
-
+function ssDrawQueueSourceHeader(gr,r,x,qy){
+  var width=r.w-36,s=ssDensity,rMd=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
   // Compact Active Playback Source selector bar (always visible at top of Queue pane)
   var sum=ssQueueSourceSummary(),srcH=Math.round(28*s);
   var srcBox={x0:x,y0:qy,x1:x+width,y1:qy+srcH,act:'source-picker',label:'切换播放来源：'+sum.label};
@@ -382,7 +371,7 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
   HB_QUEUE_HDR.push(srcBox);
   qy+=srcH+Math.round(6*s);
 
-  // One-click Return to Previous Playlist pill when in temporary Radio / Smart Collection
+  // Only a temporary source with a valid saved playlist can offer a return.
   var ret=sum.temp&&ssState.return_source&&ssState.return_source.name?ssState.return_source:null;
   if(ret){
     var retH=Math.round(26*s),retText='返回 '+ret.name;
@@ -396,6 +385,24 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
     HB_QUEUE_HDR.push(retBox);
     qy+=retH+Math.round(8*s);
   }
+
+  return qy;
+}
+function ssDrawNativeQueue(gr,r,x,qy,bottom){
+  if(!ssState) return false;
+  HB_QUEUE_HDR=[];
+  var list=(pbShuffle?ssState.remaining:ssState.native_next)||[], priority=ssState.queue||[], rowCount=priority.length+list.length;
+  var counts=ssQueueSongCounts(priority,list);
+  var metrics=ssTrackTextMetrics(ssDensity,true);
+  var rh=Math.max(typeof ssListRowHeight==='function'?ssListRowHeight(ssDensity):56,metrics.height+metrics.title+4);
+  var headerH=Math.round(30*ssDensity),act=Math.max(34,Math.round(32*ssDensity)),width=r.w-36;
+  var s=ssDensity,rSm=typeof ssRad==='function'?ssRad('sm',s):Math.round(4*s);
+  var source=ssState.source_name,showSource=source&&!isHiddenPl(source);
+  var radio=source==='__smartshuffle_radio__'&&ssState.radio&&ssState.radio.title?ssState.radio:null;
+  var smartCol=source==='__smartshuffle_smart__'&&ssState.smart_collection&&ssState.smart_collection.title?ssState.smart_collection:null;
+  var autoLabel=radio?('相似电台 · '+radio.title):smartCol?('智能合集 · '+smartCol.title):(source==='__smartshuffle_radio__'?'相似电台':source==='__smartshuffle_smart__'?'智能合集':pbShuffle?(ssState.shuffle_strategy==='free'?'智能随机 · 自由偏好':'智能随机 · 本轮剩余'):showSource?'歌单 · '+source:'歌单后续');
+
+  qy=ssDrawQueueSourceHeader(gr,r,x,qy);
 
   var sections=[];
   if(priority.length)sections.push({label:'手动待播',scope:'priority',items:priority,songs:counts.manual});
@@ -445,12 +452,13 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
         var rowY=rowTop+i*rh;
         if(rowY>=bottom)break;
         var tr=section.items[i],next=section===sections[0]&&i===0;
+        var repeat=next&&section.scope==='native'&&ssState.native_order===1&&tr.id===ssState.now_id;
         if(queued===null&&ssQueueNeedsMetadata(tr)){
           try{queued=plman.GetPlaybackQueueContents()||[];}catch(e){queued=[];}
         }
         var meta=ssQueueDisplayMeta(tr,queued||[]);
         var hb={x0:x-8,y0:Math.max(top,rowY),x1:r.x+r.w-18,y1:Math.min(bottom,rowY+rh),rowY:rowY,rowH:rh,next:next};
-        hb.title=meta.t;hb.artist=meta.a;hb.track_id=tr.id;hb.scope=section.scope;hb.queueIndex=section.scope==='native'?tr.item:i;
+        hb.repeat=repeat;hb.title=meta.t;hb.artist=meta.a;hb.track_id=tr.id;hb.scope=section.scope;hb.queueIndex=section.scope==='native'?tr.item:i;
         if(tr.playlist!==undefined){hb.pl=tr.playlist;hb.item=tr.item;}
         var right=r.x+r.w-18,actionY=rowY+Math.round((rh-act)/2);
         hb.more={x0:right-act,y0:actionY,x1:right,y1:actionY+act};
@@ -459,8 +467,8 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
           hb.remove={x0:hb.more.x0-rmW-2,y0:actionY,x1:hb.more.x0-2,y1:actionY+act};
         }
         HB_Q.push(hb);
-        ssDrawCachedRow(gr,'queue:'+section.scope+':'+i+':'+tr.id+':'+meta.t+':'+meta.a+(next?':next':''),r.x,rowY,r.w,rh,function(gr){
-          ssDrawQueueTrackLabels(gr,meta.t,meta.a,x,rowY,hb.more.x0-x-Math.round(6*ssDensity),rh,metrics,next);
+        ssDrawCachedRow(gr,'queue:'+section.scope+':'+i+':'+tr.id+':'+meta.t+':'+meta.a+(repeat?':repeat':next?':next':''),r.x,rowY,r.w,rh,function(gr){
+          ssDrawQueueTrackLabels(gr,meta.t,meta.a,x,rowY,(hb.remove||hb.more).x0-x-Math.round(6*ssDensity),rh,metrics,repeat?'循环重播':next);
           ssDrawQueueAction(gr,hb.more);
         });
       }

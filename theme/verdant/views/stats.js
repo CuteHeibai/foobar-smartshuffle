@@ -181,6 +181,14 @@ function drawStats(gr,r){
     var oneLine=w>=daysW+dateW*2+applyW+subGap*4+Math.round(12*s);
     var wrapApply=!oneLine&&w<applyW+subGap*2+minDateW*2;
     ssDrawStatsSegmented(gr,x,top,daysW,ctrlH,daysItems,s,'days');
+    var foldDates=!oneLine&&w-daysW>108*s&&!p.edit&&r.h<390*s;
+    if(foldDates){
+      var toggle={x0:x+daysW+subGap,y0:top,x1:right,y1:top+ctrlH,toggleDates:true,label:p.showDates?'收起日期':'自选日期'};
+      tC(gr,toggle.label+(p.showDates?'  −':'  +'),FONT.plSub,COL.accentText||COL.green,toggle.x0,top,right-toggle.x0,ctrlH);
+      HB_STATS.push(toggle);
+    }
+    if(foldDates&&!p.showDates)top+=ctrlH+Math.round(10*s);
+    else{
     var dx=oneLine?(x+daysW+Math.round(14*s)):x,dy=oneLine?top:(top+ctrlH+subGap);
     if(!oneLine)dateW=wrapApply?Math.max(24,Math.floor((w-subGap)/2)):Math.min(Math.round(122*s),Math.floor((w-applyW-subGap*2)/2));
     var dateFields=[
@@ -204,6 +212,7 @@ function drawStats(gr,r){
     tC(gr,'应用日期',FONT.plSub,aFg,ax+4,ay,Math.max(1,applyW-8),ctrlH);
     if(!aDisabled)HB_STATS.push({x0:ax,y0:ay,x1:ax+applyW,y1:ay+ctrlH,apply:true});
     top=ay+ctrlH+Math.round(10*s);
+    }
 
     var accInk=COL.accentText||COL.green,subInk=COL.textSecondary||COL.text2,mutedInk=COL.textMuted||COL.text3;
     var rightText=typeof tRE==='function'?tRE:(typeof tR==='function'?tR:tL);
@@ -229,6 +238,14 @@ function drawStats(gr,r){
 
     var note=p.error||(p.edit?'输入 YYYY-MM-DD，回车应用，Esc 取消。':data?
       (data.recording?'记录已开启':'记录已暂停')+' · '+(data.first?data.first+' 至 '+data.last:'暂无可用记录'):'正在读取统计…');
+    if(rank&&p.order==='score'&&data&&data.rows.length&&!p.edit&&!p.error){
+      var formula='综合分 · 相对播放次数 50%  ·  未切走比例 25%  ·  平均完播率 25%';
+      if(w>790*s)note+='     '+formula;
+      else if(end-top>160*s){
+        tL(gr,w>=420*s?formula:'综合分 · 次数 50%  未切走 25%  完播 25%',FONT.plSub,subInk,x,top,w,Math.round(21*s));
+        top+=Math.round(23*s);
+      }
+    }
     tL(gr,note,FONT.plSub,p.error?COL.error:subInk,x,top,w,Math.round(22*s));
     top+=Math.round(28*s);
     gr.FillSolidRect(x,top-Math.round(4*s),w,1,COL.line);
@@ -404,7 +421,7 @@ function drawStats(gr,r){
             if(typeof strokeRound==='function')strokeRound(g,cellX,cellY,blk.cellSz,blk.cellSz,cellRad,1.5,COL.text);
           }
           var hx0=cellX,hy0=Math.max(top,cellY),hx1=cellX+blk.cellSz,hy1=Math.min(end,cellY+blk.cellSz);
-          if(hy1>hy0&&hx1>hx0)HB_STATS.push({x0:hx0,y0:hy0,x1:hx1,y1:hy1,hoverOnly:true,heatmapCell:cell,label:cell.date||'热力图'});
+          if(hy1>hy0&&hx1>hx0)HB_STATS.push({x0:hx0,y0:hy0,x1:hx1,y1:hy1,hoverOnly:!(cell.seconds>0),heatmapCell:cell,label:(cell.date||'热力图')+(cell.seconds>0?' 查看当日排行':'')});
         }
         var ftrY=gy0+blk.gridH+Math.round(6*s),legSz=Math.min(Math.round(9*s),Math.max(5,Math.floor(blk.innerW/14))),legGap=Math.max(1,Math.min(Math.round(3*s),Math.floor(legSz/3)));
         var legCharW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(g,'多',FONT.plSub,Math.round(18*s)))+4:Math.round(18*s);
@@ -421,7 +438,7 @@ function drawStats(gr,r){
           tC(g,'多',FONT.plSub,COL.text3,legEndX-moreW,ftrY,moreW,Math.round(18*s));
         }
         if(hoveredCell){
-          var hTip=hoveredCell.cell.date+' · '+ssStatsTime(hoveredCell.cell.seconds)+' · '+hoveredCell.cell.tracks+' 首';
+          var hTip=hoveredCell.cell.date+' · '+ssStatsTime(hoveredCell.cell.seconds)+' · '+hoveredCell.cell.tracks+' 首'+(hoveredCell.cell.seconds>0?' · 点击查看排行':'');
           ssDrawCardHeader(g,x+hCp,hCy+Math.round(8*s),blk.innerW,'近 90 天听歌热力图',hTip,accInk2,s,blk.stacked);
           var tipW=Math.min(blk.innerW,Math.round(230*s)),tipH=Math.round(26*s);
           var tipX=Math.max(x+hCp,Math.min(right-hCp-tipW,Math.round(hoveredCell.x+hoveredCell.sz/2-tipW/2)));

@@ -74,7 +74,7 @@ function scrollTick(){
   var alpha=typeof ssReducedMotion!=='undefined'&&ssReducedMotion?1:1-Math.exp(-dt/42),mm=false,nm=false,qm=false;
   function step(key,current,target,zone){
     if(useSpring){
-      var res=ssAnimStepSpring('scroll:'+key,current,target,dt,20,0.35);
+      var res=ssAnimStepSpring('scroll:'+key,current,target,dt,34,0.35);
       if(!res.done){if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;}
       else if(Math.abs(current-target)>=0.01){if(zone==='nav')nm=true;else if(zone==='queue')qm=true;else mm=true;}
       return res.value;
@@ -133,6 +133,7 @@ var fsMode=false, fsView='default', HB_FS=[], vizTimer=null, vizBars=[];
    play/pause -- without it the dialog manager swallows Space before the panel ever sees it. */
 function applyKeyMode(){ try{ window.DlgCode=((typeof ssTrackInfoEditing==='function'&&ssTrackInfoEditing())||(typeof ssShortcutCapture==='string'&&!!ssShortcutCapture)||ssModal||ssPopup||fsMode||confirmDel||view==='search'||renameEdit||(view==='stats'&&ssStats.edit))?DLGC_WANTALLKEYS:(DLGC_WANTCHARS|2| (ssKeyboardFocus?1:0)); }catch(e){} }
 
+var ssSearchSelected=false;
 var searchQuery='', searchScroll=0, searchScrollT=0, searchIdx=null, searchQ2=null, searchArts=[], searchTrks=[], HB_SEARCH=null;
 var HOME_MAXROW=0, SS_COLLECTION_SCROLL_MAX=0, SEARCH_MAXPX=0;
 // Home "Your Playlists" horizontal shelf: pixel scroll offset + eased target, max, wheel hit-band, h-scrollbar.
@@ -151,10 +152,11 @@ function layout(contentOnly){
   R.barY=H-M.barH;
   R.top={x:g,y:top0,bottom:R.barY-g};
   var widths=ssLayoutWidths(W);
+  R.suppressed=typeof ssPaneSuppressed==='function'&&ssPaneSuppressed();
   R.navX=g; R.navW=widths.nav;
   R.queueW=widths.right; R.queueX=W-g-R.queueW;
   R.barInfoW=widths.info;R.barToolsW=widths.tools;
-  R.mainX=R.navX+R.navW+g; R.mainW=R.queueX-(R.queueW>0?g:0)-R.mainX;
+  R.mainX=R.navX+R.navW+(R.navW?g:0); R.mainW=R.queueX-(R.queueW>0?g:0)-R.mainX;
   var topH=R.top.bottom-R.top.y;
   R.libraryScales=ssLibraryScales(W,H);
   M.cpad=Math.round(ssLibraryPadding(W)*ssDensity);
@@ -188,7 +190,7 @@ function ssSyncMiniWindow(){
     ssStopFooterMarquee();ssStopMeterTimer();ssHideLyrics();
     W=window.Width||W;H=window.Height||H;
   }else{
-    HB_MINI=[];ssMiniPressed=ssMiniHover='';ssMiniStopScroll();
+    HB_MINI=[];ssMiniPressed=ssMiniHover='';ssMiniVolume=false;ssMiniProbe=-1;ssMiniTextBox=null;ssMiniStopScroll();
     if(waiting){W=window.Width;H=window.Height;}
     else if(window.Width>=400&&window.Height>=200){W=window.Width;H=window.Height;layout();dirtyAll=true;}
   }
@@ -207,6 +209,7 @@ function on_size(w,h){
   if(W!==w||H!==h){
     ssHideLyrics();
     if(typeof ssStopFsTransition==='function')ssStopFsTransition();
+    if(fsMode&&typeof ssFsFullPaintUntil!=='undefined')ssFsFullPaintUntil=Date.now()+360;
     if(typeof ssReleasePaletteFrame==='function')ssReleasePaletteFrame();
     ssControlDamage=null;ssSettingsDamage=null;ssMeterFocusBox=null;
     if(typeof ssStopFooterMarquee==='function')ssStopFooterMarquee();
@@ -248,6 +251,10 @@ function ssDrawScaledLibrary(gr,draw,scale,main){
   finally{FONT=fonts;ssDensity=density;M.cpad=padding;M.artSz=art;M.headH=SHEAD=header;}
 }
 function drawLibraryNav(gr){
+  if(R.navW===0){
+    HB_PL=[];HB_PERSONAL=[];HB_ADDPL=HB_SEARCH=HB_HOME=HB_ALLSONGS=HB_ALBUMS=HB_ARTISTS_NAV=HB_STATS_NAV=HB_SMART_NAV=SBN=null;
+    return;
+  }
   ssDrawScaledLibrary(gr,function(g){ssDrawPaneLabels(g,drawNav,COL.black);},R.libraryScales&&R.libraryScales.nav,false);
 }
 function drawScaledQueue(gr){
@@ -308,11 +315,23 @@ function ssPaintFocusBox(gr,b){
   ssStrokeContinuousRect(gr,b.x0+1,b.y0+1,b.x1-b.x0-2,b.y1-b.y0-2,rSm,rSm,2,COL.green);
 }
 function ssPaintFrame(gr){
+  if(!fsMode&&typeof ssPaneSuppressed==='function'){
+    if(ssPaneOverride&&view!==ssPaneOverride)ssPaneOverride='';
+    if(!!R.suppressed!==ssPaneSuppressed()){
+      layout(true);ssDropSceneImage();dirtyAll=true;
+    }
+  }
+  if(gr&&typeof gr.SetInterpolationMode==='function')gr.SetInterpolationMode(5);
   if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   var hasTrackInfo=typeof ssTrackInfo!=='undefined'&&!!ssTrackInfo;
   // Overlay pixels and hit targets must be restored together, even for unrelated timer damage.
   var modal=ssPopup||ssModal||renameEdit||confirmDel||dupPrompt||rgPrompt||hasTrackInfo||sgMenuOpen||plSortMenuOpen;
-  if(!modal&&!ssPopupRestore){
+  if(typeof ssFooterMarqueeDirty!=='undefined'&&ssFooterMarqueeDirty&&
+      (modal||fsMode||ssPopupRestore||ssTransDirty||ssHasOtherPendingDamage()||
+       (typeof shimDirty!=='undefined'&&shimDirty))){
+    ssFooterMarqueeDirty=false;dirtyAll=true;
+  }
+  if(!modal&&!ssPopupRestore&&!fsMode){
     if(typeof ssPaintSettingsDamage==='function'&&ssPaintSettingsDamage(gr))return true;
     if(typeof ssPaintTransitionDamage==='function'&&ssPaintTransitionDamage(gr))return true;
     if(typeof ssPaintControlDamage==='function'&&ssPaintControlDamage(gr))return;
@@ -352,6 +371,7 @@ function ssPaintFrame(gr){
     var lyricsOnly=dirtyFsLyrics && !stale && fsView==='lyrics' && !dirtyAll && !dirtyBar && !dirtyMain
                 && !dirtyNav && !dirtyQueue && !dirtySearch && !dirtyTitle && !dirtyViz;
     clearDirty();
+    if(typeof ssFsTransFrom!=='undefined'&&(ssFsTransFrom||Date.now()<ssFsFullPaintUntil))vizOnly=lyricsOnly=false;
     if(vizOnly){ drawVizBand(gr); return; }
     if(lyricsOnly){
       var lr=ssFsLyricsRect(W,H,ssFsStageBottom(W,H));
@@ -477,6 +497,7 @@ function ssRepaintPressedButton(key){
   else repaintMain(true);
 }
 function on_mouse_lbtn_down(x,y){
+  if(ssSearchSelected){ssSearchSelected=false;if(view==='search')repaintMain();}
   if(fsMode&&typeof ssFsWakeControls==='function')ssFsWakeControls();
   if(ssMiniWaiting)return;
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
@@ -577,7 +598,7 @@ function getSearchIdx(){
   if(list.Count){
     var titles=TF.title.EvalWithMetadbs(list),artists=TF.artist.EvalWithMetadbs(list),albums=TF.album.EvalWithMetadbs(list),lengths=TF.len.EvalWithMetadbs(list),ly=[];
     try{ly=fb.TitleFormat('$if2(%lyrics%,$if2(%unsynced lyrics%,$if2(%unsyncedlyrics%,%syncedlyrics%)))').EvalWithMetadbs(list);}catch(e){}
-    for(i=0;i<list.Count;i++)out.push({id:list[i].Path+'|'+list[i].SubSong,h:list[i],title:titles[i],artist:artists[i],album:albums[i],len:lengths[i],lyrics:ly[i]||'',key:(titles[i]+' '+artists[i]+' '+albums[i]).toLowerCase()});
+    for(i=0;i<list.Count;i++)out.push({id:ssTrackID(list[i]),h:list[i],title:titles[i],artist:artists[i],album:albums[i],len:lengths[i],lyrics:ly[i]||'',key:(titles[i]+' '+artists[i]+' '+albums[i]).toLowerCase()});
   }
   searchIdx=out;return out;
 }
@@ -645,7 +666,8 @@ function on_mouse_lbtn_up(x,y){
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
     var miniHit=hit(HB_MINI,x,y),pressed=ssMiniPressed;
     ssMiniPressed='';
-    if(miniHit&&miniHit.act===pressed)ssMiniAction(pressed,x);
+    if(pressed==='seek'||(miniHit&&miniHit.act===pressed))ssMiniAction(pressed,x);
+    ssMiniProbe=-1;ssRepaintMiniSeek();
     return;
   }
   var prevBtnPressed=typeof ssBtnPressed!=='undefined'?ssBtnPressed:'';
@@ -1154,6 +1176,17 @@ function on_key_down(key){
       (compact||view!=='search')&&ssKeyboardAvailable()&&!((fsMode?fsView:view)==='stats'&&ssStats.edit)){
     ssToggleCurrentFavorite();return;
   }
+  if(!fsMode&&!compact&&view==='search'&&!renameEdit&&!ssPopup&&!ssModal&&!confirmDel){
+    if(key===65&&utils.IsKeyPressed(17)){on_char(1);return;}
+    if(key===86&&utils.IsKeyPressed(17)&&typeof utils.GetClipboardText==='function'){
+      var paste='';
+      try{paste=String(utils.GetClipboardText()||'').replace(/[\r\n\t]+/g,' ').slice(0,4096);}catch(e){}
+      if(paste)ssSetSearchInput((ssSearchSelected?'':searchQuery)+paste);
+      return;
+    }
+    if(key===46&&ssSearchSelected){on_char(8);return;}
+    if(key===27){on_char(27);return;}
+  }
   if(ssFocusKey(key)||compact)return;
   if(fsMode){
     if(key===27){
@@ -1188,10 +1221,13 @@ function on_char(code){
     caretOn=true; repaintAll(); return;
   }
   if(view==='search'){
-    if(code===8) searchQuery=searchQuery.slice(0,-1);
-    else if(code===27) searchQuery='';
-    else if(code>=32) searchQuery+=String.fromCharCode(code);
-    searchScroll=searchScrollT=0; caretOn=true; repaintAll();   // keep caret solid right after a keystroke
+    if(code===1){ssSearchSelected=!!searchQuery;repaintMain();return;}
+    if(code===13&&ssSearchError){searchQ2=null;computeSearch();repaintMain();return;}
+    if(code===8)searchQuery=ssSearchSelected?'':searchQuery.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]$|.$/,'');
+    else if(code===27)searchQuery='';
+    else if(code>=32)searchQuery=(ssSearchSelected?'':searchQuery)+String.fromCharCode(code);
+    else return;
+    ssSetSearchInput(searchQuery);
     return;
   }
   /* Space = play/pause, the way every media player behaves. Deliberately after the two cases
@@ -1209,7 +1245,12 @@ function on_mouse_wheel(step){
   if(ssMiniWaiting)return;
   if(ssPopupWheel(step))return;
   if(typeof ssTrackInfoWheel==='function'&&ssTrackInfoWheel(step))return;
-  if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive())return;
+  if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
+    if(ssMiniHover==='volume'||(ssMiniVolume&&ssMiniHover==='seek')){
+      fb.Volume=pos2vol(clamp01(vol2pos(fb.Volume)+step*.04));ssRepaintMiniSeek();
+    }
+    return;
+  }
   if(ssModal) return;
   if(fsMode){
     if(fsView==='stats'){ssStatsScrollT=clampPx(ssStatsScrollT-step*ssWheelStep(),ssStatsMax);startScrollAnim();return;}
@@ -1318,7 +1359,7 @@ function on_script_unload(){
   if(dupWatch && dupWatch.timer) window.ClearTimeout(dupWatch.timer);
 }
 function invalidateLibrary(){
-  ssSearchCatalog='';ssSearchQuery='';ssSearchRequest='';
+  if(typeof ssInvalidateSearch==='function')ssInvalidateSearch();
   ssInvalidateCatalog(); coverPickCache={}; warmed={}; searchIdx=null; searchQ2=null;
   songsIdx=null; songsRows=null; songsTracks=null; libCovCache=null; libCount_=-1;
   libItems_=null; libTFCache={};   // everything above is derived from these

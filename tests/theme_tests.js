@@ -72,7 +72,9 @@ test('playlist play delegates to native without creating or shuffling playlists'
   h.c.VOL_CEIL = 0; h.c.NP = null; h.c.plman = { ExecutePlaylistDefaultAction: (...args) => actions.push(args), PlaybackOrder: 0 };
   vm.runInContext(fs.readFileSync(path.join(root, 'data/playback.js'), 'utf8'), h.c);
   h.c.playPlaylistItem(3, 12); assert.equal(h.writes.at(-1).op, 'play'); assert.equal(h.writes.at(-1).playlist, 3); assert.equal(h.writes.at(-1).item, 12); assert.equal(actions.length, 0);
-  h.c.pbShuffle = false; h.c.playPlaylistItem(3, 12); assert.deepEqual(actions, [[3,12]]);
+  h.ack({enabled:false}); h.c.pbShuffle = false; h.c.playPlaylistItem(2, 7);
+  assert.equal(h.writes.at(-1).op, 'play'); assert.equal(h.writes.at(-1).playlist, 2);
+  assert.equal(h.writes.at(-1).item, 7); assert.equal(actions.length, 0);
 });
 test('output labels distinguish WASAPI shared/exclusive and preserve ASIO names', () => {
   const c = harness().c;
@@ -176,7 +178,7 @@ test('modal geometry fits 900 by 600 at 125 and 150 percent with eight visible r
 test('startup sends one theme readiness handshake with native panel window', () => {
   const h = harness(); h.c.window.ID = 12345; h.c.ssStart(); h.c.ssStart();
   assert.equal(h.writes.length,1); assert.equal(h.writes[0].op,'state');
-  assert.equal(h.writes[0].theme_version,'1.0.29'); assert.equal(h.writes[0].theme_window,12345);
+  assert.equal(h.writes[0].theme_version,'1.0.30'); assert.equal(h.writes[0].theme_window,12345);
 });
 test('missing named child never opens a native window',()=>{
  const {c,writes}=harness();c.window.ID=9876;c.rightTab='lyrics';

@@ -1,7 +1,20 @@
 ﻿/* Background local search and separately verified artist identities. */
 var ssSearchTimer=0,ssSearchRequest='',ssSearchQuery='',ssSearchCatalog='',ssSearchBusy=false,ssSearchError='';
 var ssArtists={},ssArtistImages={},ssArtistRequest='',ssArtistAction='',ssArtistRaw='',SS_ARTIST_HB=null;
-function ssInvalidateSearch(){searchIdx=null;searchQ2=null;ssSearchCatalog='';ssSearchQuery='';ssSearchRequest='';}
+var ssSearchDeadline=0,ssSearchEpoch=0;
+function ssSetSearchInput(value){
+  searchQuery=value;ssSearchSelected=false;
+  ssEndSearch();ssSearchQuery='';searchQ2=null;
+  searchScroll=searchScrollT=0;caretOn=true;repaintAll();
+}
+function ssEndSearch(issue){
+  if(ssSearchDeadline)window.ClearTimeout(ssSearchDeadline);
+  if(ssSearchTimer)window.ClearTimeout(ssSearchTimer);
+  if(ssSearchRequest&&typeof ssOut!=='undefined')ssOut=ssOut.filter(function(q){return q.id!==ssSearchRequest;});
+  ssSearchEpoch++;ssSearchTimer=ssSearchDeadline=0;ssSearchRequest='';ssSearchBusy=false;ssSearchError=issue||'';
+  if(issue&&typeof view!=='undefined'&&view==='search')repaintMain();
+}
+function ssInvalidateSearch(){ssEndSearch();searchIdx=null;searchQ2=null;ssSearchCatalog='';ssSearchQuery='';}
 function ssLoadArtists(){
   try{ssArtists=JSON.parse(utils.ReadTextFile(SS_ROOT+'artists.json',65001).replace(/^\uFEFF/,''));}catch(e){ssArtists={};}
   ssArtistImages={};artCardCache={};artCardN=0;
@@ -94,19 +107,26 @@ function ssPlaySearchHit(index){
   rightTab='lyrics';ssSend('play_match',args);repaintAll();return true;
 }
 function ssScheduleSearch(query){
-  if(query===ssSearchQuery&&ssSearchCatalog)return;
-  ssSearchRequest='';ssSearchQuery=query;ssSearchBusy=!!query;ssSearchError='';
-  if(ssSearchTimer)window.ClearTimeout(ssSearchTimer);
+  if(query&&query===ssSearchQuery&&ssSearchCatalog&&!ssSearchError)return;
+  ssEndSearch();ssSearchQuery=query;if(!query)return;
+  ssSearchBusy=true;
+  var epoch=ssSearchEpoch;
+  ssSearchDeadline=window.SetTimeout(function(){
+    if(epoch===ssSearchEpoch)ssEndSearch('增强搜索超时 · 按 Enter 重试');
+  },8000);
   ssSearchTimer=window.SetTimeout(function(){
-    ssSearchTimer=0;if(!ssSearchQuery)return;
+    if(epoch!==ssSearchEpoch)return;
+    ssSearchTimer=0;
     var index=getSearchIdx();
     if(!ssSearchCatalog){
       ssSearchCatalog=ssSession+'-'+Date.now();
       var rows=index.map(function(t){return {id:t.id,path:t.h.Path,title:t.title,artist:t.artist,album:t.album,lyrics:t.lyrics||''};});
       try{if(utils.WriteTextFile(SS_ROOT+'metadata-catalog.json',JSON.stringify({catalog:ssSearchCatalog,rows:rows}),false)===false)throw Error('无法保存搜索索引');}
-      catch(e){ssSearchBusy=false;ssSearchError=String(e);return;}
+      catch(e){ssSearchCatalog='';ssEndSearch('索引写入失败 · 按 Enter 重试');return;}
     }
-    ssSearchRequest=ssSend('metadata',{task:'search',query:ssSearchQuery,catalog:ssSearchCatalog});
+    ssSearchRequest=ssSend('metadata',{task:'search',query:ssSearchQuery,catalog:ssSearchCatalog},function(reply){
+      if(epoch===ssSearchEpoch&&reply&&reply.ok===false)ssEndSearch('增强搜索暂不可用 · 按 Enter 重试');
+    });
   },220);
 }
 function ssAcceptDiscovery(state){
@@ -116,9 +136,9 @@ function ssAcceptDiscovery(state){
     if(automatic.ok&&automatic.result.artist)ssLoadArtists();
     else if(!automatic.ok)console.log('Smart Shuffle artist lookup: '+(automatic.error||'failed'));
   }
-  if(search&&search.id===ssSearchRequest&&!search.pending){
-    ssSearchRequest='';ssSearchBusy=false;
-    if(search.ok&&search.result.query===ssSearchQuery&&search.result.catalog===ssSearchCatalog){
+  if(search&&ssSearchRequest&&search.id===ssSearchRequest&&!search.pending){
+    ssEndSearch();
+    if(search.ok&&search.result&&search.result.query===ssSearchQuery&&search.result.catalog===ssSearchCatalog){
       var index=getSearchIdx(),matches=search.result.matches||[];
       searchTrks=[];
       for(var i=0;i<matches.length;i++){
@@ -127,7 +147,8 @@ function ssAcceptDiscovery(state){
       }
       var names={};for(i=0;i<searchTrks.length;i++)names[searchTrks[i].artist]=true;
       searchArts=getArtistList().filter(function(a){return names[a.name];}).slice(0,24);
-    }else if(!search.ok)ssSearchError=search.error||'搜索索引暂不可用';
+    }else ssSearchError='增强搜索暂不可用 · 按 Enter 重试';
+    if(typeof view!=='undefined'&&view==='search')repaintMain();
   }
   var artist=tasks[ssArtistAction];
   if(artist&&artist.id===ssArtistRequest&&!artist.pending){

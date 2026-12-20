@@ -28,7 +28,7 @@ function ssMiniText(gr,title,artist,x,y,w,h,s){
     tL(gr,artist,FONT.npArtist,COL.textSecondary||COL.text2,x,y+h,w,h);
     return;
   }
-  var key=[title,artist,x,y,w,h].join('|');
+  var key=[title,x,y,w,h].join('|');
   if(!ssMiniScroll||ssMiniScroll.key!==key){
     ssMiniStopScroll();
     ssMiniScroll={key:key,start:Date.now()};
@@ -95,25 +95,25 @@ function ssEnsureMiniBlur(cover){
   }
   return ssMiniBlurImg;
 }
+var ssMiniVolume=false,ssMiniProbe=-1,ssMiniTextBox=null;
 function ssMiniSeekGeometry(seekHot){
   var s=Math.min(UISCALE,W/260,H/72);
   var pad=Math.round(8*s),railPad=Math.round(pad/2),railW=Math.max(1,W-railPad*2);
-  var idleRail=Math.max(4,Math.round(4*s/2)*2),hotRail=Math.max(idleRail,Math.round(6*s/2)*2);
+  var idleRail=Math.max(5,Math.round(5*s)),hotRail=Math.max(idleRail,Math.round(6*s/2)*2);
   var rail=seekHot?hotRail:idleRail;
   var marginBot=Math.max(2,Math.round(2*s));
   var railY=H-rail-marginBot,hotY=H-hotRail-marginBot;
   var knob=Math.max(8,Math.round(9*s));
   var knobTop=Math.floor(hotY+(hotRail-knob)/2);
-  var bandY=Math.max(0,Math.min(Math.floor(hotY),knobTop)-2);
+  var bandY=Math.max(0,Math.min(Math.floor(hotY),knobTop,H-Math.max(16,Math.round(16*s))));
   return {s:s,pad:pad,rail:rail,railY:railY,railPad:railPad,railW:railW,railR:Math.floor(rail/2),knob:knob,bandY:bandY};
 }
 function ssRepaintMiniSeek(){
-  var sk=ssMiniSeekGeometry(true);
-  window.RepaintRect(0,sk.bandY,W,Math.max(1,H-sk.bandY),false);
+  window.RepaintRect(0,0,W,H,false);
 }
 function ssDrawMiniPlayer(gr){
   if(gr&&typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
-  var seekHot=ssMiniHover==='seek',sk=ssMiniSeekGeometry(seekHot);
+  var seekHot=ssMiniHover==='seek'||ssMiniPressed==='seek',sk=ssMiniSeekGeometry(seekHot);
   var s=sk.s,pad=sk.pad;
   var isDark=typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark';
   var seekBandH=Math.max(Math.round(8*s),H-sk.bandY);
@@ -131,19 +131,34 @@ function ssDrawMiniPlayer(gr){
     if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,pad,cy,size,size,covRad,1,ssInk(isDark?36:20));
   }else ssDrawIdleRecord(gr,pad,cy,size);
   var lineH=Math.max(15,Math.min(Math.round(22*s),Math.floor(body/2)));
-  ssMiniText(gr,NP?npTitleStr:resume?resume.title:'尚未播放',NP?npArtistStr:resume?resume.artist:'',
-    Math.round(x),Math.round((body-2*lineH)/2),Math.max(1,Math.round(W-x-pad)),lineH,s);
+  var title=NP?npTitleStr:resume?resume.title:'尚未播放',artist=NP?npArtistStr:resume?resume.artist:'';
+  var textW=Math.max(1,Math.round(W-x-pad)),textY=Math.max(0,Math.round((body-2*lineH)/2));
+  ssMiniTextBox={x0:x,x1:W-pad,y0:0,y1:body};
+  var preview=seekHot&&ssMiniProbe>=0,level=preview&&ssMiniVolume?ssMiniProbe:clamp01(vol2pos(fb.Volume));
+  var stamp=length>0?fmtTime(preview&&!ssMiniVolume?ssMiniProbe*length:time||0)+' / '+fmtTime(length):'';
+  var detail=ssMiniVolume||ssMiniHover==='volume'?'音量 '+Math.round(level*100)+'% · 点击音量键切换滑条':
+    [stamp,artist].filter(Boolean).join('  ·  ');
+  if(ssMiniHover==='title'&&typeof ssTitlePrefix==='function'&&ssMeasureText(gr,title,FONT.npTitle)>textW){
+    ssMiniStopScroll();
+    var rows=body>=54?3:2,rest=title,small=rows===3?FONT.rowArtist:FONT.rowCell;
+    for(var n=0;rest&&n<rows;n++){
+      var first=n===rows-1?rest:ssTitlePrefix(gr,rest,textW,small);
+      if(!first)break;
+      tL(gr,first,small,COL.text,x,Math.round(n*body/rows),textW,Math.floor(body/rows));
+      rest=rest.slice(first.length).trimStart();
+    }
+  }else ssMiniText(gr,title,detail,Math.round(x),textY,textW,lineH,s);
   var favored=ssCurrentFavorite(NP,ssCurrentTrackId(NP));
-  var actions=['prev','play','next','favorite','pin','restore'];
-  var icons=['prev',NP&&!fb.IsPaused?'pause':'play','next',favored?'heartFilled':'heart',null,'expand'];
-  var labels=['上一首','播放 / 暂停','下一首','收藏',ssState.mini_player.always_on_top?'取消置顶':'置顶','还原窗口'];
+  var actions=['prev','play','next','favorite','volume','pin','restore'];
+  var icons=['prev',NP&&!fb.IsPaused?'pause':'play','next',favored?'heartFilled':'heart','volume',null,'expand'];
+  var labels=['上一首','播放 / 暂停','下一首','收藏','音量 · 滚轮调节',ssState.mini_player.always_on_top?'取消置顶':'置顶','还原窗口'];
   var width=(W-2*pad)/actions.length;
   var btnRad=ssRad('sm',s);
   for(var i=0;i<actions.length;i++){
     var left=Math.round(pad+i*width),right=Math.round(pad+(i+1)*width),act=actions[i];
     var b={x0:left,x1:right,y0:body,y1:body+controls,act:act,label:labels[i]};
     HB_MINI.push(b);
-    var active=act==='pin'&&ssState.mini_player.always_on_top||act==='favorite'&&favored;
+    var active=act==='volume'&&ssMiniVolume||act==='pin'&&ssState.mini_player.always_on_top||act==='favorite'&&favored;
     var hovered=ssMiniHover===act;
     if(active&&!hovered){
       ssFillContinuousRect(gr,left+2,body+2,Math.max(1,right-left-4),Math.max(1,controls-4),btnRad,btnRad,COL.accentTint||(typeof ssAccent==='function'?ssAccent(isDark?36:18):COL.rowActive));
@@ -165,8 +180,8 @@ function ssDrawMiniPlayer(gr){
   var rail=sk.rail,railY=sk.railY,railPad=sk.railPad,railW=sk.railW,railR=sk.railR;
   if(typeof gr.FillRoundRect==='function'&&railW>=rail)gr.FillRoundRect(railPad,railY,railW,rail,railR,railR,COL.seekbg);
   else gr.FillSolidRect(railPad,railY,railW,rail,COL.seekbg);
-  if(length>0){
-    var frac=clamp01((time||0)/length),fw=Math.round(railW*frac);
+  if(length>0||ssMiniVolume){
+    var frac=ssMiniVolume?level:preview?ssMiniProbe:clamp01((time||0)/length),fw=Math.round(railW*frac);
     if(fw>0){
       var pw=Math.min(railW,Math.max(rail,fw));
       if(typeof gr.FillRoundRect==='function'&&pw>=rail)gr.FillRoundRect(railPad,railY,pw,rail,railR,railR,COL.green);
@@ -176,13 +191,18 @@ function ssDrawMiniPlayer(gr){
       var knob=sk.knob,kx=Math.max(railPad,Math.min(railPad+railW-knob,railPad+fw-Math.round(knob/2))),ky=Math.max(0,railY+Math.round((rail-knob)/2));
       gr.FillEllipse(kx,ky,knob,knob,COL.green);
     }
-    HB_MINI.push({x0:0,x1:W,y0:sk.bandY,y1:H,act:'seek',label:'播放进度'});
+    HB_MINI.push({x0:0,x1:W,y0:sk.bandY,y1:H,act:'seek',label:ssMiniVolume?'音量':'播放进度'});
   }
   if(typeof strokeRound==='function'&&typeof ssInk==='function')strokeRound(gr,0,0,Math.max(1,W),Math.max(1,H),ssRad('sm',s),1,ssInk(isDark?28:18));
   else if(typeof gr.DrawRect==='function')gr.DrawRect(0,0,Math.max(1,W-1),Math.max(1,H-1),1,COL.line);
 }
 function ssMiniAction(act,x){
-  if(act==='restore')ssSend('mini_player',{enabled:false});
+  if(act==='restore'){ssMiniVolume=false;ssSend('mini_player',{enabled:false});}
+  else if(act==='volume'){ssMiniVolume=!ssMiniVolume;ssMiniProbe=-1;ssRepaintMiniSeek();}
+  else if(act==='seek'&&ssMiniVolume&&isFinite(x)){
+    var rail=ssMiniSeekGeometry(false);
+    fb.Volume=pos2vol(clamp01((x-rail.railPad)/rail.railW));ssRepaintMiniSeek();
+  }
   else if(act==='pin')ssSend('mini_player',{enabled:true,always_on_top:!ssState.mini_player.always_on_top});
   else if(act==='favorite')ssToggleCurrentFavorite();
   else if(ssCurrentTrackId()){
@@ -196,10 +216,16 @@ function ssMiniAction(act,x){
 }
 function ssMiniMove(x,y){
   var b=hit(HB_MINI,x,y),next=b?b.act:'';
-  if(ssMiniHover===next)return;
+  if(ssMiniPressed==='seek')next='seek';
+  else if(!b&&ssMiniTextBox&&inRect(x,y,ssMiniTextBox))next='title';
+  if(next==='seek'){
+    var sk=ssMiniSeekGeometry(true);
+    ssMiniProbe=clamp01((x-sk.railPad)/sk.railW);
+  }else ssMiniProbe=-1;
+  if(ssMiniHover===next){if(next==='seek')ssRepaintMiniSeek();return;}
   var prev=ssMiniHover;
   ssMiniHover=next;
-  if(prev==='seek'||next==='seek')ssRepaintMiniSeek();
+  if(/^(seek|volume|title)$/.test(prev)||/^(seek|volume|title)$/.test(next))ssRepaintMiniSeek();
   HB_MINI.forEach(function(box){
     if(box.act!=='seek'&&(box.act===prev||box.act===next))window.RepaintRect(box.x0,box.y0,box.x1-box.x0,box.y1-box.y0,false);
   });

@@ -161,7 +161,7 @@ test('playlist header groups metadata and actions beside the cover and rows reve
  c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});
  assert.equal(sortEnd,1440-24-36);assert.equal(c.HB_PLADD_FOLDER.x1,sortEnd);
  const play=c.HB_PLAYLIST_PLAY,sort=c.HB_PLSORT,coverBottom=cover.y+cover.size;
- assert.ok(cover.size>=220,'spacious layouts need an album-sized hero');
+ assert.ok(cover.size>=146&&cover.size<=200,'leave room for rows in a 900px tall pane');
  assert.equal(play.x0,labels.find(l=>l.s==='B').x);
  assert.ok(play&&play.label);assert.ok(play.y1<=coverBottom&&play.x0>=cover.x+cover.size+20,'actions share the metadata column');
  assert.ok(play.x1-play.x0>=32&&play.y1-play.y0>=32);
@@ -175,11 +175,11 @@ test('playlist header groups metadata and actions beside the cover and rows reve
  assert.ok(!icons.some(i=>i.name==='more'),'idle list hides more actions');
  assert.ok(play.shuffle&&play.shuffle.x0>play.x1&&play.shuffle.x1<sort.x0);
  assert.ok(labels.some(l=>l.s==='按顺序播放本歌单')&&labels.some(l=>l.s==='智能随机播放'));
- const before=c.HB_TR[0].rowY;
+ const before=c.HB_TR[0].rowY,expandedCover=cover.size;
  c.M.rowH=360;c.firstRow=c.firstRowT=64;
  c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});
  assert.equal(c.HB_TR[0].rowY,before-64,'header consumes initial scroll distance exactly once');
- assert.equal(c.HB_PLAYLIST_PLAY.y0,play.y0-64,'header contracts on scroll');
+ assert.equal(c.HB_PLAYLIST_PLAY.y0,play.y0-Math.min(64,expandedCover-134),'header stops folding at its control height');
  const album=labels.find(l=>l.s==='专辑');
  assert.ok(album&&labels.some(l=>l.s==='同一张很长的专辑名称'&&l.x===album.x),'albums align with their own heading');
  assert.ok(labels.some(l=>l.s==='时长'));

@@ -79,9 +79,9 @@ function drawArtist(gr,r){
     if(typeof gr.DrawEllipse==='function')gr.DrawEllipse(x,ay,art,art,1,typeof ssInk==='function'?ssInk(isDark?24:16):COL.line);
   }
   var tx=x+art+Math.round(20*s),tw=Math.max(1,right-tx),text=ssHeaderBoxes(art,true,s);
-  tL(gr,albumOnly?'专辑':'歌手',FONT.eyebrow,COL.text2,tx,ay+text.eyeY,tw,text.eyeH);
+  tL(gr,albumOnly?'专辑':'歌手',FONT.eyebrow,COL.accentText||COL.text2,tx,ay+text.eyeY,tw,text.eyeH);
   tL(gr,name,FONT.title,COL.text,tx,ay+text.titleY,tw,text.titleH);
-  var caption=albumOnly?(album?ssArtistName(album.artist)+CH_DOT:''):artistAlbums.length+' 张专辑 '+CH_DOT+' ';
+  var caption=albumOnly?(album?[ssArtistName(album.artist),ssDisplayAlbumYear(album.year)].filter(Boolean).join(' '+CH_DOT+' ')+' '+CH_DOT+' ':''):artistAlbums.length+' 张专辑 '+CH_DOT+' ';
   tL(gr,caption+songs+' 首歌曲',FONT.meta,COL.text2,tx,Math.min(ay+text.metaY,top-Math.round(72*s)),tw,text.metaH);
   var button=Math.max(32,Math.round(36*s)),by=top-button-Math.round(12*s),infoX=x;
   if(songs){
@@ -144,13 +144,16 @@ function drawArtist(gr,r){
       }else if(row.album){
         var a=row.album,cs=Math.round(48*s),dx=x+cs+Math.round(14*s);
         var aHot=a.named&&hv(box.x0,box.y0,box.x1,box.y1);
+        if(!aHot)ssFillContinuousRect(layer.gr,x-6,y+2,w+12,row.h-4,rMd,rMd,COL.elev);
+        var cueW=a.named?Math.round(32*s):0;
+        if(cueW)tC(layer.gr,'›',FONT.sect2,aHot?(COL.accentText||COL.green):COL.text2,right-cueW,y,cueW,row.h);
         if(aHot){
           ssFillContinuousRect(layer.gr,x-6,y+2,w+12,row.h-4,rMd,rMd,COL.rowHover);
           if(typeof strokeRound==='function')strokeRound(layer.gr,x-6,y+2,w+12,row.h-4,rMd,1,COL.line);
         }
         ssDrawCoverElevated(layer.gr,x,y+Math.round((row.h-cs)/2),cs,rSm,a.handle,a.album);
-        tL(layer.gr,a.album,FONT.sect2,COL.text,dx,y+Math.round(10*s),right-dx,Math.round(26*s));
-        tL(layer.gr,[ssDisplayAlbumYear(a.year),a.tracks.length+' 首歌曲'].filter(Boolean).join(' '+CH_DOT+' '),FONT.meta,COL.text2,dx,y+Math.round(36*s),right-dx,Math.round(20*s));
+        tL(layer.gr,a.album,FONT.sect2,COL.text,dx,y+Math.round(10*s),right-dx-cueW,Math.round(26*s));
+        tL(layer.gr,[ssDisplayAlbumYear(a.year),a.tracks.length+' 首歌曲'].filter(Boolean).join(' '+CH_DOT+' '),FONT.meta,COL.text2,dx,y+Math.round(36*s),right-dx-cueW,Math.round(20*s));
         if(a.named){box.kind='album';box.id=a.id;HB_CARD.push(box);}
       }else{
         var tr=row.track,moreX=content.moreX,moreW=content.moreW,moreY=y+Math.round((row.h-moreW)/2);

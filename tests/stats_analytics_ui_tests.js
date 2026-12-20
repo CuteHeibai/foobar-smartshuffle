@@ -395,7 +395,7 @@ test('overview renders 90d heatmap, 24h distribution, top 5 artists, hoverSig to
   const hrBars = c.HB_STATS.filter(b => b.hourBucket !== undefined);
   assert.equal(hmCells.length, 90, '90 heatmap cells must be registered in HB_STATS');
   assert.equal(hrBars.length, 24, '24 hour distribution bars must be registered in HB_STATS');
-  assert.ok(hmCells.every(b => b.hoverOnly === true && b.x1 <= 980 && b.x0 >= 0));
+  assert.ok(hmCells.every(b => b.hoverOnly === !(b.heatmapCell.seconds > 0) && b.x1 <= 980 && b.x0 >= 0));
   assert.ok(hrBars.every(b => b.hoverOnly === true && b.x1 <= 980 && b.x0 >= 0));
 
   // Verify ticks & top 5 artists labels (joining multi-script runs on the same y line)
@@ -419,10 +419,7 @@ test('overview renders 90d heatmap, 24h distribution, top 5 artists, hoverSig to
   const expectedHmTip = activeCell.heatmapCell.date + ' · ' + c.ssStatsTime(activeCell.heatmapCell.seconds) + ' · ' + activeCell.heatmapCell.tracks + ' 首';
   assert.ok(renderedLines(draws).some(line => line.includes(expectedHmTip)), 'heatmap hover tooltip renders date, duration, and tracks');
 
-  // Clicking hoverOnly heatmap cell must NOT send listening_stats
   const sentBefore = h.sent.length;
-  h.click(activeCell);
-  assert.equal(h.sent.length, sentBefore, 'clicking hoverOnly cell must not reload stats');
 
   // Hovering hour 14 bar triggers hoverSig and draws hour tooltip
   const hour14 = hrBars.find(b => b.hourBucket === 14);
@@ -435,6 +432,13 @@ test('overview renders 90d heatmap, 24h distribution, top 5 artists, hoverSig to
   assert.ok(renderedLines(draws).some(line => line.includes('14:00') && line.includes('12 首')), '24h hover tooltip renders hour details');
   h.click(hour14);
   assert.equal(h.sent.length, sentBefore, 'clicking hoverOnly hour bar must not reload stats');
+  const period=[c.ssStats.from,c.ssStats.to];
+  h.click(activeCell);
+  assert.equal(c.ssStats.tab,'rank');
+  assert.equal(c.ssStats.from,activeCell.heatmapCell.date);
+  assert.equal(c.ssStats.to,c.ssStats.from);
+  c.ssStatsActivate({tab:'overview'});
+  assert.deepEqual([c.ssStats.from,c.ssStats.to],period);
 });
 
 test('overview adapts to light/dark themes, high DPI (1.5x), fullscreen drawFsStats, and scroll clipping', () => {

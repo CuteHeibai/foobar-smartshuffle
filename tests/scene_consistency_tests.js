@@ -397,7 +397,8 @@ test('a clipped playing row keeps its meter until the play button can replace it
  assert.ok(bars.every(([a,b])=>a>=105&&b<=150));
  c.fb.IsPaused=true;bars.length=0;c.ssDrawMeter(gr);
  assert.equal(bars.length,2);assert.deepEqual(bars[0],bars[1]);
- row.y0=100;bars.length=0;c.ssDrawMeter(gr);assert.equal(bars.length,0);
+ row.y0=100;bars.length=0;c.ssDrawMeter(gr);assert.equal(bars.length,2,'title hover preserves pause');
+ c.mx=16;bars.length=0;c.ssDrawMeter(gr);assert.equal(bars.length,0);
 });
 
 test('lyrics reserve stable wrapped lines but tighten translation groups and reflow after a spacing change',()=>{
@@ -439,4 +440,120 @@ test('blank metadata columns release space for long titles',()=>{
  const cols=c.ssListColumns(list,100,1,{artist:[''],album:['']});
  assert.equal(cols.artistW+cols.albumW,0);
  assert.equal(cols.titleW,1190);
+});
+
+test('1554 desktop shows labelled tools with room for the seek bar',()=>{
+ const c=scene('views/bar');c.W=1554;c.FONT={plSub:{}};c.R.barInfoW=559;c.R.barToolsW=300;c.ssDesktopLyricsConfig=()=>({enabled:false});
+ const t=c.ssFooterToolLayout(1,false);
+ assert.ok(t.panelLabelFont);assert.ok(c.ssTransportLayout(c.W,559,t.modeLeft-8,1,t.panelLabelFont).seekWidth>=180);
+});
+test('wheel reversal responds on the next frame',()=>{
+ const c=scene('ui/anim');c.ssReducedMotion=false;
+ const v=c.ssAnimStepSpring('scroll:pl',0,300,42,28,.35).value;
+ assert.ok(c.ssAnimStepSpring('scroll:pl',v,v-5,10,28,.35).value<v);
+});
+test('ordinary hover keeps the number while the play cell takes over on demand',()=>{
+ const c=scene('ui/hover'),icons=[];
+ Object.assign(c,{mx:180,ssSceneImage:null,COL:{},ssFillContinuousRect(){},drawIcon:(_,icon)=>icons.push(icon)});
+ const g={FillSolidRect(){},FillEllipse(){}},row={x:0,y:0,w:500,h:56,rowY:0,rowH:56,pgx0:10,pgx1:50,quietActions:true};
+ c.ssPaintRowHover(g,false,row);assert.deepEqual(icons,[]);
+ c.mx=20;c.ssPaintRowHover(g,false,row);assert.deepEqual(icons,['play']);
+});
+
+test('static lyrics respect the same spacing choices as rolling lyrics',()=>{
+ const c=scene('data/lyrics'),g={CalcTextHeight:()=>26,EstimateLineWrap:t=>[t,t.length]};
+ c.lyrics={synced:false,lines:Array.from({length:10},()=>({text:'line'}))};
+ Object.assign(c,{lyStScroll:0,lyStScrollT:0,tC(){},COL:{},clampPx:n=>n});
+ c.ssLyricGap=22;c.drawStaticLyrics(g,0,300,0,200,{},.45);const compact=c.lyStMax;
+ c.ssLyricGap=40;c.drawStaticLyrics(g,0,300,0,200,{},.45);assert.ok(c.lyStMax>compact);
+});
+
+test('lost lyric read releases next user command without reissuing it',()=>{
+ const c=scene('data/smartshuffle');let writes=[],failed;
+ c.utils={ReadUTF8:()=>'',WriteTextFile:(p,data)=>writes.push(JSON.parse(data))};
+ c.ssSend('lyrics_document',{},r=>failed=r);const req=c.ssFlight;
+ c.ssSend('next');req.sentAt-=4000;c.ssPoll();req.sentAt-=8000;c.ssPoll();
+ assert.equal(c.ssFlight.op,'next');assert.equal(failed.ok,false);
+ c.ssFlight.sentAt-=23000;c.ssPoll();assert.equal(c.ssFlight.op,'next');
+ assert.deepEqual(writes.map(w=>w.op),['lyrics_document','lyrics_document','next']);
+});
+test('late search cannot replace a newer local result or leave a spinner',()=>{
+ const c=scene('data/discovery');let serial=0,tasks=new Map(),renders=0;
+ c.window.SetTimeout=(f,ms)=>{tasks.set(++serial,{ms,f});return serial;};
+ c.window.ClearTimeout=k=>tasks.delete(k);c.view='search';c.repaintMain=()=>renders++;
+ c.ssSession='s';c.SS_ROOT='';c.utils={WriteTextFile:()=>true};c.ssSend=()=>'old';
+ c.getSearchIdx=()=>[];c.getArtistList=()=>[];c.searchTrks=[{title:'Amore'}];
+ c.ssScheduleSearch('amore');const fire=n=>Array.from(tasks.values()).find(t=>t.ms===n).f();fire(220);
+ const timeout=Array.from(tasks.values()).find(t=>t.ms>220);
+ assert.ok(timeout&&timeout.ms<=10000);timeout.f();assert.equal(c.ssSearchBusy,false);
+ assert.ok(renders);assert.match(c.ssSearchError,/重试/);
+ c.ssAcceptDiscovery({metadata:{search:{id:'old',ok:true,result:{query:'amore',catalog:c.ssSearchCatalog,matches:[]}}}});
+ assert.equal(c.searchTrks.length,1);
+ c.ssScheduleSearch('aizo');c.ssScheduleSearch('');assert.equal(c.ssSearchBusy,false);
+});
+test('backend lyric loading expires by track, recovers on new revision',()=>{
+ const c=scene('data/lyrics');let now=30000;c.Date={now:()=>now};
+ c.ssState.lyrics_loading=true;assert.equal(c.ssLyricWaiting(),true);now+=16000;
+ assert.equal(c.ssLyricWaiting(),false);assert.match(c.ssLyricStatus(c.ssState),/超时/);c.ssState.lyrics_revision++;
+ assert.equal(c.ssLyricWaiting(),true);
+});
+
+test('a pending background lookup without a document does not offer an ineffective reread',()=>{
+ const c=scene('data/lyrics');let now=30000,menu;c.Date={now:()=>now};c.ssShowPopup=m=>menu=m;
+ c.ssState.desktop_lyrics={has_lyrics:false};c.ssState.lyrics_loading=true;
+ c.ssLyricWaiting();now+=16000;assert.equal(c.ssLyricWaiting(),false);
+ c.ssLyricPolicyMenu(0,0);assert.ok(!menu.some(m=>m.label==='重新读取当前歌词'));
+ c.ssState.desktop_lyrics.has_lyrics=true;c.ssLyricPolicyMenu(0,0);
+ assert.ok(menu.some(m=>m.label==='重新读取当前歌词'));
+});
+test('narrow queue divider uses the active drag width without revealing navigation',()=>{
+ const c=scene('core/tokens','ui/layout');c.W=720;c.H=540;c.view='playlist';c.ssRightOpen=c.ssRightForced=true;
+ c.ssWidths.right=282;c.ssResizing={key:'right',width:302,other:0};
+ const widths=c.ssLayoutWidths(c.W);assert.equal(widths.nav,0);assert.equal(widths.right,302);
+});
+test('opening the drawer at 720 preserves titles and suspends it on data pages',()=>{
+ const c=scene('core/tokens','ui/layout');c.W=720;c.H=540;c.view='playlist';c.ssRightOpen=c.ssRightForced=true;
+ const widths=c.ssLayoutWidths(c.W);assert.ok(widths.right>=272);assert.ok(c.W-widths.nav-widths.right>=396);
+ for(const v of ['settings','stats']){c.view=v;assert.equal(c.ssLayoutWidths(c.W).right,0);}
+ c.view='songs';assert.equal(c.ssLayoutWidths(c.W).right,widths.right);
+});
+test('page and statistics switches never composite previous text',()=>{
+ const c=scene('ui/motion');c.ssReducedMotion=false;c.ssStats={tab:'ranking'};c.view='home';
+ c.gdi.CreateImage=()=>({Dispose(){},GetGraphics:()=>({DrawImage(){},SetInterpolationMode(){}}),ReleaseGraphics(){}});
+ c.ssSceneImage={Clone:c.gdi.CreateImage};c.ssSceneW=c.W;c.ssSceneH=c.H;c.R.main={x:200,y:42,w:580,h:640};
+ c.ssSceneKey=c.ssSceneTransitionKey();
+ for(const v of ['albums','stats','stats','playlist']){
+   if(c.view==='stats')c.ssStats.tab='overview';
+   c.view=v;c.ssCaptureTransition();assert.equal(c.ssTransImg,null);
+ }
+});
+test('title-only invalidation refreshes clipped text before compositing the base and rows',()=>{
+ const c=scene('views/bar');let calls=[];
+ Object.assign(c,{ssFooterMarqueeDirty:true,ssFooterMarquee:{image:'title',x:50,y:720,w:160,h:28,distance:8},ssFooterMarqueeAllowed:()=>true,ssFooterMarqueeOffset:()=>4,
+  dirtyAll:false,ssSceneImage:{GetGraphics:()=>({DrawImage(img){calls.push(img);}}),ReleaseGraphics(){}},ssSceneW:c.W,ssSceneH:c.H,ssPaintInteractions:()=>calls.push('rows')});
+ c.ssPaintMarqueeDamage({DrawImage(img){assert.equal(img,c.ssSceneImage);calls.push('base');}});
+ assert.deepEqual(calls,['title','base','rows']);
+});
+
+test('segmented settings expose current and inactive controls separately',()=>{
+ const c=scene('core/tokens','views/settings'),colors=[],hits=[];
+ c.hv=()=>false;c.ssFillContinuousRect=()=>{};c.tC=(g,text,font,ink)=>colors.push(ink);
+ c.ssSettingsAnimVal=(k,f)=>f;
+ c.ssDrawSegmented({},0,0,360,34,[{act:'x',label:'A',val:0},{act:'x',label:'B',val:1},{act:'x',label:'C',val:2,disabled:true}],0,1,(b,act,enabled)=>hits.push(enabled),'m');
+ assert.deepEqual(hits,[true,true,false]);assert.equal(new Set(colors).size,3);
+});
+
+test('search select-all replaces typed or pasted input without stealing modal keys',()=>{
+ const c=scene('data/discovery'),src=fs.readFileSync(path.join(__dirname,'../theme/verdant/app.js'),'utf8');
+ for(const name of ['on_char','on_key_down']){
+   const i=src.indexOf('function '+name+'(');
+   vm.runInContext(src.slice(i,src.indexOf('\n}',i)+2),c);
+ }
+ let reads=0;
+ Object.assign(c,{view:'search',searchQuery:'Amore',ssSearchSelected:false,ssMiniWaiting:false,renameEdit:null,confirmDel:null,
+   ssRecycleKey:()=>false,ssPopupKey:()=>false,ssKeyDown:()=>c.ssModal,ssFocusKey:()=>false,utils:{IsKeyPressed:k=>k===17,
+   GetClipboardText:()=>{reads++;return '下一首\r\nAIZO';}},repaintMain(){}});
+ c.on_key_down(65);c.on_key_down(86);assert.equal(c.searchQuery,'下一首 AIZO');
+ c.ssModal=true;c.on_key_down(86);assert.equal(reads,1);
+ c.ssModal=false;c.on_key_down(65);c.on_key_down(46);assert.equal(c.searchQuery,'');
 });

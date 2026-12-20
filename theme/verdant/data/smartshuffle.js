@@ -208,7 +208,9 @@ function ssAcceptState(s){
   }else if(done){ ssMessage=''; }
   if(done&&s.response&&s.response.ok===true&&typeof ssFlashFooter==='function'){
     if(done.op==='apply')ssFlashFooter('已应用随机偏好');
-    if(done.op==='queue_add'||done.op==='queue_add_playlists')ssFlashFooter('已加入待播');
+    if(done.op==='queue_add'||done.op==='queue_add_playlists')ssFlashFooter(done.play?'正在插播 · 保留来源':done.position==='next'?'已排到下一首':'已加入待播队尾');
+    if(done.op==='return_source')ssFlashFooter('已返回原歌单');
+    if(done.op==='play_match'&&!done.resume&&s.source_name==='__verdant_np__')ssFlashFooter('已切换到临时列表');
   }
   var wasModal=ssModal;
   if(done&&done.id===ssApplyId){
@@ -304,6 +306,13 @@ function ssPoll(){
      (ssFlight.op==='state'||ssFlight.op==='lyrics_document')){
     ssFlight.retried=true;ssOut.unshift(ssFlight);ssFlight=null;ssPump();
   }
+  // Cancel only reads. A late reply is ignored by request ID. Never repeat a playlist edit.
+  if(ssFlight&&(ssFlight.op==='lyrics_document'||ssFlight.op==='state'||
+      (ssFlight.op==='metadata'&&ssFlight.task==='search'))&&Date.now()-ssFlight.sentAt>(ssFlight.op==='state'?10000:6000)){
+    var expired=ssFlight;ssFlight=null;
+    if(expired.onReply)expired.onReply({ok:false,code:'timeout',error:'读取超时，请重试'});
+    if(ssError===ssBridgeTimeout)ssError='';
+  }
   if(ssFlight&&!choosingFile&&!nativePending&&Date.now()-ssFlight.sentAt>6000){
     var msg=ssBridgeTimeout;
     if(ssError!==msg){ ssError=msg; if(typeof ssShowToast==='function')ssShowToast(msg,'error'); repaintAll(); }
@@ -314,7 +323,7 @@ function ssPoll(){
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.29',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.30',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});

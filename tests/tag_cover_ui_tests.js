@@ -686,7 +686,7 @@ test('track info keeps consistent modal width across View/Edit and never invalid
   // Verify app.js ssPaintFrame includes ssTrackInfo in modal & hover/selection guards
   const appSrc = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   assert.match(appSrc, /var modal=.*hasTrackInfo/, 'app.js modal guard includes ssTrackInfo so 1 Hz dirtyBar never erases it');
-  assert.match(appSrc, /if\(!modal&&!ssPopupRestore\)\{[\s\S]*?if\(ssHoverDirty&&/, 'app.js hover fast-path skips background rows while ssTrackInfo is open');
+  assert.match(appSrc, /if\(!modal&&!ssPopupRestore&&!fsMode\)\{[\s\S]*?if\(ssHoverDirty&&/, 'app.js hover fast-path skips background rows while ssTrackInfo is open');
 });
 
 console.log(`Summary: ${passed} passed, ${failed} failed.`);

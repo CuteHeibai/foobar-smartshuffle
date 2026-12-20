@@ -97,6 +97,9 @@ function ssWordActive(){
   return lyrics.lines[i].words?lyrics.lines[i]:null;
 }
 function ssTickLyricLine(){
+  if(ssLyricsWaitKey&&!ssLyricsIssue&&ssLyricsWaitUntil&&Date.now()>=ssLyricsWaitUntil){
+    ssLyricWaiting();ssLyricRefresh();
+  }
   if(typeof NP==='undefined'||!NP||noLyrics()||!lyrics.synced||ssModal||ssPopup||
      (typeof ssLyricVisible!=='undefined'&&ssLyricVisible)||
      (fsMode?fsView!=='lyrics':rightTab!=='lyrics'||!R.queue||R.queue.w<=0))return;
@@ -140,7 +143,8 @@ function lyLayout(gr,maxW,font,translationFont){
 function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translationFont,contextFont){
   if(!translationFont&&typeof FONT!=='undefined')translationFont=FONT.plSub;
   if(!contextFont&&font&&font.Size&&typeof ssFsFont==='function')contextFont=ssFsFont(font,.84);
-  var viewMid=Math.round((top+bot)/2), L=lyLayout(gr,w,font,translationFont), subLh=L.subLh, li,s;
+  var viewMid=Math.round((top+bot)/2), previousLayout=lyLay, L=lyLayout(gr,w,font,translationFont), subLh=L.subLh, li,s;
+  if(previousLayout!==L)lySnap=true;
   var nextCur=currentLyricLine();
   if(nextCur!==lyCur){
     if(!lySnap){
@@ -168,11 +172,11 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
     var dist=Math.abs(bcY-viewMid), prox=clamp01(1-dist/halfSpan), smoothProx=prox*prox*(3-2*prox);
     var idx=L.groupEnd[li];
     var hi=(idx===lyCur)?animFade:(idx===lyPrevCur&&animFade<1?(1-animFade):0);
-    var baseAlpha=contextCol===undefined?Math.round(32+140*smoothProx):Math.round(118+110*smoothProx);
-    if(contextFont)baseAlpha=Math.round(50+128*smoothProx);
+    var baseAlpha=contextCol===undefined?Math.round(75+105*smoothProx):Math.round(132+96*smoothProx);
+    if(contextFont)baseAlpha=Math.round(98+92*smoothProx);
     var dimCol=contextCol===undefined?ssInk(baseAlpha):ssAlpha(contextCol,baseAlpha);
     var col=hi>=0.99?curCol:(hi<=0.01?dimCol:(typeof blend==='function'?ssAlpha(blend(dimCol,curCol,hi),Math.round(baseAlpha+(255-baseAlpha)*hi)):curCol));
-    if(L.translated[li]&&idx===lyCur)col=ssAlpha(curCol,208);
+    if(L.translated[li]&&idx===lyCur)col=ssAlpha(curCol,221);
     var lineFont=L.translated[li]?translationFont:font;
     // Wrap against the largest state once, so changing emphasis never shifts line breaks.
     if(contextFont&&!L.translated[li]&&hi<.99){
@@ -206,7 +210,7 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
    The cost is up to one line-height of slack at each edge, which reads as padding. */
 function drawStaticLyrics(gr,x,w,top,bot,font,gapMul,ink){
   stopLyAnim();
-  var L=lyLayout(gr,w,font), gap=Math.round(L.subLh*gapMul), li, s, h=0;
+  var L=lyLayout(gr,w,font), gap=Math.round(L.subLh*(L.spacing===undefined?gapMul:L.spacing/100)), li, s, h=0;
   for(li=0;li<lyrics.lines.length;li++) h+=L.subs[li].length*L.subLh+gap;
   lyStMax=Math.max(0,Math.round(h-gap-(bot-top)));   // the trailing gap is not content to scroll to
   if(lyStScroll>lyStMax) lyStScroll=lyStMax;
@@ -291,7 +295,7 @@ function parseLyrics(text){
   return {lines:lines, synced:synced};
 }
 // A v1 host advertising a revision resolves tags, sidecars and ESLyric saves off the UI thread.
-var ssLyricsPending=false;
+var ssLyricsPending=false,ssLyricsWaitKey='',ssLyricsWaitUntil=0,ssLyricsIssue='';
 function ssThemeLyrics(){
   return typeof ssState!=='undefined'&&ssState&&typeof ssState.lyrics_revision==='number';
 }
@@ -310,7 +314,10 @@ function ssLoadResolvedLyrics(key,id,revision,offset,lines){
   ssSend('lyrics_document',{track_id:id,revision:revision,offset:offset},function(reply){
     if(key!==lyricsFor||key!==ssLyricsKey())return;
     ssLyricsPending=false;
-    if(!reply||!reply.ok||!reply.lyrics){ssLyricRefresh();return;}
+    if(!reply||!reply.ok||!reply.lyrics||!Array.isArray(reply.lyrics.lines)){
+      ssLyricsIssue='歌词读取失败';ssLyricRefresh();return;
+    }
+    ssLyricsIssue='';
     var doc=reply.lyrics;
     for(var i=0;i<doc.lines.length;i++)lines.push(doc.lines[i]);
     if(doc.next>offset){ssLoadResolvedLyrics(key,id,revision,doc.next,lines);return;}
@@ -350,6 +357,7 @@ function ssLyricStatus(s){
   var r=s.lyrics_search||{},d=s.desktop_lyrics||{},words=0;
   if(s.lyrics_instrumental)return '纯音乐';
   if(s.lyrics_policy==='hide')return '已隐藏';
+  if(ssLyricsIssue&&ssLyricsWaitKey===ssLyricsKey())return ssLyricsIssue;
   if(d.experimental_lyrics===false){
     if(s.lyrics_eslyric==='running')return '插件搜索中…';
     if(d.has_lyrics)return s.lyrics_quality===1?'纯文本歌词':'逐句歌词';
@@ -387,6 +395,10 @@ function ssLyricPolicyMenu(x,y){
       if(ssState.now_id===id)ssSend('lyrics_policy',{track_id:id,policy:item[0]});
     }};
   });
+  if(ssLyricsIssue&&ssCanReadLyricDocument())menu.unshift({label:'重新读取当前歌词',run:function(){
+    if(ssState.now_id!==id||!ssCanReadLyricDocument())return;
+    lyricsFor=null;loadLyrics();ssLyricRefresh();
+  }});
   if(ssState.lyrics_search){
     menu.push({separator:true},{label:ssLyricStatus(ssState),disabled:true});
     var report=ssLyricWordsEnabled()&&ssLyricReport(ssState);
@@ -462,11 +474,26 @@ function ssInstrumentalStage(){
     ssState.now_id===(NP.RawPath||NP.Path)+'|'+(NP.SubSong||0)&&
     (!ssState.desktop_lyrics||!ssState.desktop_lyrics.has_lyrics));
 }
-function ssLyricWaiting(){return ssLyricsPending||!!(ssThemeLyrics()&&ssState.lyrics_loading);}
+function ssCanReadLyricDocument(){
+  return !!(NP&&ssThemeLyrics()&&ssState.now_id===(NP.RawPath||NP.Path)+'|'+(NP.SubSong||0)&&
+    (!ssState.desktop_lyrics||ssState.desktop_lyrics.has_lyrics!==false));
+}
+function ssLyricWaiting(){
+  var key=ssLyricsKey(),now=Date.now();
+  if(key!==ssLyricsWaitKey){ssLyricsWaitKey=key;ssLyricsWaitUntil=0;ssLyricsIssue='';}
+  if(!key||!(ssLyricsPending||(ssThemeLyrics()&&ssState.lyrics_loading))){
+    ssLyricsWaitUntil=0;if(ssLyricsIssue==='歌词查找超时')ssLyricsIssue='';
+    return false;
+  }
+  if(!ssLyricsWaitUntil)ssLyricsWaitUntil=now+12000;
+  if(now>=ssLyricsWaitUntil)ssLyricsIssue='歌词查找超时';
+  return !ssLyricsIssue;
+}
 function loadLyrics(){
   var key=ssLyricsKey();
   if(key===lyricsFor) return;
   ssReleaseWordInk(lyLay);
+  ssLyricsWaitKey=key;ssLyricsWaitUntil=0;ssLyricsIssue='';
   lyricsFor=key; lyrics='none'; lyScroll=0; lyTarget=0; lyCur=0; lyPrevCur=-1; lyLineFade=1; lySnap=true; lyLay={lyr:null,w:-1};
 
   lyStScroll=0; lyStMax=0;   // a new track's lyrics start at the top
@@ -474,7 +501,7 @@ function loadLyrics(){
   if(!key) return;
   if(ssThemeLyrics()){
     var id=(NP.RawPath||NP.Path)+'|'+(NP.SubSong||0);
-    if(id===ssState.now_id&&(!ssState.desktop_lyrics||ssState.desktop_lyrics.has_lyrics!==false))
+    if(ssCanReadLyricDocument())
       ssLoadResolvedLyrics(key,id,ssState.lyrics_revision,0,[]);
     return;
   }

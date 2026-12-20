@@ -323,6 +323,35 @@
     var row=HB_TR.find(function(item){return numbers.some(function(number){return number.y===item.rowY&&(!item.playVisible?number.x>=item.pgx0&&number.x<item.pgx1:number.x>item.pgx1);});});
     check(!!row,'Native row paint has a visible number aligned with its playback control: '+job.page);
    }
+   if(job.page==='home'&&RR_BACKGROUND&&W===1554&&H===960){
+    var oldRecent=ssHomeRecent,library=getAlbumCatalog();
+    try{
+     // Synthetic history against the fixture album only. Never enable history recording.
+     ssHomeRecent=function(){return library.albums.slice(0,1);};
+     dirtyAll=true;on_paint(gr);
+     check(HB_HOME_LISTEN&&HB_HOME_LISTEN.x0>HB_HOME_CONTINUE.x1&&HB_HOME_LISTEN.x1<R.queue.x,'Two home actions fit with both panes at 1554');
+     var two=image.Clone(0,0,W,H);
+     two.SaveAs(RR_OUTPUT+job.mode+'-example-recent.png','image/png');
+     if(typeof two.Dispose==='function')two.Dispose();
+    }finally{ssHomeRecent=oldRecent;dirtyAll=true;on_paint(gr);}
+   }
+   if(job.page==='playlist'&&RR_BACKGROUND&&W===1554&&H===960){
+    var oldX=mx,oldY=my,oldScroll=firstRow,oldGoal=firstRowT;
+    try{
+     var sample=HB_TR[2],num=sample.pgx0+8;
+     mx=sample.pgx1+70;my=sample.rowY+Math.floor(sample.rowH/2);
+     ssPaintInteractions(gr);
+     check(!ssRowPlayAt(mx,my)&&ssHoverRow().rowY===sample.rowY,'Title hover preserves row number');
+     mx=num;ssPaintInteractions(gr);
+     check(ssRowPlayAt(mx,my)===sample,'Number cell targets its own track');
+     firstRow=firstRowT=sample.rowH+7;dirtyMain=true;on_paint(gr);
+     check(ssRowPlayAt(mx,my)&&ssRowPlayAt(mx,my).item!==sample.item&&hoverKey===hoverSig(mx,my),'Wheel under stationary pointer replaces the old action');
+     mx=my=-1;ssPaintInteractions(gr);
+     check(!ssHoverPainted,'Leaving a scrolled row clears its hover');
+    }finally{
+     mx=oldX;my=oldY;firstRow=oldScroll;firstRowT=oldGoal;dirtyAll=true;on_paint(gr);
+    }
+   }
    if(job.page==='albums'&&RR_MONITOR){
     var disks=getAlbumCatalog().albums.filter(function(album){return /\[Disc\s+\d+\]$/i.test(album.album);});
     if(disks.length)ssDrawScaledLibrary(gr,function(graphics){
@@ -421,7 +450,10 @@
    }else{
 
     var columns=ssLibraryTrackLayout(R.main,mainScale,padding);
-    check(Math.abs(item.rowH-M.rowH*mainScale)<=1,'Track row follows the main pane scale: '+name);
+    ssDrawScaledLibrary(gr,function(){
+     var expected=ssListRowHeight(mainScale);
+     check(Math.abs(item.rowH-expected)<=1&&item.rowH>=ssTrackTextMetrics(Math.min(mainScale,1.1),false).height,'Track row matches density and fits two text lines: '+name);
+    },mainScale,true);
     check(!!item.more&&Math.abs(item.more.x0-columns.moreX)<=1,'Track actions match the shared reading columns: '+name);
     geometry=item.rowH;
    }
@@ -469,6 +501,10 @@
    var fullMenu=job.page==='fullscreen-menu'||job.page==='fullscreen-submenu';
    var trackMenu=job.page==='track-menu'||job.page==='track-submenu';
    if(RR_MONITOR&&!RR_BACKGROUND){W=window.Width;H=window.Height;}else{W=job.w;H=job.h;}
+   if(RR_BACKGROUND&&W===1554&&H===960){
+    ssWidthReference.nav=ssWidthReference.right=W;ssWidths.nav=272;ssWidths.right=290;
+    if(job.page==='playlist'||job.page==='home')ssSetRightPane('lyrics',true);
+   }
    layout(true);
    var catalog=getAlbumCatalog(),album=catalog.albums[0],counts={},best=0;
    for(var a of catalog.albums)counts[a.artist]=(counts[a.artist]||0)+1;

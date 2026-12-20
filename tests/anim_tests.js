@@ -201,7 +201,7 @@ test('fs_lyrics zone repaints only fullscreen lyrics rect instead of repaintAll'
   assert.strictEqual(h.repaints.all, 0);
 });
 
-test('page transition composites offscreen bitmaps with spring slide+fade without re-running views', () => {
+test('page transition fades in place without moving rows or re-running views', () => {
   const h = makeHarness();
   const motionSrc = fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8');
   vm.runInContext(motionSrc, h.c, { filename: 'motion.js' });
@@ -220,71 +220,21 @@ test('page transition composites offscreen bitmaps with spring slide+fade withou
   h.c.ssSceneKey = h.c.ssSceneTransitionKey();
   h.c.view = 'playlist';
   h.c.ssCaptureTransition();
-  assert.strictEqual(h.c.ssTransImg, oldSnap);
-  assert.strictEqual(rowInvalidations, 0);
+  assert.strictEqual(h.c.ssTransImg,null);
   const draws = [];
-  const gr = { DrawImage(img, dx, dy, dw, dh, sx, sy, sw, sh, angle, alpha) { draws.push({ tag: img.tag, dx, dy, dw, dh, sy, sh, alpha }); } };
-  h.step(60); // advance 60ms into 240ms transition
+  h.c.COL={base:1};h.c.ssAlpha=(color,a)=>a;
+  const gr={DrawImage(){assert.fail('no stale page bitmap');},FillSolidRect(...args){draws.push(args);}};
   h.c.ssDrawTransitions(gr);
-  const sceneSlide = draws.find(d => d.tag === 'scene' && d.dx === 240);
-  assert.ok(sceneSlide && sceneSlide.dy > 44 && sceneSlide.dy <= 54, 'new view slides up by <=10px inside main rect');
-  assert.ok(sceneSlide.alpha > 0 && sceneSlide.alpha < 255, 'new view fades in smoothly');
-  assert.strictEqual(h.activeIntervals, 1, 'uses unified ssAnim manager');
-  h.step(600); // settled
-  assert.strictEqual(h.activeIntervals, 0, 'settled transition releases the clock even if its final paint is delayed');
-  draws.length = 0;
-  h.c.ssDrawTransitions(gr);
-  assert.strictEqual(h.c.ssTransImg, null, 'transition cleans up after settling');
-  assert.strictEqual(h.activeIntervals, 0);
-  assert.strictEqual(rowInvalidations, 0, 'transition never invalidates row rasters');
-});
-
-test('an interrupted page transition starts from the last painted composite', () => {
-  const h = makeHarness();
-  const c = h.c;
-  vm.runInContext(fs.readFileSync(path.join(THEME, 'ui/motion.js'), 'utf8'), c, { filename: 'motion.js' });
-  const main = { x: 240, y: 44, w: 600, h: 660 };
-  Object.assign(c, { view: 'home', viewArtist: '', rightTab: 'queue', ssRightOpen: true,
-    R: { main }, plman: { ActivePlaylist: 0 }, gdi: { CreateImage() {} } });
-  function graphics(layers) {
-    return { SetInterpolationMode() {}, DrawImage(image, x, y, ...rest) {
-      assert.equal(image.disposed, undefined, 'all sources must stay alive through compositing');
-      layers.push([image.tag, x, y, ...rest]);
-    } };
-  }
-  const scene = { tag: 'A', Clone(x, y, w, ht) {
-    assert.deepStrictEqual([x, y, w, ht], [main.x, main.y, main.w, main.h]);
-    const layers = [['base', this.tag]];
-    return { tag: this.tag, layers, GetGraphics: () => graphics(layers), ReleaseGraphics() {},
-      Dispose() { assert.equal(this.disposed, undefined); this.disposed = true; } };
-  } };
-  c.ssSceneImage = scene; c.ssSceneW = c.W; c.ssSceneH = c.H;
-  c.ssSceneKey = c.ssSceneTransitionKey();
-  c.view = 'playlist';
-  c.ssCaptureTransition();
-  const first = c.ssTransImg;
-  scene.tag = 'B';
-  h.step(60);
-  const painted = [];
-  c.ssDrawTransitions(graphics(painted));
-  assert.deepStrictEqual(painted.map(layer => layer[0]), ['A', 'B']);
-  h.step(20); // The next repaint is pending. The monitor still shows the last sampled pixels.
-
-  c.view = 'settings';
-  c.ssCaptureTransition();
-  const replacement = c.ssTransImg;
-  const layers = painted.map(([tag, x, y, ...rest]) => [tag, x-main.x, y-main.y, ...rest]);
-  assert.deepStrictEqual(replacement.layers, [['base', 'B'], ...layers], 'the new source reproduces the screen with the same slide and alpha');
-  assert.strictEqual(first.disposed, true);
-  scene.tag = 'C';
-  const start = [];
-  c.ssDrawTransitions(graphics(start));
-  assert.deepStrictEqual(start.map(layer => layer[0]), [replacement.tag], 'the first frame displays the composite source at full opacity');
-  h.step(400);
-  c.ssDrawTransitions(graphics([]));
-  assert.strictEqual(replacement.disposed, true);
-  assert.strictEqual(h.activeIntervals, 0);
-  assert.strictEqual(h.repaints.invalidations, 0);
+  assert.deepEqual(draws[0].slice(0,4),[240,44,600,660]);
+  assert.ok(draws[0][4]<=50);
+  h.step(30);
+  h.c.view='stats';h.c.ssStats={tab:'rank'};h.c.ssCaptureTransition();h.c.ssDrawTransitions(gr);
+  h.c.ssStats.tab='overview';h.c.ssCaptureTransition();h.c.ssDrawTransitions(gr);
+  assert.strictEqual(h.c.ssTransImg,null);
+  h.step(400);h.c.ssDrawTransitions(gr);
+  assert.strictEqual(h.c.ssTransRect,null);
+  assert.strictEqual(h.activeIntervals,0);
+  assert.strictEqual(rowInvalidations,0);
 });
 
 test('popup draws at final bounds immediately with localized hover and no snapshot', () => {
@@ -544,7 +494,10 @@ test('footer title marquee repaints only title rect via ssAnim and renders 16-24
   assert.ok(h.repaints.rects.length > 0);
   assert.deepStrictEqual(h.repaints.rects.at(-1), { x: 94, y: 706, w: 180, h: 20 });
   fades.length = 0;
-  assert.strictEqual(h.c.ssPaintMarqueeDamage(gr), true, 'fast-path repaints only title rect');
+  h.c.W=h.c.ssSceneW=1400;h.c.H=h.c.ssSceneH=900;
+  h.c.ssSceneImage.GetGraphics=()=>gr;h.c.ssSceneImage.ReleaseGraphics=()=>{};
+  h.c.ssPaintInteractions=()=>{};
+  assert.strictEqual(h.c.ssPaintMarqueeDamage(gr), true, 'title tick restores the cached scene');
   assert.strictEqual(fades.length, 2, 'mid-scroll draws both left and right edge fades');
   h.c.ssStopFooterMarquee();
   assert.strictEqual(h.activeIntervals, 0);

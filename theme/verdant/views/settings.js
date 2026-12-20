@@ -440,17 +440,19 @@ function ssDrawSegmented(gr,x,y,w,h,items,activeVal,s,pushHit,animKey){
   var thumbX=x+pad+curIdx*segW,thumbW=segW,thumbH=h-pad*2;
   if(!isDark)ssFillContinuousRect(gr,thumbX,y+pad+1,thumbW,thumbH,rInner,rInner,RGBA(0,0,0,20));
   ssFillContinuousRect(gr,thumbX,y+pad,thumbW,thumbH,rInner,rInner,isDark?(COL.buttonHover||COL.hover):COL.base);
-  if(typeof strokeRound==='function')strokeRound(gr,thumbX,y+pad,thumbW,thumbH,rInner,1,isDark?COL.submenuLine:RGBA(0,0,0,14));
+  if(typeof strokeRound==='function')strokeRound(gr,thumbX,y+pad,thumbW,thumbH,rInner,1,COL.accentText||COL.green);
   var subInk=COL.textSecondary||COL.text2;
   for(var i=0;i<items.length;i++){
     var sx=Math.round(x+pad+i*segW),sw=i===items.length-1?(x+w-pad-sx):Math.round(segW);
     var segId=ssSettingsControlId(items[i].act,items[i].val);
-    var segHot=hv(sx,y+pad,sx+sw,y+h-pad);
+    var segHot=!items[i].disabled&&hv(sx,y+pad,sx+sw,y+h-pad);
     var segHoverT=ssSettingsAnimVal('h-'+segId,segHot?1:0);
     var prox=Math.max(0,1-Math.abs(curIdx-i));
     var textCol=typeof blend==='function'?blend(subInk,COL.text,Math.max(prox,segHoverT*0.55)):(items[i].val===activeVal?COL.text:subInk);
+    if(items[i].disabled)textCol=COL.onDisabled||COL.text3;
+    else if(i===activeIdx)textCol=COL.accentText||COL.green;
     tC(gr,items[i].label,FONT.plSub,textCol,sx,y+pad,sw,thumbH);
-    if(pushHit)pushHit({x0:sx,y0:y+pad,x1:sx+sw,y1:y+h-pad},items[i].act,true,items[i].val,animKey,activeIdx,i);
+    if(pushHit)pushHit({x0:sx,y0:y+pad,x1:sx+sw,y1:y+h-pad},items[i].act,!items[i].disabled,items[i].val,animKey,activeIdx,i);
   }
 }
 function ssSettingsControlId(act,val){
@@ -715,7 +717,7 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.29')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.30')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
@@ -858,7 +860,7 @@ function drawSettings(gr,r){
         }
         drawSep(p4+rowH);
         var eqOn=!!(eq.available&&ssSettingsLiveToggleVal('sw-eq')),eqPreset=ssSettingsLiveEqPreset();
-        drawRow(p4+rowH,'均衡器',eq.available?'':eq.reason||'等待读取 DSP 状态',swW);
+        drawRow(p4+rowH,'均衡器',eq.available?(eqOn?'选择下方预设可切换音效':'选择预设会开启均衡器'):eq.reason||'等待读取 DSP 状态',swW);
         drawToggleRow(detailX+detailW-pad-swW,p4+rowH+Math.round((rowH-swH)/2),eqOn,!eq.available,'sw-eq','toggle-eq');
         if(eq.available){
           var gap=Math.round(5*s),pw=Math.floor((innerW-gap*3)/4);
@@ -892,7 +894,7 @@ function drawSettings(gr,r){
       ];
       var seg2W=segWidthFor(stratItems,Math.round(192*s),0.50);
       var cdHint=st&&typeof st.cooldown==='number'&&st.cooldown>0?('冷却 '+st.cooldown+' 首后平滑回归，同歌手防扎堆'):'过冷却间隔后平滑回归抽样，同歌手防扎堆';
-      drawRow(p2+rowH,'智能随机策略',curStrategy==='free'?cdHint:'整轮全覆盖，跨轮边界自动防近距重复与同歌手扎堆',seg2W);
+      drawRow(p2+rowH,'智能随机策略',curMode!=='smart'?'切换到智能随机后生效':curStrategy==='free'?cdHint:'整轮全覆盖，跨轮边界自动防近距重复与同歌手扎堆',seg2W);
       drawSegRow(detailX+detailW-pad-seg2W,p2+rowH+Math.round((rowH-segH)/2),seg2W,segH,stratItems,curStrategy,'seg-strategy');
       drawSep(p2+rowH*2);
       var prefW=Math.round(112*s);

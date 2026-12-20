@@ -33,6 +33,11 @@ for (const appearance of ['light', 'dark']) {
     host.expectText(new RegExp(track.title));
     assert.ok(host.window.MinWidth < 920);
     const bounds = host.context.HB_MINI;
+    assert.ok(bounds.some(b=>b.act==='volume'));
+    assert.ok(bounds.some(b=>b.act==='seek'&&b.y1-b.y0>=16));
+    host.clickHit('HB_MINI',/^volume$/);
+    host.expectText(/音量/);
+    host.clickHit('HB_MINI',/^volume$/);
     assert.ok(bounds.every(b => b.x0 >= 0 && b.y0 >= 0 && b.x1 <= 410 && b.y1 <= 108));
     host.clickHit('HB_MINI', /^play$/);
     host.reply(host.request('play_pause'));

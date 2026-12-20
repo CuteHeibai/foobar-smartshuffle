@@ -28,10 +28,12 @@ function drawSearchBox(gr,r,layout){
     var pad=Math.round(12*s);caretX=txtX;
     tL(gr,'歌曲、拼音、罗马音或歌词',FONT.searchTxt,COL.text2,txtX+pad,boxY,txtW-pad,boxH);
   } else {
-    tL(gr,searchQuery,FONT.searchTxt,COL.text,txtX,boxY,txtW,boxH);
+    var selected=typeof ssSearchSelected!=='undefined'&&ssSearchSelected;
+    if(selected)gr.FillSolidRect(txtX,caretY-2,Math.min(txtW,ssMeasureText(gr,searchQuery,FONT.searchTxt,boxH)+3),caretH+4,COL.accentFill);
+    tL(gr,searchQuery,FONT.searchTxt,selected?COL.onAccentFill:COL.text,txtX,boxY,txtW,boxH);
     caretX=txtX+Math.min(txtW,ssMeasureText(gr,searchQuery,FONT.searchTxt,boxH))+2;
   }
-  if(caretOn)gr.FillSolidRect(caretX,caretY,Math.round(2*s),caretH,empty?COL.text2:COL.text);
+  if(caretOn&&!selected)gr.FillSolidRect(caretX,caretY,Math.round(2*s),caretH,empty?COL.text2:COL.text);
 }
 /* Artists + Songs are one continuously-scrolled document (same model as the home artist grid).
    The search box stays pinned: content is drawn first and allowed to overflow upward, then the
@@ -49,7 +51,7 @@ function drawSearch(gr,r){
   }
   if(!searchArts.length && !searchTrks.length){
     drawSearchBox(gr,r,layout);
-    tC(gr,ssSearchBusy?'正在检索本地索引…':ssSearchError||('未找到相关结果：'+searchQuery),FONT.sect,COL.text2,x0,r.y+Math.round(r.h/2),w,24);
+    tC(gr,ssSearchBusy?'正在检索本地索引…  Esc 取消':ssSearchError||('未找到相关结果：'+searchQuery),FONT.sect,COL.text2,x0,r.y+Math.round(r.h/2),w,24);
     if(!ssSearchBusy&&r.h>=180*s&&w>=160*s&&typeof ssDrawLabeledAction==='function'){
       var bw= Math.min(w,172*s);
       HB_SEARCH_BROWSE=ssDrawLabeledAction(gr,x0+(w-bw)/2,r.y+Math.round(r.h/2)+38*s,bw,38*s,'浏览全部歌曲','search','browse');
@@ -88,6 +90,8 @@ function drawSearch(gr,r){
   // ---- songs ----
   if(searchTrks.length){
     tL(gr,'歌曲',FONT.sect2,COL.text,x0,cy,w,Math.round(28*s));
+    var hint=typeof ssSearchBusy!=='undefined'&&ssSearchBusy?'增强搜索中 · Esc 取消':(typeof ssSearchError!=='undefined'&&ssSearchError)||(w>460*s?'▶ 切换来源 · 双击插播 · 更多菜单可加入待播':'更多菜单可加入待播');
+    tR(gr,hint,FONT.rowArtist,COL.text2,x0+65*s,cy,w-65*s,Math.round(28*s));
     var ry0=cy+trackHead,playW=list.playW,moreW=list.moreW,moreX=list.moreX;
     var artX=x0+playW+list.gap,cs=Math.min(rh-6,Math.round(40*s)),textX=artX+cs+list.gap;
     for(i=0;i<searchTrks.length;i++){

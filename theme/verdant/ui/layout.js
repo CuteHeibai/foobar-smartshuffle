@@ -5,9 +5,17 @@ var ssResizeFlow=null,ssResizeFlowTimer=0,SS_RESIZE_MOVE_MS=110;
 var ssWindowClampTimer=0;
 var ssRightOpen=false,ssRightTab='lyrics',ssRightForced=false;
 try{ssRightOpen=window.GetProperty('SmartShuffle: right pane open',false)===true;ssRightTab=window.GetProperty('SmartShuffle: right pane tab','lyrics')==='queue'?'queue':'lyrics';}catch(e){}
+var ssPaneOverride='';
+function ssWidePage(){
+  return typeof view!=='undefined'&&(view==='stats'||view==='settings');
+}
+function ssPaneSuppressed(){
+  return ssWidePage()&&ssPaneOverride!==view;
+}
 function ssSetRightPane(tab,open){
   if(tab!=='queue'&&tab!=='lyrics')return;
   ssRightTab=rightTab=tab;ssRightOpen=!!open;
+  ssPaneOverride=ssRightOpen&&ssWidePage()?view:'';
   ssRightForced=ssRightOpen&&W<1000*(typeof ssDensity==='number'?ssDensity:1);
   window.SetProperty('SmartShuffle: right pane open',ssRightOpen);
   window.SetProperty('SmartShuffle: right pane tab',tab);
@@ -19,10 +27,10 @@ function ssCompactWindowRequested(){
   return typeof ssMiniPlayerActive==='function'&&!!((ssState&&ssState.mini_player&&ssState.mini_player.enabled)||
     (ssFlight&&ssFlight.op==='mini_player'&&ssFlight.enabled));
 }
-function ssDesktopWindowMinimum(){
+function ssDesktopWindowMinimum(initial){
   var display=ssState&&ssState.display,dpi=Number(window.DPI)||96;
-  return {width:Math.min(Math.round(920*dpi/96),Number(display&&display.work_width)||Infinity),
-    height:Math.min(Math.round(600*dpi/96),Number(display&&display.work_height)||Infinity)};
+  return {width:Math.min(initial?Math.round(920*dpi/96):Math.max(720,Math.round(576*dpi/96)),Number(display&&display.work_width)||Infinity),
+    height:Math.min(initial?Math.round(600*dpi/96):Math.max(540,Math.round(432*dpi/96)),Number(display&&display.work_height)||Infinity)};
 }
 function ssWindowMinimum(){
   return ssCompactWindowRequested()?{width:260,height:72}:ssDesktopWindowMinimum();
@@ -58,7 +66,7 @@ function ssDefaultWindowSize(){
   var width=Math.sqrt(area*ratio),height=area/width;
   if(width>w*.94){width=w*.94;height=area/width;}
   if(height>h*.94){height=h*.94;width=area/height;}
-  var minimum=ssWindowMinimum();
+  var minimum=ssDesktopWindowMinimum(true);
   return {width:Math.max(minimum.width,Math.round(width)),height:Math.max(minimum.height,Math.round(height))};
 }
 function ssApplyDefaultWindow(force){
@@ -101,17 +109,19 @@ function ssLibraryPadding(w){return w<1050?16:24;}
 function ssDesktopBarScale(w,h){
   var dpi=(typeof UISCALE==='number'&&UISCALE>0)?UISCALE:1;
   var lw=w/dpi,lh=h/dpi;
-  return Math.max(1,Math.min(1.52,Math.round(Math.min(lw/1180,lh/780)*40)/40));
+  return Math.max(1,Math.min(1.52,w/1470,Math.round(Math.min(lw/1180,lh/780)*40)/40));
 }
 var ssCompactNavKey='SmartShuffle: compact library width';
 var ssCompactNavWidth=window.GetProperty?Number(window.GetProperty(ssCompactNavKey,0))||0:0;
 function ssCompactLibrary(w,showRight){return showRight&&w<1440;}
 function ssLayoutWidths(w){
   // Divider motion changes the viewport. Only changing the window changes content scale.
-  var showRight=ssRightOpen&&(ssRightForced||w>=1000*(typeof ssDensity==='number'?ssDensity:1));
+  var showRight=ssRightOpen&&!ssPaneSuppressed()&&(ssRightForced||w>=1000*(typeof ssDensity==='number'?ssDensity:1));
   var available=w-M.gap*(showRight?4:3),scales=ssLibraryScales(w,H);
   var navMin=Math.min(Math.round(192*scales.nav),Math.floor(available*.4));
-  var rightMin=showRight?Math.min(240,Math.floor(available*.29)):0;
+  var density=typeof ssDensity==='number'?ssDensity:1;
+  var drawer=showRight&&w<980*density;
+  var rightMin=showRight?Math.min(Math.round(282*density),Math.floor(available*(drawer?.43:.32))):0;
   var navMax=Math.max(navMin,Math.min(720,Math.round(w*.36)));
   var rightMax=showRight?Math.round(w*.43):0;
   function requested(key,fallback){
@@ -137,6 +147,12 @@ function ssLayoutWidths(w){
       panes={left:fixedNav,right:Math.max(rightMin,Math.min(rightMax,drag.width,sides-fixedNav))};
     }
   }else panes=ssFitWidths(navRequest,rightRequest,sides,navMin,rightMin);
+  // When manually opened in a small window, the drawer temporarily
+  // replaces navigation. The playlist and its transport stay available.
+  if(drawer){
+    var drawerWidth=ssResizing&&ssResizing.key==='right'?ssResizing.width:rightRequest;
+    panes.left=0;panes.right=Math.max(rightMin,Math.min(rightMax,drawerWidth));
+  }
   // Let the title use the left third as the window grows; reserve the middle for transport.
   var bar=ssFitWidths(w*.36,Math.min(300,w*.27),w-Math.min(310,w*.34),Math.min(180,w*.2),Math.min(260,w*.28));
   return {nav:panes.left,right:panes.right,info:bar.left,tools:bar.right};
@@ -144,7 +160,7 @@ function ssLayoutWidths(w){
 function ssSplitAt(x,y){
   if(fsMode||ssModal||ssPopup||!R.main)return '';
   if(y>=R.top.y&&y<R.barY-M.gap){
-    if(Math.abs(x-(R.main.x-M.gap/2))<=M.gap/2+1)return 'nav';
+    if(R.navW>0&&Math.abs(x-(R.main.x-M.gap/2))<=M.gap/2+1)return 'nav';
     if(R.queue.w>0&&Math.abs(x-(R.queue.x-M.gap/2))<=M.gap/2+1)return 'right';
   }
   return '';
@@ -247,7 +263,7 @@ function ssDrawResizers(gr){
   if(fsMode||ssModal||ssPopup||!R.main||!R.queue||!R.top)return;
   var active=ssResizing?ssResizing.key:'',keys=['nav','right'];
   for(var i=0;i<keys.length;i++){
-    if(keys[i]==='right'&&R.queue.w<=0)continue;
+    if((keys[i]==='nav'&&R.navW===0)||(keys[i]==='right'&&R.queue.w<=0))continue;
     var key=keys[i],x=key==='nav'?R.main.x-M.gap/2:R.queue.x-M.gap/2;
     var y=R.top.y+14,h=R.main.h-28;
     if(active&&key!==active)continue;

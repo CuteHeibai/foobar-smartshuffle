@@ -22,7 +22,7 @@ function context(){
     gdi:{Font:(Name,Size,Style)=>({Name,Size,Style:Style||0,Height:Math.ceil(Size*1.3)}),CreateImage:(Width,Height)=>({Width,Height,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){},ApplyMask(){}}),LoadSVG:()=>null},
     plman:{ActivePlaylist:0,PlaylistCount:0},
     UIWizard:null,
-    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.29',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.29'}}},
+    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.30',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.30'}}},
     ssSend:(op,payload)=>{sent.push({op,payload});return sent.length;},
     ssSetAppearance:mode=>{sent.push({op:'theme_appearance',payload:{mode}});},
     repaintAll(){},repaintMain(){},applyCaption(){},applyKeyMode(){},
@@ -820,7 +820,7 @@ test('Wave 5 non-truncating mode pill, balanced playback menu icons/proportions,
     const widths=c.ssLayoutWidths(w);c.R={barY:h-c.M.barH,barInfoW:widths.info,barToolsW:widths.tools};
     drawnLabels.length=0;c.HB_CTRL=[];
     c.drawBar(graphics());
-    const lbl=drawnLabels.find(l=>/^(当前模式 · )?智能随机$/.test(l.text));
+    const lbl=drawnLabels.find(l=>/^(当前(模式)? · )?智能随机$/.test(l.text));
     assert.ok(lbl,'mode pill renders 智能随机 at '+w+'x'+h);
     // 4 CJK chars at 12*s need ~48*s; ensure generous >=68*s width so it never truncates to 智能...
     assert.ok(lbl.w>=Math.round(68*s),'mode pill text width ('+lbl.w+') fits 4 CJK chars at '+w+'x'+h);

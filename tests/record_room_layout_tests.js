@@ -48,7 +48,8 @@ run('new desktop opens with content space, drawer is optional',()=>{
 });
 run('the standard DPI minimum is registered and stays within the monitor work area',()=>{
  const {c}=harness();c.window.DPI=120;c.ssState.display={work_width:1920,work_height:1080};
- c.ssApplyWindowMinimum();assert.equal(c.window.MinWidth,1150);assert.equal(c.window.MinHeight,750);
+ c.ssApplyWindowMinimum();assert.equal(c.window.MinWidth,720);assert.equal(c.window.MinHeight,540);
+ c.window.DPI=192;c.ssApplyWindowMinimum();assert.equal(c.window.MinWidth,1152);assert.equal(c.window.MinHeight,864);
  c.ssState.display.work_height=720;c.ssApplyWindowMinimum();assert.equal(c.window.MinHeight,720);
 });
 run('programmatic resize below the panel minimum requests one corrected window size',()=>{
@@ -56,7 +57,7 @@ run('programmatic resize below the panel minimum requests one corrected window s
  Object.assign(c.window,{Width:700,Height:450,SetTimeout(fn){jobs.push(fn);return jobs.length;}});
  c.UIWizard={WindowState:0,SetWindowSize:(...args)=>requests.push(args)};
  c.ssClampWindowSize(700,450);c.ssClampWindowSize(700,450);assert.equal(jobs.length,1);
- jobs.shift()();assert.deepEqual(requests,[[920,600]]);
+ jobs.shift()();assert.deepEqual(requests,[[720,540]]);
  c.ssClampWindowSize(700,450);c.window.Width=1180;c.window.Height=780;jobs.shift()();assert.equal(requests.length,1);
 });
 run('drawer choice persists without altering playback or queue',()=>{
@@ -275,7 +276,7 @@ run('large list pages give cover, controls, playing row and album their own spac
   c[draw](gr,frame);
   const play=view==='songs'?c.HB_SONGS_PLAY:c.HB_PLAYLIST_PLAY;
   const row=c.HB_TR[0],title=labels.find(l=>l.text===track.title),album=labels.find(l=>l.text===track.album);
-  assert.ok(cover.size>=220&&cover.size<=frame.h*.36);
+  assert.ok(cover.size>=146&&cover.size<=frame.h*.23);
   assert.ok(cover.x+cover.size<play.x0&&play.y1<=cover.y+cover.size);
   assert.ok(album&&album.x>title.x+title.w&&album.x+album.w<row.more.x0);
   assert.deepEqual(backgrounds,[null,null]);

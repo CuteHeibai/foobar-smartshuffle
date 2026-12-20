@@ -35,7 +35,7 @@ function ssFsWakeControls(){
   if(!ssFsIdleTimer&&fsMode&&(fsView==='lyrics'||fsView==='default')&&typeof window!=='undefined'&&window.SetTimeout)
     ssFsIdleTimer=window.SetTimeout(ssFsIdleCheck,3200);
 }
-var ssFsTransFrom=null,ssFsTransT=1;
+var ssFsTransFrom=null,ssFsTransT=1,ssFsFullPaintUntil=0;
 function ssStopFsTransition(){
   if(typeof ssAnimCancel==='function')ssAnimCancel('fs:enter');
   ssFsTransFrom=null;ssFsTransT=1;
@@ -57,6 +57,9 @@ function enterFullscreen(){
   ssAbortResize();
   ssStopFsTransition();
   if(typeof ssHideLyrics==='function')ssHideLyrics();
+  if(typeof ssStopFooterMarquee==='function')ssStopFooterMarquee();
+  if(typeof ssDropTransition==='function')ssDropTransition();
+  ssFsFullPaintUntil=Date.now()+360;
   fsMode=true;
   if(!ssFsViewChosen&&fsView==='default'&&typeof NP!=='undefined'&&NP)fsView='lyrics';
   ssFsWakeControls();
@@ -113,7 +116,9 @@ function setFsView(v){
   applyKeyMode();repaintAll();
 }
 function doFsAct(act,album){
-  if(act==='browse'){view='songs';songsScroll=songsScrollT=0;exitFullscreen();}
+  if(act==='retry-lyrics'){
+    if(typeof ssLyricsIssue!=='undefined'&&ssLyricsIssue&&ssCanReadLyricDocument()){lyricsFor=null;loadLyrics();repaintAll();}
+  }else if(act==='browse'){view='songs';songsScroll=songsScrollT=0;exitFullscreen();}
   else if(act==='featured'&&album)ssPlayCollection('play_album',[album]);
   else if(act==='fs-default')setFsView('default');
   else if(act==='fs-lyrics')setFsView('lyrics');
@@ -279,7 +284,7 @@ function fsMiniNP(gr){   // small cover + title + artist, top-left (lyrics/viz v
   var ink=NP?COL.fsInk:COL.text,secondary=NP?ssAlpha(COL.fsInk,215):COL.text2;
   var padX=Math.round(64*sc),s=Math.round(64*sc),src=npPlaylistSrc();
   if(src){
-    var lbl='正在播放歌单  ',srcFont=ssFsFont(FONT.fsSrc,sc),srcNameFont=ssFsFont(FONT.fsSrcName,sc),srcH=Math.round(20*sc),srcY=Math.round(20*sc);
+    var lbl='正在播放歌单  ',srcFont=ssFsFont(FONT.fsSrc,sc),srcNameFont=ssFsFont(FONT.fsSrcName,sc),srcH=Math.round(20*sc),srcY=Math.round(50*sc);
     tL(gr,lbl,srcFont,secondary,padX,srcY,W/2,srcH);
     var lw=ssMeasureText(gr,lbl,srcFont,srcH);
     tL(gr,src,srcNameFont,ink,padX+lw,srcY,Math.max(0,W/2-lw),srcH);
@@ -395,17 +400,35 @@ function drawFsLyrics(gr,bot){
   if(r)drawFsLyricsStage(gr,r);
 }
 function drawFsLyricsStage(gr,r){
+  // Partial lyric repaints reuse the rest of the fullscreen controls.
+  if(typeof HB_FS!=='undefined')for(var b=HB_FS.length-1;b>=0;b--)
+    if(HB_FS[b].act==='retry-lyrics')HB_FS.splice(b,1);
   if(!NP||ssLyricVisible)return;
   loadLyrics();
   if(noLyrics()){
-    tC(gr,typeof ssLyricWaiting==='function'&&ssLyricWaiting()?'正在查找歌词…':typeof ssState!=='undefined'&&ssState&&ssState.lyrics_policy==='hide'?'已隐藏本曲歌词':'未找到歌词',FONT.sect2,COL.fsInk,r.x,r.y,r.w,r.h);
+    var waiting=typeof ssLyricWaiting==='function'&&ssLyricWaiting();
+    var issue=typeof ssLyricsIssue!=='undefined'&&ssLyricsIssue;
+    var canRetry=issue&&ssCanReadLyricDocument();
+    var notice=typeof ssState!=='undefined'&&ssState&&ssState.lyrics_policy==='hide'?'已隐藏本曲歌词':'未找到歌词';
+    if(waiting)notice='正在查找歌词…';
+    else if(issue)notice=issue+(canRetry?' · 点击重新读取':' · 后台仍在查找');
+    tC(gr,notice,FONT.sect2,COL.fsInk,r.x,r.y,r.w,r.h);
+    if(canRetry){
+      var half=Math.min(r.w/2,190);
+      HB_FS.push({act:'retry-lyrics',x0:r.x+r.w/2-half,x1:r.x+r.w/2+half,y0:r.y+r.h/2-24,y1:r.y+r.h/2+24});
+    }
     return;
   }
   var s=ssFsScale(W,H),font=ssFsFont(FONT.fsLyric,s);
   if(lyrics.synced){
     var wide=!!ssFsSplitGeometry(W,H,ssFsStageBottom(W,H));
-    drawRollingLyrics(gr,r.x,r.y,r.w,r.y+r.h,wide?ssFsFont(FONT.fsCurrent,s):font,COL.fsInk,wide?'l':'c',COL.fsInk,
-      wide?ssFsFont(FONT.fsLyric,s*.91):null,wide?ssFsFont(FONT.fsCurrent,s*.84):null);
+    // Size the largest line for this lyric viewport, independently of transport scaling.
+    var active=wide?ssFsFont(FONT.fsCurrent,s):font;
+    var lineHeight=(typeof gr.CalcTextHeight==='function'?gr.CalcTextHeight('Ag',active):active.Height||active.Size*1.3||1)+4;
+    var fit=Math.min(1,Math.max(.72,r.h/(9.6*lineHeight)));
+    active=ssFsFont(active,fit);
+    drawRollingLyrics(gr,r.x,r.y,r.w,r.y+r.h,active,COL.fsInk,wide?'l':'c',COL.fsInk,
+      ssFsFont(active,.68),ssFsFont(active,.83));
   }
   else drawStaticLyrics(gr,r.x,r.w,r.y+Math.round(15*s),r.y+r.h,font,0.4,COL.fsInk);
 }

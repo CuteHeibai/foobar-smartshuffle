@@ -152,7 +152,7 @@ test('default geometry follows forty percent unless the desktop minimum takes pr
   for(const [width,height] of [[1280,680],[1920,1040],[2560,1400],[3840,2080],[5120,1400],[1080,1880]]){
     c.ssState={display:{work_width:width,work_height:height}};
     const size=c.ssDefaultWindowSize();
-    const minimum=c.ssWindowMinimum();
+    const minimum=c.ssDesktopWindowMinimum(true);
     assert.ok(size.width>=minimum.width&&size.height>=minimum.height);
     assert.ok(size.width<=width&&size.height<=height);
     if(size.width>minimum.width&&size.height>minimum.height){
@@ -713,7 +713,10 @@ test('playing number cell repaints alone and yields to hover or a suspended host
  }
  c.window.IsVisible=true;c.UIWizard.WindowState=0;
  c.mx=100;c.my=35;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,3); // clipped, no play button
- row.y0=row.rowY;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,0);
+ row.y0=row.rowY;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,3);
+ // A number-cell-only repaint would erase part of the row hover tint.
+ c.ssSyncMeterTimer();assert.equal(c.ssMeterTimer,0,'suspend partial updates on hovered title');
+ c.mx=44;bars.length=0;c.ssDrawMeter(g);assert.equal(bars.length,0);
  const icons=[];c.drawIcon=(_,icon)=>icons.push(icon);
  c.HB_TR=[{x0:0,x1:400,y0:0,y1:60,rowY:0,rowH:60,pgx0:8,pgx1:46,playOnHover:true,playVisible:false,
    more:{x0:300,x1:324,y0:18,y1:42},favoriteAction:{x0:350,x1:378,y0:16,y1:44,active:false}}];
