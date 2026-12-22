@@ -94,6 +94,13 @@ def main():
             panel("open", pl=src)
             time.sleep(.4)
             assert panel("select", items=[3, 1])["selection"] == [1, 3]
+            copied = panel("track-menu", item=1, cut=False)
+            assert copied["clipboard"] == 2 and not copied["cut"], copied
+            cut = panel("track-menu", item=3, cut=True)
+            assert cut["clipboard"] == 2 and cut["cut"], cut
+            assert not panel("key", keycode=27)["clipboard"]
+            assert not settled([a,b,c,d,b], [x], src)["transfers"]
+            print("PASS copy and cut are ready on right click before the plugin menu reply", flush=True)
             panel("lift", item=1)
             time.sleep(.3)
             panel("drop", pl=dst, shift=False)

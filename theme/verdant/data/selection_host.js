@@ -78,7 +78,7 @@ function ssOpenQueueMenu(row,x,y){
   var removable=row.scope==='priority'||row.scope==='remaining',extra=[];
   if(removable)extra.push({label:'从待播队列移除',run:function(){if(ssRemoveQueueRow(row))repaintQueue();}});
   if(row.track_id)extra.push({label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(row.track_id);else ssSend('play_similar',{track_id:row.track_id});}});
-  if(row.track_id)ssOpenNativeMenu('context',{track_id:row.track_id},x,y,extra,removable);
+  if(row.track_id)ssOpenNativeMenu('context',{track_id:row.track_id},x,y,extra);
   else if(removable)ssShowPopup(extra,x,y,'',false,'context');
   ssSetContextTargets([row]);
 }
@@ -133,7 +133,7 @@ function ssPlaylistDrop(p){
 function ssDrawPlaylistDrop(gr,drop){
   var a=drop.highlight,b=drop.badge,rad=Math.min(8,Math.floor(a.h/2)),color=drop.reason?COL.text2:COL.green;
   if(a.h>3){
-    ssFillContinuousRect(gr,a.x+3,a.y+1,a.w-6,a.h-2,rad,rad,drop.reason?COL.hover:ssAccent(32));
+    ssFillContinuousRect(gr,a.x+3,a.y+1,a.w-6,a.h-2,rad,rad,drop.reason?COL.rowHover:ssAccent(32));
     ssStrokeContinuousRect(gr,a.x+3.5,a.y+1.5,a.w-7,a.h-3,rad,rad,1,color);
   }
   ssFillContinuousRect(gr,b.x,b.y,b.w,b.h,8,8,COL.elev);
@@ -152,7 +152,7 @@ function ssSelectionUp(x,y){
   if(drop){
     var args=ssSelectedTrackArgs(action.indices);
     if(args.missingIdentity)ssShowToast('歌曲标识不完整，请重新选择');
-    else if(drop.reason)ssShowToast(drop.reason);
+    else if(drop.reason)ssTransferToast(drop.reason);
     else if(!args.playlist_guid||action.key!=='pl:'+args.playlist_guid)ssShowToast('原歌单已变化，请重新选择');
     else ssTransferTracks(args,drop.info,drop.move,null);
     ssSelectionRepaint();return true;
@@ -186,7 +186,13 @@ function ssCommitSelectionOrder(owner,action){
 function ssCancelSelectionGesture(){if(ssSelectLeftDown)ssSuppressSelectionUp=true;ssSelectLeftDown=false;if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;ssDropDragOverlay();if(ssSelectOwner)ssSelectOwner.cancel();ssSelectOwner=null;if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;ssSelectionRepaint();}
 function ssSelectionMove(x,y,mask){
   if(!ssSelectOwner)return false;var held=typeof mask==='number'?!!(mask&1):ssSelectLeftDown;
-  if(!held){ssCancelSelectionGesture();return false;}ssSelectOwner.move(x,y);ssSelectionRepaint();return true;
+  if(!held){ssCancelSelectionGesture();return false;}
+  ssSelectOwner.move(x,y);
+  if(ssSelectOwner===ssMainSelect&&view==='playlist'&&typeof ssClearTransferNotice==='function'&&ssTransferNotice){
+    var p=ssSelectOwner.preview();
+    if(p&&(p.mode==='transfer'||p.mode==='reorder'))ssClearTransferNotice();
+  }
+  ssSelectionRepaint();return true;
 }
 function ssSelectionScroll(){
   if(ssSelectOwner&&(mx<0||my<0)&&typeof utils.IsKeyPressed==='function'&&!utils.IsKeyPressed(1)){ssCancelSelectionGesture();return;}
@@ -374,19 +380,22 @@ function ssDrawSelection(gr){
   if(p.indicator&&!shiftedGap){var q=p.indicator;gr.DrawLine(q.x0,q.y,q.x1,q.y,2,COL.green);}
   if(lifting)ssDrawDragOverlay(gr,p);
 }
-function ssSelectionPayload(row){
+function ssSelectionPayload(row,menuHandles){
   ssMainSelectionContext();var index=ssMainRowIndex(row);
   if(!ssMainSelect.isSelected(index)){ssMainSelect.start({index:index,x:row.x0+1,y:row.y0+1});ssMainSelect.end(row.x0+1,row.y0+1);}
-  return ssSelectedTrackArgs(ssMainSelect.selectedIndices());
+  return ssSelectedTrackArgs(ssMainSelect.selectedIndices(),menuHandles);
 }
-function ssSelectedTrackArgs(indices){
+function ssSelectedTrackArgs(indices,menuHandles){
   var selected=indices.map(function(i){return ssMainRows[i];});
   // A display path may refer to an archive or a different subsong. Fail the
   // whole transfer before putting any of the selected occurrences on the wire.
   if(selected.some(function(r){
     return !r||r.pl!==undefined&&(!r.h||!r.h.RawPath||!Number.isInteger(r.h.SubSong)||r.h.SubSong<0);
   }))return {tracks:[],missingIdentity:true};
-  var args={tracks:selected.map(function(r){return r.track_id||ssTrackID(r.h);})};
+  var args={tracks:selected.map(function(r){
+    if(menuHandles&&r.h)menuHandles.push(r.h);
+    return r.track_id||ssTrackID(r.h);
+  })};
   if(selected.length&&selected[0].pl!==undefined){
     var info=ssPlaylistInfo(selected[0].pl);
     if(info&&ssSelectionContextKey==='pl:'+info.guid){args.playlist_guid=info.guid;args.items=selected.map(function(r){return r.item;});}
@@ -410,7 +419,7 @@ function ssTrackPersonalFlag(id,field){
   return typeof ssPersonalFlag==='function'?!!ssPersonalFlag(id)[field]:false;
 }
 function ssBatchTrackMenu(row,x,y){
-  var args=ssSelectionPayload(row),lists=ssState&&ssState.playlists||[],copy=[],move=[],info=row.pl!==undefined&&ssPlaylistInfo(row.pl),canMove=!!info&&ssTransferWritable(info);
+  var menuHandles=[],args=ssSelectionPayload(row,menuHandles),lists=ssState&&ssState.playlists||[],copy=[],move=[],info=row.pl!==undefined&&ssPlaylistInfo(row.pl),canMove=!!info&&ssTransferWritable(info);
   if(args.missingIdentity){ssShowToast('歌曲标识不完整，请重新选择');return true;}
   function transfer(target,moving,create){var fields={};for(var k in args)fields[k]=args[k];fields.move=moving;fields.new_playlist=!!create;if(target)fields.target_guid=target;ssSend('tracks_transfer',fields);}
   copy.push({label:'新建歌单',run:function(){transfer('',false,true);}});move.push({label:'新建歌单',run:function(){transfer('',true,true);}});
@@ -440,7 +449,7 @@ function ssBatchTrackMenu(row,x,y){
       ?{label:'从稍后听移除',run:function(){ssPersonalSet('later',args.tracks,false);}}
       :{label:'添加到稍后听',run:function(){ssPersonalSet('later',args.tracks,true);}});
   }
-  ssOpenNativeMenu('context',args,x,y,extra);
+  ssOpenNativeMenu('context',args,x,y,extra,menuHandles);
   ssSetContextTargets(HB_TR.filter(function(target){return ssMainSelect.isSelected(ssMainRowIndex(target));}));
   repaintAll();return true;
 }

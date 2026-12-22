@@ -1103,9 +1103,11 @@ public:
         if(!stat_file(reqPath,sz,mt)){lastRequestSize=~uint64_t(0);lastRequestMtime=~uint64_t(0);return;}
         if(sz==lastRequestSize&&mt==lastRequestMtime)return;
         try{
-            auto req=readjson(reqPath);
+            // A sharing violation must not mark an unread request as consumed.
+            auto req=readjson(reqPath,true);
+            if(!req.is_object()||!req.contains("id")||!req["id"].is_string())return;
             lastRequestSize=sz;lastRequestMtime=mt;
-            if(req.is_object()&&req.contains("id")&&req["id"].is_string())dispatch_theme(req);
+            dispatch_theme(req);
         }catch(...){/* A concurrent request write is retried on the next tick. */}
     }
     void pump_clients(Clock::time_point now){
@@ -3415,7 +3417,8 @@ public:
         if(id==lastRequest){
             // A repeated read can recover an interrupted state.json publication.
             const auto op=req.value("op",std::string{});
-            if(op=="state"||op=="lyrics_document"){lastStatePayload.clear();changed=true;}
+            // Reuse the original menu tree and command token, never invoke SDK actions twice.
+            if(op=="state"||op=="lyrics_document"||op=="menu_open"){lastStatePayload.clear();changed=true;}
             return;
         }
         lastRequest=id;

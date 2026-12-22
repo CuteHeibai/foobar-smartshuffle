@@ -53,6 +53,24 @@ function setup() {
 
 const raw = sub=>'file://音乐/album.cue|'+sub;
 const checks = {
+  'blocked drag leaves the playlist name visible in both themes'(){
+    for(const palette of [{hover:0xffebecf0,rowHover:0x0a101113},{hover:0xff28282a,rowHover:0x0effffff}]){
+      const {c,lift}=setup(),fills=[];
+      Object.assign(c,{COL:palette,FONT:{},ssFillContinuousRect(...a){fills.push(a.at(-1));},ssStrokeContinuousRect(){},tC(){}});
+      lift(0,2);const drop=c.ssPlaylistDrop(c.ssMainSelect.preview());assert.ok(drop.reason);
+      c.ssDrawPlaylistDrop({},drop);
+      assert.ok((fills[0]>>>24)<64,'the blocked border must not paint over the destination');
+    }
+  },
+  'a new drag clears only feedback for the preceding playlist action'(){
+    for(const other of [false,true]){
+      const {c,key,click,lift}=setup();
+      c.ssShowToast=text=>c.ssToast={text};c.ssToastTick=()=>c.ssToast=null;
+      click(0);key('C');assert.match(c.ssToast.text,/已复制/);
+      if(other)c.ssShowToast('已加入待播队列');
+      lift(0,1);assert.deepEqual(c.ssToast,other?{text:'已加入待播队列'}:null);
+    }
+  },
   'an incomplete identity cancels the entire selection, never sends a display path'(){
     const {c,click,lift,drop,key,sent,notes}=setup();
     delete c.getItems(0)[3].RawPath;

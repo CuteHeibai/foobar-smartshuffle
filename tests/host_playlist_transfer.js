@@ -90,6 +90,16 @@ function transferFixtureKey(k){
     }else if(j.op==='key'){
       if([27,65,67,86,88].indexOf(j.keycode)<0)throw Error('unsupported key');
       key(j.keycode);
+    }else if(j.op==='track-menu'){
+      paint();
+      var a=point(HB_TR.find(function(r){return r.item===j.item;}));
+      on_mouse_rbtn_up(a[0],a[1]);
+      var action=ssPopup.levels[0].items.find(function(r){return (j.cut?/^剪切歌曲/:/^复制歌曲/).test(r.label);});
+      if(!action||action.disabled)throw Error('clipboard action must not wait for plugin commands');
+      paint(j.cut?'cut-menu':'copy-menu');
+      ssPopupChoose(action);
+      if(ssPopup||ssFlight&&ssFlight.op==='menu_open'||ssOut.some(function(q){return q.op==='menu_open';}))
+        throw Error('closed track menu still owns the bridge');
     }else if(j.op==='paste-menu'){
       paint();
       var p=j.blank?[R.main.x+40,R.main.y+R.main.h-30]:point(HB_PL.find(function(r){return r.i===j.pl;}));
@@ -97,7 +107,10 @@ function transferFixtureKey(k){
       on_mouse_rbtn_up(p[0],p[1]);
       var entry=ssPopup.levels[0].items.find(function(r){return /^粘贴/.test(r.label);});
       if(!entry||!!entry.disabled!==!!j.blocked)throw Error('unexpected paste availability');
-      if(j.blank)paint('empty');
+      if(j.blank){
+        if(ssToast&&ssToast.kind==='error'&&/目标歌单/.test(ssToast.text))throw Error('old transfer error covers retry');
+        paint('empty');
+      }
       if(j.blocked)ssClosePopup();else ssPopupChoose(entry);
     }else if(j.op!=='state')throw Error('unknown test action');
     return {active:plman.ActivePlaylist,source:ssState&&ssState.source,clipboard:ssTrackClipboard&&ssTrackClipboard.args.tracks.length,

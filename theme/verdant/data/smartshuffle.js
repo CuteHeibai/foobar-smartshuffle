@@ -1,5 +1,5 @@
 ﻿/* Native smartshuffle JSON bridge. MIT; Verdant adaptation.
-   One unacknowledged request owns request.json. Coalesce ONLY unsent previews. */
+   One request owns request.json. Never retry or displace a submitted action. */
 var SS_ROOT=fb.ProfilePath+'smartshuffle\\', ssState=null, ssFlight=null, ssOut=[], ssSerial=0;
 var ssSession=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2), ssPollTimer=null;
 var ssModal=false, ssDraft={x:0,y:0}, ssDraftTimer=null, ssDragging=false, ssSeenOpen=0, ssSeenHotkeySeq=0;
@@ -102,22 +102,52 @@ function ssSend(op,args,onReply){
   if(op==='preview') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
   if(op==='play_pause') ssOut=ssOut.filter(function(q){return q.op!=='play_pause';});
   if(op==='lyrics_panel') ssOut=ssOut.filter(function(q){return q.op!=='lyrics_panel';});
-  if(op==='menu_open') ssOut=ssOut.filter(function(q){return q.op!=='menu_open';});
+  if(op==='menu_open'){
+    if(ssMenuRead)ssCancelMenuRead(ssMenuRead.request.id);
+    ssMenuRead={request:r,started:Date.now(),writeFailed:false};
+  }
   if(op==='cancel') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
   if(r.theme_accessibility)ssOut=ssOut.filter(function(q){return !q.theme_accessibility;});
   if(onReply)r.onReply=onReply;
   ssOut.push(r); ssPump(); return r.id;
 }
 var ssBridgeTimeout='组件尚未回应，正在等待当前请求完成。';
+// Only the open popup owns a menu read. Its deadline includes queue time and the retry.
+var ssMenuRead=null;
+function ssCancelMenuRead(id){
+  if(!ssMenuRead||ssMenuRead.request.id!==id)return;
+  var request=ssMenuRead.request;
+  ssMenuRead=null;
+  if(ssFlight===request)ssFlight=null;
+  else ssOut=ssOut.filter(function(q){return q!==request;});
+}
+function ssTickMenuRead(){
+  if(!ssMenuRead)return;
+  var read=ssMenuRead,r=read.request,now=Date.now(),sent=ssFlight===r;
+  if(now-read.started>=4000||(read.writeFailed&&r.retried)){
+    ssCancelMenuRead(r.id);
+    var reason=!sent?'正在等待上一项操作':read.writeFailed?'菜单请求写入失败':'菜单读取超时';
+    if(typeof ssMenuFailed==='function')ssMenuFailed(r.id,reason);
+  }else if(sent&&!r.retried&&now-r.sentAt>=(read.writeFailed?200:1200)){
+    // Same ID lets the component republish its existing SDK tree and command token.
+    r.retried=true;read.writeFailed=false;ssFlight=null;ssOut.unshift(r);ssPump();
+  }
+}
 function ssPump(){
   if(ssFlight||!ssOut.length) return;
+  // A prior operation can acknowledge after the popup deadline, before the next timer tick.
+  if(ssMenuRead&&ssOut[0]===ssMenuRead.request)ssTickMenuRead();
+  if(!ssOut.length)return;
   ssFlight=ssOut.shift(); ssFlight.sentAt=Date.now();
   if(ssFlight.op==='mini_player'&&ssFlight.enabled&&typeof ssApplyWindowMinimum==='function')ssApplyWindowMinimum();
   try{
     var wire={}; for(var k in ssFlight) if(k!=='sentAt'&&k!=='onReply'&&k!=='retried') wire[k]=ssFlight[k];
     if(utils.WriteTextFile(SS_ROOT+'request.json',JSON.stringify(wire),false)===false) throw Error('无法写入请求文件');
     ssError='';
-  }catch(e){ ssError='请求未发送：'+e.message+'。请检查 smartshuffle 目录和组件。'; ssOut.unshift(ssFlight); ssFlight=null; }
+  }catch(e){
+    if(ssMenuRead&&ssFlight===ssMenuRead.request){ssMenuRead.writeFailed=true;return;}
+    ssError='请求未发送：'+e.message+'。请检查 smartshuffle 目录和组件。'; ssOut.unshift(ssFlight); ssFlight=null;
+  }
 }
 function ssAcceptState(s){
   if(!s||s.version!==1) return;
@@ -138,6 +168,11 @@ function ssAcceptState(s){
     if(ssError===ssBridgeTimeout)ssError='';
     if(typeof ssToast!=='undefined'&&ssToast&&ssToast.text===ssBridgeTimeout&&typeof ssToastTick==='function')ssToastTick();
     ssFlight=null;
+    if(done.op==='menu_open'){
+      ssMenuRead=null;
+      // Deliver the menu before unrelated view callbacks can interrupt this snapshot.
+      if(typeof ssAcceptMenu==='function')ssAcceptMenu(done,s);
+    }
   }
   var previous=ssState&&ssState.pid===s.pid?ssState:{};
   ['dsp','mini_player','backup','shortcuts','global_hotkeys'].forEach(function(k){
@@ -181,7 +216,6 @@ function ssAcceptState(s){
   if(typeof ssAcceptTrackEdit==='function')ssAcceptTrackEdit(done,s);
   if(s.response&&s.response.error&&!s.response.message)s.response.message=s.response.error;
   if(done&&done.op==='recycle_apply'&&s.response.ok&&typeof ssSettingsTab!=='undefined'&&view==='settings'&&ssSettingsTab==='duplicates')ssScanDuplicates();
-  if(typeof ssAcceptMenu==='function')ssAcceptMenu(done,s);
   if(typeof ssAcceptFiles==='function')ssAcceptFiles(done,s);
   if(typeof ssAcceptPersonal==='function')ssAcceptPersonal(done,s);
   if(typeof ssAcceptSmartCollections==='function')ssAcceptSmartCollections(done,s);
@@ -201,10 +235,11 @@ function ssAcceptState(s){
     // A ball moved while the open request was in flight always wins.
     if(!ssDraftTimer&&!ssOut.some(function(q){return q.op==='preview';})) ssDraft=ssPoint((s.preview&&s.preview.point)||s.point);
   }
-  if(done&&done.op!=='listening_stats'&&done.op!=='smart_collections'&&s.response&&s.response.ok===false){
+  if(done&&done.op!=='menu_open'&&done.op!=='listening_stats'&&done.op!=='smart_collections'&&s.response&&s.response.ok===false){
     ssMessage=s.response.code==='stale_preview'?'歌单已变化，预览已更新；请核对后再次应用。':('操作失败：'+(s.response.message||s.response.code||'请重试'));
     if(!ssModal)ssError=ssMessage;
-    if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
+    if(done.op==='tracks_transfer'&&typeof ssTransferToast==='function')ssTransferToast(ssMessage,'error');
+    else if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
   }else if(done){ ssMessage=''; }
   if(done&&s.response&&s.response.ok===true&&typeof ssFlashFooter==='function'){
     if(done.op==='apply')ssFlashFooter('已应用随机偏好');
@@ -298,6 +333,7 @@ function ssPoll(){
     raw=raw.replace(/^\uFEFF/,'');
     if(raw!==ssLastJSON){ var s=JSON.parse(raw); if(s&&s.version===1){ ssLastJSON=raw; ssAcceptState(s); } }
   }catch(e){ /* Atomic replacement/first startup: retain the last complete state. */ }
+  ssTickMenuRead();
   var choosingFile=ssFlight&&ssFlight.browse&&
     (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover'||ssFlight.op==='autoplaylist_folder');
   var nativePending=ssFlight&&ssFlight.id&&ssState&&ssState.pending_request_id===ssFlight.id;
@@ -323,14 +359,14 @@ function ssPoll(){
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.31',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.32',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});
   },100);
   ssPollTimer=window.SetInterval(ssPoll,50);
 }
-function ssStop(){ if(typeof ssReaderTimer!=='undefined'&&ssReaderTimer)window.ClearTimeout(ssReaderTimer); if(ssPollTimer) window.ClearInterval(ssPollTimer); if(ssDraftTimer) window.ClearTimeout(ssDraftTimer); }
+function ssStop(){ if(typeof ssStopMenuPoll==='function')ssStopMenuPoll(); if(typeof ssReaderTimer!=='undefined'&&ssReaderTimer)window.ClearTimeout(ssReaderTimer); if(ssPollTimer) window.ClearInterval(ssPollTimer); if(ssDraftTimer) window.ClearTimeout(ssDraftTimer); }
 function ssShow(local){
   if(typeof ssDropModalImage==='function')ssDropModalImage();
   if(typeof ssDropTransition==='function')ssDropTransition();

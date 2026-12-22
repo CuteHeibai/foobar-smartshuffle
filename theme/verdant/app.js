@@ -508,7 +508,13 @@ function on_mouse_lbtn_down(x,y){
   ssPlaylistPlayDown=ssTrackPlayDown=ssRowMoreDown=null;
   ssPlaylistPickDown=null;
   ssLyricPlayDown=false;
-  if(ssPopup)return;
+  if(ssPopup){
+    if(ssPopup.request&&!ssPopup.token){
+      var menuDown=ssPopupHit(x,y);
+      ssPopup.loadingPress=menuDown&&menuDown.item||null;
+    }
+    return;
+  }
   if(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)return;
   if(view==='settings'&&typeof ssSettingsMouseDown==='function'&&ssSettingsMouseDown(x,y))return;
   if(ssPointerDown(x,y)) return;

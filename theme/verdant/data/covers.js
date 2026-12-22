@@ -77,11 +77,14 @@ function ssQueueMedia(handles,retry,first){
 function ssStartMediaTimer(){
   if(!ssCoverTimer)ssCoverTimer=window.SetInterval(ssCoverStep,150);
 }
-function ssResolveMediaTracks(ids){
+function ssResolveMediaTracks(ids,menuHandles){
   var wanted=new Set(ids.filter(function(id){return /^file:\/\//i.test(id);})),selected=fb.CreateHandleList();
   function add(handle){
     if(handle&&wanted.delete(ssTrackID(handle)))selected.Add(handle);
   }
+  // A cold catalog walks the entire library and every playlist. Reuse matching SDK
+  // handles from the clicked rows first, keeping them out of the JSON request.
+  if(menuHandles)for(var h of menuHandles)if(h&&h.RawPath)add(h);
   for(var id of wanted)add(ssCatalogHandle(id));
   if(wanted.size)add(fb.GetNowPlaying());
   if(wanted.size){

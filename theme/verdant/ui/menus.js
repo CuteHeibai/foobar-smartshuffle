@@ -36,6 +36,7 @@ function ssMenuLeave(){
   // Menus close by click or Escape, never by pointer travel.
 }
 function ssShowPopup(items,x,y,token,nativeMenu,kind,anchor,below){
+  ssRetirePopupRead();SS_MENU_HB=[];
   ssMenuKeepOpen();if(typeof ssDropTransition==='function')ssDropTransition();ssPopupDirtyRect=null;
   if(typeof ssDropPopupImage==='function')ssDropPopupImage();
   var now=Date.now();
@@ -44,8 +45,12 @@ function ssShowPopup(items,x,y,token,nativeMenu,kind,anchor,below){
   applyKeyMode();repaintAll();
 }
 function ssStopMenuPoll(){if(ssMenuPollTimer)window.ClearInterval(ssMenuPollTimer);ssMenuPollTimer=0;}
+function ssRetirePopupRead(){
+  ssStopMenuPoll();
+  if(ssPopup&&ssPopup.request&&typeof ssCancelMenuRead==='function')ssCancelMenuRead(ssPopup.request);
+}
 function ssClosePopup(){
-  ssMenuKeepOpen();ssStopMenuPoll();ssPopupDirtyRect=null;
+  ssMenuKeepOpen();ssRetirePopupRead();ssPopupDirtyRect=null;
   ssPopup=null;SS_MENU_HB=[];
   ssPopupRestore=!fsMode&&!!ssSceneImage;
   if(typeof ssDropPopupImage==='function')ssDropPopupImage();
@@ -64,17 +69,50 @@ function ssDrawContextTargets(gr){
     if(h>8)gr.FillSolidRect(row.x0+2,row.y0+4,2,h-8,COL.green);
   }
 }
-function ssOpenNativeMenu(kind,args,x,y,extra,showExtra){
+function ssMenuWithStatus(context,extra,status){
+  var items=extra.slice();
+  if(context){
+    // Reserve the SDK play row so the local actions keep their place on arrival.
+    if(items.length&&items[items.length-1].separator)items.pop();
+    items.splice(items.length&&items[0].heading?1:0,0,status);
+  }else items.push(status);
+  return items;
+}
+function ssReplaceMenuItems(items){
+  var level=ssPopup.levels[0],selected=level.items[level.selected];
+  level.selected=selected?items.indexOf(selected):-1;
+  if(level.selected<0)ssPopup.levels.length=1;
+  level.items=items;level.hover=level.prevHover=-1;level.offsets=null;
+  SS_MENU_HB=[];ssPopupDirtyRect=null;
+  repaintAll();
+}
+function ssMenuFailed(id,reason){
+  if(!ssPopup||ssPopup.request!==id)return;
+  ssStopMenuPoll();
+  ssPopup.token='';ssPopup.request='';
+  var retry={label:reason+' · 重试',run:ssPopup.retryMenu};
+  ssReplaceMenuItems(ssMenuWithStatus(ssPopup.context,ssPopup.extra||[],retry));
+}
+function ssOpenNativeMenu(kind,args,x,y,extra,menuHandles){
+  var local=extra||[];
   if(kind==='main'&&args.root==='view'&&typeof ssAppearanceMenuItems==='function')
-    extra=[{label:'外观',children:ssAppearanceMenuItems()},{separator:true}].concat(extra||[]);
-  var pending=[{label:'正在读取菜单…',disabled:true}];
-  ssShowPopup(showExtra?extra.concat([{separator:true}],pending):pending,x,y,'',true,kind);
+    local=[{label:'外观',children:ssAppearanceMenuItems()},{separator:true}].concat(local);
+  ssShowPopup(ssMenuWithStatus(kind==='context',local,{label:'正在读取菜单…',disabled:true}),x,y,'',true,kind);
   ssPopup.root=kind==='main'?args.root:'';
-  ssPopup.extra=extra||[];
-  ssPopup.showExtra=!!showExtra;
+  ssPopup.extra=local;ssPopup.menuHandles=menuHandles;
+  var popup=ssPopup;
+  ssPopup.retryMenu=function(){
+    ssOpenNativeMenu(kind,args,x,y,extra,menuHandles);
+    ssPopup.targets=popup.targets;
+  };
   var fields={kind:kind,keep_lyrics:true};for(var k in args)fields[k]=args[k];
   ssPopup.request=ssSend('menu_open',fields);
-  if(!ssMenuPollTimer)ssMenuPollTimer=window.SetInterval(ssPoll,16);
+  // Fast polling is useful only for the first frames. The regular bridge timer continues.
+  ssMenuPollTimer=window.SetInterval(function(){
+    if(ssPopup!==popup||!popup.request||popup.token)return;
+    if(Date.now()-popup.openedAt>=250)ssStopMenuPoll();
+    ssPoll();
+  },16);
 }
 function ssRewriteMainMenuItems(items,root){
   if(!Array.isArray(items)||typeof ssOpenSettings!=='function')return items;
@@ -99,22 +137,23 @@ function ssAcceptMenu(done,state){
   ssStopMenuPoll();
   // Older components hide the lyrics child while resolving SDK menus.
   ssNativeLyricKey='';
-  var result=state.response&&state.response.menu;
-  ssPopup.token=result?result.token:'';
+  var response=state.response||{},result=response.menu;
+  if(response.ok===false||!result||!result.token||!Array.isArray(result.items)){
+    ssMenuFailed(done.id,response.message||response.error||'菜单不可用');return;
+  }
+  ssPopup.token=result.token;
   var extras=ssPopup.extra||[],details=[];
   var handles=null;
-  if(result&&ssPopup.context&&typeof ssResolveMediaTracks==='function'){
+  if(ssPopup.context&&typeof ssResolveMediaTracks==='function'){
     var ids=done.tracks&&done.tracks.length?done.tracks:result.track_id?[result.track_id]:[];
     try{
-      handles=ssResolveMediaTracks(ids);
+      handles=ssResolveMediaTracks(ids,ssPopup.menuHandles);
       if(handles.Count)details.push({label:'补齐封面和歌手资料',run:function(){ssRefreshMedia(handles);}});
     }catch(e){console.log('Smart Shuffle metadata menu: '+String(e));}
   }
-  if(result&&ssPopup.context&&result.track_id)details.push({label:'删除本地文件…',danger:true,run:function(){ssRecyclePrepare(result.track_id);}});
-  var failure=[{label:(state.response&&state.response.message)||'菜单不可用',disabled:true}];
-  var items=result?(ssPopup.context?ssTrackContextItems(result.items,extras,details):extras.concat(ssRewriteMainMenuItems(result.items,ssPopup.root))):
-    ssPopup.showExtra?extras.concat([{separator:true}],failure):failure;
-  if(result&&ssPopup.context&&handles&&handles.Count===1&&typeof ssOpenTrackInfo==='function'){
+  if(ssPopup.context&&result.track_id)details.push({label:'删除本地文件…',danger:true,run:function(){ssRecyclePrepare(result.track_id);}});
+  var items=ssPopup.context?ssTrackContextItems(result.items,extras,details):extras.concat(ssRewriteMainMenuItems(result.items,ssPopup.root));
+  if(ssPopup.context&&handles&&handles.Count===1&&typeof ssOpenTrackInfo==='function'){
     var singleHandle=handles[0],menuToken=ssPopup.token;
     for(var pi=0;pi<items.length;pi++){
       if(items[pi]&&!items[pi].children&&items[pi].command!==undefined&&ssMenuLabel(items[pi].label)==='属性'){
@@ -124,7 +163,7 @@ function ssAcceptMenu(done,state){
       }
     }
   }
-  ssPopup.levels=[{items:items,scroll:0,selected:-1}];
+  ssReplaceMenuItems(items);
 }
 function ssTrackContextItems(nativeItems,extra,details){
   var play=null,properties=null,items=extra.slice(0);
@@ -384,9 +423,13 @@ function ssPopupExpand(h){
   if(!opened)ssPopup.levels.push(ssPopupChild(level,h.item));repaintAll();
 }
 function ssPopupClick(x,y){if(!ssPopup)return false;
+  // The SDK tree may have arrived between pointer down and up. Never run a
+  // different command that has moved underneath the pressed row.
+  var pressed=ssPopup.loadingPress;ssPopup.loadingPress=undefined;
   var title=!fsMode&&ssPopup.root&&typeof HB_MENU!=='undefined'?hit(HB_MENU,x,y):null;
   if(title){if(title.root===ssPopup.root)ssClosePopup();else ssOpenNativeMenu('main',{root:title.root},title.mx,TBH);return true;}
   var h=ssPopupHit(x,y);
+  if(pressed!==undefined&&h&&h.item&&h.item!==pressed)return true;
   if(h){if(h.back){ssPopup.levels.pop();repaintAll();}else if(h.step)ssPopupScroll(h.depth,h.step);else if(h.item.children)ssPopupExpand(h);else ssPopupChoose(h.item);}
   else if(!ssPopup.context||!ssPopup.levels.slice(ssPopupFirstVisible()).some(function(level){return ssPopupContains(level.rect,x,y);}))ssClosePopup();
   return true;
@@ -443,7 +486,7 @@ function ssOpenNowPlayingMenu(x,y){
       ?{label:'从稍后听移除',run:function(){ssPersonalSet('later',[id],false);}}
       :{label:'添加到稍后听',run:function(){ssPersonalSet('later',[id],true);}});
   }
-  ssOpenNativeMenu('context',{track_id:id},x,y,extra,true);
+  ssOpenNativeMenu('context',{track_id:id},x,y,extra,typeof NP!=='undefined'&&NP?[NP]:[]);
   return true;
 }
 function ssShowPlaybackModes(x,y,anchor){
