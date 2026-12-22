@@ -201,13 +201,14 @@ function ssPlaybackModeIndicator(){
   if(order===0)return {icon:'sequence',title:'顺序播放',active:false};
   return {icon:'order',title:'播放模式',active:false};
 }
-var ssFooterNote='',ssFooterNoteTimer=0;
-function ssFlashFooter(text){
+var ssFooterNote='',ssFooterNoteTimer=0,ssFooterSelectionNotice=false;
+function ssFlashFooter(text,selection){
   if(ssFooterNoteTimer)window.ClearTimeout(ssFooterNoteTimer);
   ssFooterNote=text;
-  ssFooterNoteTimer=window.SetTimeout(function(){
-    ssFooterNoteTimer=0;ssFooterNote='';repaintBar();
-  },2200);
+  ssFooterSelectionNotice=!!selection;
+  ssFooterNoteTimer=text?window.SetTimeout(function(){
+    ssFooterNoteTimer=0;ssFooterNote='';ssFooterSelectionNotice=false;repaintBar();
+  },2200):0;
   repaintBar();
 }
 function ssDrawFooterTools(gr,by,height,s,tools,fullscreen){

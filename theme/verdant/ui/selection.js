@@ -3,7 +3,7 @@
 
    One controller owns one active list context. Use separate instances for main,
    sidebar, and queue (and different keys for different queue sections).
-   setContext({kind,key,items,rows,bounds,writable,multiple}) accepts unique stable
+   setContext({kind,key,items,rows,bounds,writable,transferable,multiple}) accepts unique stable
    occurrence IDs in DISPLAY order, not file IDs: repeated tracks need separate
    IDs. Rows contain {index,x0,y0,x1,y1}; only visible, clipped rows are needed.
    Update geometry each paint; changing kind/key clears selection. Replacing or
@@ -22,7 +22,9 @@
    Reorder indices and insertIndex are ORIGINAL DISPLAY positions/boundaries;
    targetIndex is the boundary AFTER removing indices. changed=false is a no-op.
    The caller translates display positions to host positions and applies edits.
-   Releasing a reorder outside bounds consumes it without requesting an edit. */
+   Releasing a reorder outside bounds consumes it without requesting an edit.
+   A transferable list can lift even with an order lock. The caller handles
+   drops outside the list based on mode ('transfer' or 'reorder'). */
 function ssCreateSelectionController(options){
   options=options||{};
   var threshold=options.threshold===undefined?5:Math.max(0,options.threshold);
@@ -55,7 +57,7 @@ function ssCreateSelectionController(options){
       for(k in selected)if(positions[k]===undefined)delete selected[k];
       if(anchor!==null&&positions[anchor]===undefined)anchor=null;
     }
-    context={kind:next.kind,key:next.key,bounds:next.bounds||null,writable:!!next.writable,multiple:next.multiple!==false};
+    context={kind:next.kind,key:next.key,bounds:next.bounds||null,writable:!!next.writable,transferable:!!next.transferable,multiple:next.multiple!==false};
     updateGeometry(next.rows||[],next.bounds||null);
     if(gesture&&!context.writable&&gesture.mode==='reorder')gesture=null;
   }
@@ -87,7 +89,7 @@ function ssCreateSelectionController(options){
     var origin=null;for(var r=0;r<rows.length;r++)if(rows[r].index===index){origin=rows[r];break;}
     gesture={index:index,x:event.x,y:event.y,lastX:event.x,lastY:event.y,base:base,started:now(),origin:origin,
       ctrl:ctrl,shift:shift,wasSelected:wasSelected,mode:'pending',moved:false,
-      reorder:index>=0&&context.writable&&!ctrl&&!shift&&(wasSelected||!context.multiple||options.dragUnselected),
+      draggable:index>=0&&(context.writable||context.transferable)&&!ctrl&&!shift&&(wasSelected||!context.multiple||options.dragUnselected),
       rect:null,insertIndex:null,targetIndex:null,indicator:null};
     return true;
   }
@@ -108,8 +110,8 @@ function ssCreateSelectionController(options){
     var dx=x-gesture.x,dy=y-gesture.y;
     var held=now()-gesture.started>=holdDelay;
     if(dx*dx+dy*dy>=threshold*threshold)gesture.moved=true;
-    if(gesture.mode==='pending'&&(gesture.moved||holdDelay&&held&&gesture.reorder)&&(!gesture.reorder||held)){
-      gesture.moved=true;gesture.mode=gesture.reorder?'reorder':(context.multiple&&options.marquee!==false?'marquee':'pending');
+    if(gesture.mode==='pending'&&(gesture.moved||holdDelay&&held&&gesture.draggable)&&(!gesture.draggable||held)){
+      gesture.moved=true;gesture.mode=gesture.draggable?(context.writable?'reorder':'transfer'):(context.multiple&&options.marquee!==false?'marquee':'pending');
     }
     if(gesture.mode==='reorder')updateInsertion(y);
     else if(gesture.mode==='marquee'){
@@ -146,10 +148,16 @@ function ssCreateSelectionController(options){
     var type=g.mode==='reorder'&&context.writable&&inside(x,y,context.bounds)?'reorder':
       (!g.moved&&g.index>=0&&!g.ctrl&&!g.shift?'click':'selection');
     var action={type:type,kind:context.kind,key:context.key,index:g.index,indices:chosen,ids:ids,
-      moved:g.moved,ctrl:g.ctrl,shift:g.shift,insertIndex:g.insertIndex,targetIndex:g.targetIndex,
+      mode:g.mode,moved:g.moved,ctrl:g.ctrl,shift:g.shift,insertIndex:g.insertIndex,targetIndex:g.targetIndex,
       changed:type==='reorder'&&reorderChanges(chosen,g.targetIndex)};
     gesture=null;return action;
   }
-  return {setContext:setContext,updateGeometry:updateGeometry,start:start,move:move,end:end,preview:preview,
+  function selectAll(){
+    if(!context||!context.multiple||gesture)return;
+    selected=Object.create(null);
+    for(var i=0;i<items.length;i++)selected[idKey(items[i])]=true;
+    anchor=items.length?idKey(items[0]):null;
+  }
+  return {selectAll:selectAll,setContext:setContext,updateGeometry:updateGeometry,start:start,move:move,end:end,preview:preview,
     cancel:function(){gesture=null;},selectedIndices:indices,isSelected:selectedAt};
 }

@@ -160,7 +160,7 @@ function drawNav(gr){
     var isSource=!!(playingSourceGuid&&info&&info.guid===playingSourceGuid);
     drawNavRow(gr,ry,rh,view==='playlist'&&i2===active,rowHov,i2,nm,plCount(i2),isPicked,isSource);
     if(rowHov && ry>=Math.max(listTop,shortRail?scrollTop:listTop)) drawDots(gr,R.navLib.x+R.navLib.w-32,ry+(rh-24)/2,i2);
-    if(hy1>hy0) HB_PL.push({x0:R.navLib.x,y0:hy0,x1:R.navLib.x+R.navLib.w,y1:hy1,i:i2,isSource:isSource});
+    if(hy1>hy0) HB_PL.push({x0:R.navLib.x,y0:hy0,x1:R.navLib.x+R.navLib.w,y1:hy1,i:i2,guid:info&&info.guid,isSource:isSource});
   }
   // crop partial rows top & bottom, redraw the sticky header block, then the scrollbar
   if(!shortRail){

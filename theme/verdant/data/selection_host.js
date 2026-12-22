@@ -2,7 +2,7 @@
 var ssMainSelect=ssCreateSelectionController({marquee:false,dragUnselected:true,holdDelay:160}),ssNavSelect=ssCreateSelectionController(),ssQueueSelect=ssCreateSelectionController({holdDelay:160});
 var ssSelectOwner=null,ssMainRows=[],ssMainIndex={},ssNavRows=[],ssQueueRows=[],ssSelectionDirty=false,ssSelectionZone=null,ssSelectionContextKey='',ssQueueSelectionKey='';
 var ssSelectContext=null,ssSelectScroll=0;
-var ssSelectHold=0,ssDragOverlay=null,ssSelectLeftDown=false;
+var ssSelectHold=0,ssDragOverlay=null,ssSelectLeftDown=false,ssSuppressSelectionUp=false;
 var ssDragLiftScale=1,ssDragRowOffsets={},ssDragRowTargets={};
 function ssDropDragOverlay(){
   if(typeof ssAnimCancel==='function'){
@@ -15,6 +15,7 @@ function ssDropDragOverlay(){
   ssDragOverlay=null;
 }
 function ssInvalidateSelections(){
+  if(ssSelectLeftDown)ssSuppressSelectionUp=true;
   ssSelectLeftDown=false;
   ssDropDragOverlay();if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;
   if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;ssSelectOwner=null;ssMainRows=[];ssSelectionContextKey=ssQueueSelectionKey='';
@@ -45,7 +46,7 @@ function ssMainSelectionContext(){
   ssMainIndex={};for(i=0;i<rows.length;i++){items.push((rows[i].event_id!==undefined?rows[i].event_id:rows[i].item===undefined?i:rows[i].item)+':'+(rows[i].track_id||ssTrackID(rows[i].h)));if(rows[i].item!==undefined)ssMainIndex['p'+rows[i].pl+':'+rows[i].item]=i;else if(rows[i].block!==undefined)ssMainIndex['a'+rows[i].block+':'+rows[i].idx]=i;}
   var geometry=[];for(i=0;i<HB_TR.length;i++){var hb=HB_TR[i],at=ssMainRowIndex(hb,rows);if(at>=0)geometry.push({index:at,x0:hb.x0,y0:hb.y0,x1:hb.x1,y1:hb.y1});}
   ssMainRows=rows;var b=geometry.length?{x0:R.main.x,y0:geometry[0].y0,x1:R.main.x+R.main.w,y1:R.main.y+R.main.h}:null;
-  ssSelectionContextKey=key;ssSelectContext={kind:'track',key:key,items:items,rows:geometry,bounds:b,writable:view==='playlist'&&ssCanReorder(info),multiple:true};ssMainSelect.setContext(ssSelectContext);
+  ssSelectionContextKey=key;ssSelectContext={kind:'track',key:key,items:items,rows:geometry,bounds:b,writable:view==='playlist'&&ssCanReorder(info),transferable:view==='playlist'&&!!info,multiple:true};ssMainSelect.setContext(ssSelectContext);
 }
 function ssMainRowIndex(row,rows){
   rows=rows||ssMainRows;if(row.personal)return row.idx;if(row.songs)return row.ti;if(row.srch)return row.idx;
@@ -94,7 +95,7 @@ function ssQueueSelectionContext(row){
   ssSelectContext={kind:'queue',key:ssQueueSelectionKey,items:items,rows:geo,bounds:geo.length?{x0:R.queue.x,y0:geo[0].y0,x1:R.queue.x+R.queue.w,y1:geo[geo.length-1].y1}:null,writable:scope!=='native'||ssCanReorder(info),multiple:false};ssQueueSelect.setContext(ssSelectContext);
 }
 function ssSelectionDown(x,y){
-  mx=x;my=y;
+  mx=x;my=y;ssSuppressSelectionUp=false;
   var row=hit(HB_TR,x,y),nav=hit(HB_PL,x,y),queue=hit(HB_Q,x,y),ctrl=utils.IsKeyPressed(17),shift=utils.IsKeyPressed(16),index=-1;
   if(row){ssMainSelectionContext();ssSelectOwner=ssMainSelect;index=ssMainRowIndex(row);}
   else if(nav){ssNavSelectionContext();ssSelectOwner=ssNavSelect;index=ssNavRows.indexOf(nav.i);}
@@ -103,6 +104,7 @@ function ssSelectionDown(x,y){
   else return false;
   ssSelectionZone=ssSelectOwner===ssMainSelect?R.main:ssSelectOwner===ssNavSelect?R.navLib:R.queue;
   if(!ssSelectOwner.start({index:index,x:x,y:y,ctrl:ctrl&&ssSelectOwner===ssMainSelect,shift:false})){ssSelectOwner=null;return false;}
+  if(typeof ssFooterSelectionNotice!=='undefined'&&ssFooterSelectionNotice)ssFlashFooter('');
   ssSelectLeftDown=true;
   if(ssSelectHold)window.ClearTimeout(ssSelectHold);
   var owner=ssSelectOwner,deadline=Date.now()+160;
@@ -113,15 +115,53 @@ function ssSelectionDown(x,y){
 }
 function ssMoveOrder(count,chosen,target){var rest=[],moving={},i;for(i=0;i<chosen.length;i++)moving[chosen[i]]=true;for(i=0;i<count;i++)if(!moving[i])rest.push(i);return rest.slice(0,target).concat(chosen,rest.slice(target));}
 var ssSelectionHintSeen=false;
+// Sidebar rows are clipped to the actual scroll viewport by drawNav.
+// The floating action stays beside the destination, never over its title.
+function ssPlaylistDrop(p){
+  if(!p||ssSelectOwner!==ssMainSelect||view!=='playlist'||!HB_PL.length||(p.mode!=='reorder'&&p.mode!=='transfer'))return null;
+  var row=hit(HB_PL,p.pointer.x,p.pointer.y);
+  if(!row)return null;
+  var target=ssPlaylistInfo(row.i),from=ssSelectionContextKey.slice(3),move=utils.IsKeyPressed(16);
+  if(row.guid&&(!target||target.guid!==row.guid))target=null;
+  var reason=ssTransferReason(from,target,move),s=ssDensity;
+  var label=reason||((move?'移动 ':'复制 ')+p.indices.length+' 首'+(!move?' · Shift 移动':''));
+  var w=Math.min(Math.round(218*s),R.main.w-12),h=Math.round(36*s);
+  return {info:target,move:move,reason:reason,label:label,
+    highlight:{x:row.x0,y:row.y0,w:row.x1-row.x0,h:row.y1-row.y0},
+    badge:{x:R.main.x+6,y:Math.round(Math.max(TBH,Math.min(H-h,(row.y0+row.y1-h)/2))),w:w,h:h}};
+}
+function ssDrawPlaylistDrop(gr,drop){
+  var a=drop.highlight,b=drop.badge,rad=Math.min(8,Math.floor(a.h/2)),color=drop.reason?COL.text2:COL.green;
+  if(a.h>3){
+    ssFillContinuousRect(gr,a.x+3,a.y+1,a.w-6,a.h-2,rad,rad,drop.reason?COL.hover:ssAccent(32));
+    ssStrokeContinuousRect(gr,a.x+3.5,a.y+1.5,a.w-7,a.h-3,rad,rad,1,color);
+  }
+  ssFillContinuousRect(gr,b.x,b.y,b.w,b.h,8,8,COL.elev);
+  ssStrokeContinuousRect(gr,b.x+.5,b.y+.5,b.w-1,b.h-1,8,8,1,color);
+  tC(gr,drop.label,FONT.pl,COL.text,b.x+4,b.y,b.w-8,b.h);
+}
 function ssSelectionUp(x,y){
   ssSelectLeftDown=false;
   if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;ssDropDragOverlay();
-  if(!ssSelectOwner)return false;if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;var owner=ssSelectOwner,action=owner.end(x,y);ssSelectOwner=null;if(!action)return false;
+  if(!ssSelectOwner)return false;
+  if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;
+  var owner=ssSelectOwner,action=owner.end(x,y);
+  var drop=action&&ssPlaylistDrop({mode:action.mode,indices:action.indices,pointer:{x:x,y:y}});
+  ssSelectOwner=null;
+  if(!action){ssSelectionRepaint();return true;}
+  if(drop){
+    var args=ssSelectedTrackArgs(action.indices);
+    if(args.missingIdentity)ssShowToast('歌曲标识不完整，请重新选择');
+    else if(drop.reason)ssShowToast(drop.reason);
+    else if(!args.playlist_guid||action.key!=='pl:'+args.playlist_guid)ssShowToast('原歌单已变化，请重新选择');
+    else ssTransferTracks(args,drop.info,drop.move,null);
+    ssSelectionRepaint();return true;
+  }
   if(action.type==='reorder'&&action.changed)ssCommitSelectionOrder(owner,action);
   if(action.type!=='click'&&action.type!=='reorder'&&typeof ssFlashFooter==='function'){
     var count=owner.selectedIndices().length;
     if(count){
-      ssFlashFooter('已选 '+count+' 首'+(ssSelectionHintSeen?'':' · Ctrl 多选 · 长按拖动'));
+      ssFlashFooter('已选 '+count+' 首'+(ssSelectionHintSeen?'':' · Ctrl 多选 · 长按拖动'),true);
       ssSelectionHintSeen=true;
     }
   }
@@ -143,14 +183,27 @@ function ssCommitSelectionOrder(owner,action){
       else ssSend('queue_reorder',{scope:scope,source:ssState.source,expected:ids,order:order3});
     }
 }
-function ssCancelSelectionGesture(){ssSelectLeftDown=false;if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;ssDropDragOverlay();if(ssSelectOwner)ssSelectOwner.cancel();ssSelectOwner=null;if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;ssSelectionRepaint();}
+function ssCancelSelectionGesture(){if(ssSelectLeftDown)ssSuppressSelectionUp=true;ssSelectLeftDown=false;if(ssSelectHold)window.ClearTimeout(ssSelectHold);ssSelectHold=0;ssDropDragOverlay();if(ssSelectOwner)ssSelectOwner.cancel();ssSelectOwner=null;if(ssSelectScroll)window.ClearInterval(ssSelectScroll);ssSelectScroll=0;ssSelectionRepaint();}
 function ssSelectionMove(x,y,mask){
   if(!ssSelectOwner)return false;var held=typeof mask==='number'?!!(mask&1):ssSelectLeftDown;
   if(!held){ssCancelSelectionGesture();return false;}ssSelectOwner.move(x,y);ssSelectionRepaint();return true;
 }
 function ssSelectionScroll(){
   if(ssSelectOwner&&(mx<0||my<0)&&typeof utils.IsKeyPressed==='function'&&!utils.IsKeyPressed(1)){ssCancelSelectionGesture();return;}
-  if(!ssSelectOwner||!ssSelectOwner.preview()||!ssSelectOwner.preview().moved)return;
+  var p=ssSelectOwner&&ssSelectOwner.preview();
+  if(!p||!p.moved)return;
+  if(ssSelectOwner===ssMainSelect&&view==='playlist'&&(p.mode==='reorder'||p.mode==='transfer')&&
+      R.navLib&&mx>=R.navLib.x&&mx<R.navLib.x+R.navLib.w&&NAV_MAX>0){
+    var rail=typeof ssScrollGeometry!=='undefined'&&ssScrollGeometry.scrolln;
+    var top=rail?rail.y0:HB_PL.length?HB_PL[0].y0:R.navLib.y;
+    var bottom=rail?rail.y1:HB_PL.length?HB_PL[HB_PL.length-1].y1:R.navLib.y+R.navLib.h;
+    var edge=Math.min(24,(bottom-top)/3),step=my<top+edge?-18:my>=bottom-edge?18:0;
+    if(step&&my>=top-10&&my<bottom+10){
+      var next=clampPx(navScroll+step,NAV_MAX);
+      if(navScroll!==next){navScroll=navScrollT=next;repaintNav();}
+    }
+    return;
+  }
   var b=ssSelectContext.bounds;if(!b||mx<b.x0||mx>b.x1)return;var delta=my<b.y0+24?-24:my>b.y1-24?24:0;if(!delta)return;
   if(ssSelectOwner===ssMainSelect){
     if(view==='playlist')firstRow=firstRowT=clampPx(firstRow+delta,PL_MAXPX);
@@ -172,11 +225,15 @@ function ssSelectionRects(){
   for(var h of HB_Q)if(ssQueueRowSelected(h))rects.push({x:h.x0,y:h.y0,w:h.x1-h.x0,h:h.y1-h.y0});
   var p=ssSelectOwner&&ssSelectOwner.preview();if(p&&p.rect){var r=p.rect;rects.push({x:r.x0-2,y:r.y0-2,w:r.x1-r.x0+4,h:r.y1-r.y0+4});}
   if(p&&p.indicator){var q=p.indicator;rects.push({x:q.x0-2,y:q.y-2,w:q.x1-q.x0+4,h:5});}
-  if(p&&p.mode==='reorder'&&p.origin){
+  var drop=ssPlaylistDrop(p);
+  if(drop)rects.push(drop.highlight,drop.badge);
+  if(p&&(p.mode==='reorder'||p.mode==='transfer')&&p.origin){
     rects.push({x:p.origin.x0,y:p.origin.y0,w:p.origin.x1-p.origin.x0,h:p.origin.y1-p.origin.y0});
-    var ghost=ssDragRect(p),padX=Math.ceil(ghost.w*0.02)+10,padY=Math.ceil(ghost.h*0.03)+16;
-    var gx=Math.max(0,ghost.x-padX),gy=Math.max(0,ghost.y-padY);
-    rects.push({x:gx,y:gy,w:Math.min(W-gx,ghost.w+padX*2),h:Math.min(H-gy,ghost.h+padY*2)});
+    if(!drop){
+      var ghost=ssDragRect(p),padX=Math.ceil(ghost.w*0.02)+10,padY=Math.ceil(ghost.h*0.03)+16;
+      var gx=Math.max(0,ghost.x-padX),gy=Math.max(0,ghost.y-padY);
+      rects.push({x:gx,y:gy,w:Math.min(W-gx,ghost.w+padX*2),h:Math.min(H-gy,ghost.h+padY*2)});
+    }
     if(ssSelectContext&&ssSelectContext.rows){
       for(i=0;i<ssSelectContext.rows.length;i++){
         var sr=ssSelectContext.rows[i],dy=ssDragRowOffsets[sr.index]||0;
@@ -301,7 +358,8 @@ function ssDrawSelection(gr){
   var info=view==='playlist'?ssPlaylistInfo(plman.ActivePlaylist):null,key=view==='playlist'?'pl:'+(info?info.guid:plman.ActivePlaylist):view==='artist'?view+':'+viewArtist:view==='search'?view+':'+searchQuery:view;
   if(typeof ssIsPersonal==='function'&&ssIsPersonal(view))key=ssPersonalSelectionKey();
   if(key!==ssSelectionContextKey){ssMainRows=[];ssMainSelect.setContext({kind:'track',key:key,items:[],rows:[]});}
-  var p=ssSelectOwner&&ssSelectOwner.preview(),lifting=p&&p.mode==='reorder';
+  var p=ssSelectOwner&&ssSelectOwner.preview(),drop=ssPlaylistDrop(p);
+  var lifting=p&&!drop&&(p.mode==='reorder'||p.mode==='transfer');
   for(var i=0;i<HB_TR.length;i++){
     var h=HB_TR[i],at=ssMainRowIndex(h);
     if(ssMainSelect.isSelected(at))ssPaintSelectedTrack(gr,h,lifting&&ssSelectOwner===ssMainSelect);
@@ -310,6 +368,7 @@ function ssDrawSelection(gr){
   for(var h of HB_Q)if(ssQueueRowSelected(h))ssPaintSelectedTrack(gr,h,lifting&&ssSelectOwner===ssQueueSelect);
   if(!p)return;
   if(p.rect){var r=p.rect,w=r.x1-r.x0,h2=r.y1-r.y0;if(w>0&&h2>0){gr.FillSolidRect(r.x0,r.y0,w,h2,ssAccent(28));gr.DrawRect(r.x0,r.y0,w,h2,1,COL.green);}}
+  if(drop){ssUpdateDragDisplacements(p);ssDrawPlaylistDrop(gr,drop);return;}
   var shiftedGap=lifting&&ssUpdateDragDisplacements(p);
   if(lifting)shiftedGap=ssDrawDragDisplacedRows(gr,p)||shiftedGap;
   if(p.indicator&&!shiftedGap){var q=p.indicator;gr.DrawLine(q.x0,q.y,q.x1,q.y,2,COL.green);}
@@ -318,8 +377,20 @@ function ssDrawSelection(gr){
 function ssSelectionPayload(row){
   ssMainSelectionContext();var index=ssMainRowIndex(row);
   if(!ssMainSelect.isSelected(index)){ssMainSelect.start({index:index,x:row.x0+1,y:row.y0+1});ssMainSelect.end(row.x0+1,row.y0+1);}
-  var indices=ssMainSelect.selectedIndices(),selected=indices.map(function(i){return ssMainRows[i];}),args={tracks:selected.map(function(r){return r.track_id||ssTrackID(r.h);})};
-  if(row.pl!==undefined){var info=ssPlaylistInfo(row.pl);if(info){args.playlist_guid=info.guid;args.items=selected.map(function(r){return r.item;});}}
+  return ssSelectedTrackArgs(ssMainSelect.selectedIndices());
+}
+function ssSelectedTrackArgs(indices){
+  var selected=indices.map(function(i){return ssMainRows[i];});
+  // A display path may refer to an archive or a different subsong. Fail the
+  // whole transfer before putting any of the selected occurrences on the wire.
+  if(selected.some(function(r){
+    return !r||r.pl!==undefined&&(!r.h||!r.h.RawPath||!Number.isInteger(r.h.SubSong)||r.h.SubSong<0);
+  }))return {tracks:[],missingIdentity:true};
+  var args={tracks:selected.map(function(r){return r.track_id||ssTrackID(r.h);})};
+  if(selected.length&&selected[0].pl!==undefined){
+    var info=ssPlaylistInfo(selected[0].pl);
+    if(info&&ssSelectionContextKey==='pl:'+info.guid){args.playlist_guid=info.guid;args.items=selected.map(function(r){return r.item;});}
+  }
   return args;
 }
 function ssToggleTrackSelection(row){
@@ -339,15 +410,21 @@ function ssTrackPersonalFlag(id,field){
   return typeof ssPersonalFlag==='function'?!!ssPersonalFlag(id)[field]:false;
 }
 function ssBatchTrackMenu(row,x,y){
-  var args=ssSelectionPayload(row),lists=ssState&&ssState.playlists||[],copy=[],move=[],canMove=row.pl!==undefined&&canEditPl(row.pl);
+  var args=ssSelectionPayload(row),lists=ssState&&ssState.playlists||[],copy=[],move=[],info=row.pl!==undefined&&ssPlaylistInfo(row.pl),canMove=!!info&&ssTransferWritable(info);
+  if(args.missingIdentity){ssShowToast('歌曲标识不完整，请重新选择');return true;}
   function transfer(target,moving,create){var fields={};for(var k in args)fields[k]=args[k];fields.move=moving;fields.new_playlist=!!create;if(target)fields.target_guid=target;ssSend('tracks_transfer',fields);}
   copy.push({label:'新建歌单',run:function(){transfer('',false,true);}});move.push({label:'新建歌单',run:function(){transfer('',true,true);}});
-  for(var i=0;i<lists.length;i++)(function(p){if(isHiddenPl(p.name)||!p.writable||p.index===row.pl)return;copy.push({label:p.name,run:function(){transfer(p.guid,false,false);}});move.push({label:p.name,run:function(){transfer(p.guid,true,false);}});})(lists[i]);
+  for(var i=0;i<lists.length;i++)(function(p){if(isHiddenPl(p.name)||!p.writable||p.autoplaylist||p.index===row.pl)return;copy.push({label:p.name,run:function(){transfer(p.guid,false,false);}});move.push({label:p.name,run:function(){transfer(p.guid,true,false);}});})(lists[i]);
   if(copy.length>1){copy.splice(1,0,{separator:true});move.splice(1,0,{separator:true});}
   var extra=[{label:'排到待播队尾',run:function(){ssSend('queue_add',args);}}];
   if(ssState&&ssState.queue_insert_next)extra.push({label:'下一首播放（保留来源）',run:function(){ssSend('queue_add',{tracks:args.tracks,position:'next'});}});
   if(row.srch&&args.tracks.length===1)extra.push({label:'立即播放并切换到搜索结果',run:function(){if(searchTrks[row.idx]&&searchTrks[row.idx].id===args.tracks[0])ssPlaySearchHit(row.idx);}});
   if(args.tracks.length===1)extra.push({label:'播放相似歌曲（电台）',run:function(){if(typeof ssStartSimilarRadio==='function')ssStartSimilarRadio(args.tracks[0]);else ssSend('play_similar',{track_id:args.tracks[0]});}});
+  if(info&&args.playlist_guid){
+    extra.push({separator:true},{label:'复制歌曲    Ctrl+C',run:function(){ssRememberTracks(args,false);}});
+    if(canMove)extra.push({label:'剪切歌曲    Ctrl+X',run:function(){ssRememberTracks(args,true);}});
+    var paste=ssPasteEntry(info);if(paste)extra.push(paste);
+  }
   extra.push({label:'添加到歌单',children:copy});
   if(args.tracks.length>1)extra.unshift({label:'已选 '+args.tracks.length+' 首歌曲',heading:true});
   if(canMove)extra.push({label:'移动到歌单',children:move},{label:'从此歌单移除',run:function(){ssSend('tracks_remove',args);}});

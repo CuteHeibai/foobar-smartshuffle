@@ -63,6 +63,94 @@ function ssOpenNewPlaylistMenu(x,y){
     }}
   ],x,y,'',false,'context');
 }
+// This clipboard belongs to the player. Only a confirmed move consumes a cut.
+// Never let Windows file operations or a display path stand in for track identity.
+var ssTrackClipboard=null,ssTransferPending=null;
+function ssTransferList(guid){
+  var lists=ssState&&ssState.playlists||[];
+  for(var i=0;i<lists.length;i++)if(lists[i].guid===guid)return lists[i];
+  return null;
+}
+function ssTransferWritable(info){
+  return !!(info&&info.guid&&info.writable&&!info.autoplaylist&&!isHiddenPl(info.name)&&canEditPl(info.index));
+}
+function ssTransferReason(source,target,move){
+  if(!target||!target.guid||isHiddenPl(target.name))return '目标歌单已变化';
+  if(source===target.guid)return '请选择其他歌单';
+  if(!ssTransferWritable(target))return '目标歌单为智能或锁定歌单';
+  if(move&&!ssTransferWritable(ssTransferList(source)))return '原歌单不可移除歌曲';
+  if(ssTransferPending)return '正在处理上次操作';
+  return '';
+}
+function ssTransferItemsChanged(pl){
+  // A duplicate of the same file could now occupy an old cut index.
+  if(!ssTrackClipboard||!ssTrackClipboard.cut)return;
+  var from=ssTransferList(ssTrackClipboard.args.playlist_guid);
+  if(!from||pl===undefined||from.index===pl)ssTrackClipboard.stale=true;
+}
+function ssRememberTracks(args,cut){
+  if(args.missingIdentity){ssShowToast('歌曲标识不完整，请重新选择');return;}
+  if(!args.tracks.length||!args.playlist_guid){ssShowToast('请先选择歌曲');return;}
+  if(cut&&!ssTransferWritable(ssTransferList(args.playlist_guid))){ssShowToast('此歌单只能复制歌曲');return;}
+  ssTrackClipboard={args:args,cut:cut};
+  ssShowToast((cut?'待剪切 ':'已复制 ')+args.tracks.length+' 首 · 到其他歌单按 Ctrl+V'+(cut?' · Esc 取消':''));
+}
+function ssPasteReason(clip,info){
+  if(clip.stale)return '原歌单已变化，请重新剪切';
+  return ssTransferReason(clip.args.playlist_guid,info,clip.cut);
+}
+function ssTransferTracks(args,info,move,clip){
+  var reason=clip?ssPasteReason(clip,info):ssTransferReason(args.playlist_guid,info,move);
+  if(reason){ssShowToast(reason);return;}
+  // Copies are snapshots. For moves, native rechecks both positions and
+  // RawPath/subsong IDs, appends first, then removes with rollback on failure.
+  var fields={target_guid:info.guid,tracks:args.tracks,move:move};
+  if(move){fields.playlist_guid=args.playlist_guid;fields.items=args.items;}
+  ssTransferPending=fields;
+  ssSend('tracks_transfer',fields,function(reply){
+    if(ssTransferPending!==fields)return;
+    ssTransferPending=null;
+    if(!reply||!reply.ok)return; // Bridge reports the reason; keep the clipboard.
+    if(reply.count!==args.tracks.length){
+      if(move&&clip)clip.stale=true;
+      ssShowToast('返回的歌曲数量不符，请先核对两个歌单');return;
+    }
+    if(move&&clip&&ssTrackClipboard===clip)ssTrackClipboard=null;
+    var target=ssTransferList(fields.target_guid)||info;
+    ssShowToast((move?'已移动 ':'已复制 ')+args.tracks.length+' 首到「'+target.name+'」');
+  });
+}
+function ssPasteTracks(guid){
+  var clip=ssTrackClipboard;
+  if(!clip){ssShowToast('请先复制或剪切歌曲');return;}
+  ssTransferTracks(clip.args,ssTransferList(guid),clip.cut,clip);
+}
+function ssPasteEntry(info){
+  if(!info||!ssTrackClipboard)return null;
+  var clip=ssTrackClipboard,reason=ssPasteReason(clip,info);
+  return {label:reason?'粘贴 · '+reason:'粘贴 '+clip.args.tracks.length+' 首'+(clip.cut?'（移动）':'（复制）')+'    Ctrl+V',
+    disabled:!!reason,run:function(){if(ssTrackClipboard===clip)ssPasteTracks(info.guid);}};
+}
+function ssPlaylistClipboardKey(key){
+  if(fsMode||view!=='playlist'||!ssKeyboardAvailable()||typeof ssTrackInfo!=='undefined'&&ssTrackInfo)return false;
+  if(ssSelectOwner){
+    if(key===27){ssCancelSelectionGesture();return true;}
+    if(key===16)ssSelectionRepaint();
+    return false;
+  }
+  if(key===27&&ssTrackClipboard&&ssTrackClipboard.cut&&!ssTransferPending){
+    ssTrackClipboard=null;ssShowToast('已取消剪切');return true;
+  }
+  if(![65,67,86,88].includes(key)||!utils.IsKeyPressed(17)||utils.IsKeyPressed(16)||utils.IsKeyPressed(18))return false;
+  var info=ssPlaylistInfo(plman.ActivePlaylist);
+  if(key===86){ssPasteTracks(info&&info.guid);return true;}
+  ssMainSelectionContext();
+  if(key===65){
+    ssMainSelect.selectAll();ssSelectionZone=R.main;ssSelectionRepaint();
+    ssFlashFooter('已选 '+ssMainRows.length+' 首',true);return true;
+  }
+  ssRememberTracks(ssSelectedTrackArgs(ssMainSelect.selectedIndices()),key===88);return true;
+}
 function openPlaylistMenu(pl,x,y){
   var items=[],name=plman.GetPlaylistName(pl),info=ssPlaylistInfo(pl);
   var guids=ssPickedPlaylistGuids(info);
@@ -79,6 +167,8 @@ function openPlaylistMenu(pl,x,y){
       ssSend('queue_add_playlists',{playlist_guids:guids});
       ssSetRightPane('queue',true);
     }},{separator:true});
+  var paste=guids.length===1&&ssPasteEntry(info);
+  if(paste)items.push(paste,{separator:true});
   function addToPlaylist(add){firstRow=firstRowT=0;view='playlist';repaintAll();add(pl);}
   if(isAuto){
     items.push({label:'更换同步文件夹…',run:function(){ssCreateSmartFolderPlaylist(pl);}},{separator:true});

@@ -497,6 +497,7 @@ function ssRepaintPressedButton(key){
   else repaintMain(true);
 }
 function on_mouse_lbtn_down(x,y){
+  if(typeof ssSuppressSelectionUp!=='undefined')ssSuppressSelectionUp=false;
   if(ssSearchSelected){ssSearchSelected=false;if(view==='search')repaintMain();}
   if(fsMode&&typeof ssFsWakeControls==='function')ssFsWakeControls();
   if(ssMiniWaiting)return;
@@ -573,6 +574,11 @@ function on_mouse_rbtn_up(x,y){
   if(HB_ADDPL && inRect(x,y,HB_ADDPL) && typeof ssOpenNewPlaylistMenu==='function'){ ssOpenNewPlaylistMenu(x,y); return true; }
   for(i=0;i<HB_CARD.length;i++){ if(inRect(x,y,HB_CARD[i]) && HB_CARD[i].kind==='pl'){ openPlaylistMenu(HB_CARD[i].id,x,y); return true; } }
   if(typeof HB_BAR_TRACK!=='undefined'&&HB_BAR_TRACK&&inRect(x,y,HB_BAR_TRACK)&&typeof ssOpenNowPlayingMenu==='function')return ssOpenNowPlayingMenu(x,y);
+  if(view==='playlist'&&typeof ssTrackClipboard!=='undefined'&&ssTrackClipboard&&
+     x>=R.main.x&&x<R.main.x+R.main.w&&y>=R.main.y&&y<R.main.y+R.main.h){
+    var paste=ssPasteEntry(ssPlaylistInfo(plman.ActivePlaylist));
+    if(paste){ssShowPopup([paste],x,y,'',false,'context');return true;}
+  }
   return false;   // elsewhere: let JSplitter's own panel menu through (Reload / Configure / Properties)
 }
 function playHandleList(handles,idx,route){
@@ -662,6 +668,7 @@ function doCtrl(act,button){
 }
 var ssQueueHdrDown=null;
 function on_mouse_lbtn_up(x,y){
+  if(typeof ssSuppressSelectionUp!=='undefined'&&ssSuppressSelectionUp){ssSuppressSelectionUp=false;return;}
   if(ssMiniWaiting)return;
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
     var miniHit=hit(HB_MINI,x,y),pressed=ssMiniPressed;
@@ -1172,6 +1179,7 @@ function on_key_down(key){
   if(ssRecycleKey(key)||ssPopupKey(key)||ssKeyDown(key))return;
   if(typeof ssTrackInfoKey==='function'&&ssTrackInfoKey(key))return;
   var compact=typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive();
+  if(!compact&&typeof ssPlaylistClipboardKey==='function'&&ssPlaylistClipboardKey(key))return;
   if(key===76&&utils.IsKeyPressed(17)&&!utils.IsKeyPressed(16)&&!utils.IsKeyPressed(18)&&
       (compact||view!=='search')&&ssKeyboardAvailable()&&!((fsMode?fsView:view)==='stats'&&ssStats.edit)){
     ssToggleCurrentFavorite();return;
@@ -1202,7 +1210,12 @@ function on_key_down(key){
   }
   if(typeof ssHomeKey==='function')ssHomeKey(key);
 }
-function on_focus(focused){ssMeterFocused=focused;ssSyncMeterTimer();if(!focused&&ssKeyboardFocus){ssKeyboardFocus='';applyKeyMode();repaintAll();}if(!focused&&typeof ssHomeFocus!=='undefined'&&ssHomeFocus){ssHomeFocus='';if(view==='home')repaintMain();}}
+function on_key_up(key){
+  if(key===16&&typeof ssSelectOwner!=='undefined'&&ssSelectOwner===ssMainSelect)ssSelectionRepaint();
+}
+function on_focus(focused){
+  if(!focused&&typeof ssSelectOwner!=='undefined'&&ssSelectOwner)ssCancelSelectionGesture();
+  ssMeterFocused=focused;ssSyncMeterTimer();if(!focused&&ssKeyboardFocus){ssKeyboardFocus='';applyKeyMode();repaintAll();}if(!focused&&typeof ssHomeFocus!=='undefined'&&ssHomeFocus){ssHomeFocus='';if(view==='home')repaintMain();}}
 function on_char(code){
   if(ssMiniWaiting)return;
   if(typeof ssShortcutCapture==='string'&&ssShortcutCapture)return;
@@ -1414,6 +1427,7 @@ function on_metadb_changed(handles,fromhook){ if(fromhook) return;qMetaCache={};
 function on_playlist_switch(){ firstRow=firstRowT=0; repaintAll(); }
 function on_playlists_changed(){ ssInvalidateSelections();ssInvalidateSearch();ssInvalidateCatalog();invalidateItems(); repaintAll(); }
 function on_playlist_items_added(pl){
+  if(typeof ssTransferItemsChanged==='function')ssTransferItemsChanged(pl);
   ssInvalidateSelections();ssInvalidateSearch();invalidateItems();
   if(!isHiddenPl(plName(pl))){
     ssInvalidateCatalog();
@@ -1422,8 +1436,12 @@ function on_playlist_items_added(pl){
   if(dupWatch&&dupWatch.pl===pl)scheduleDupScan();
   repaintAll();
 }
-function on_playlist_items_removed(pl){ ssInvalidateSelections();ssInvalidateSearch();invalidateItems();if(!(pl>=0&&pl<plman.PlaylistCount)||!isHiddenPl(plName(pl)))ssInvalidateCatalog();repaintAll(); }
-function on_playlist_items_reordered(){ ssInvalidateSelections();invalidateItems(); repaintAll(); }
+function on_playlist_items_removed(pl){
+  if(typeof ssTransferItemsChanged==='function')ssTransferItemsChanged(pl);
+  ssInvalidateSelections();ssInvalidateSearch();invalidateItems();if(!(pl>=0&&pl<plman.PlaylistCount)||!isHiddenPl(plName(pl)))ssInvalidateCatalog();repaintAll(); }
+function on_playlist_items_reordered(pl){
+  if(typeof ssTransferItemsChanged==='function')ssTransferItemsChanged(pl);
+  ssInvalidateSelections();invalidateItems(); repaintAll(); }
 function on_item_focus_change(){ repaintAll(); }
 
 layout();
