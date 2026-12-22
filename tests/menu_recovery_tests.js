@@ -122,3 +122,11 @@ test('a long selection keeps all occurrences in order, even after a lost first r
   tick(1300);assert.equal(writes.length,2);assert.deepEqual(writes[1],writes[0]);assert.deepEqual(writes[1].tracks,tracks);
   reply(writes[1],'many');assert.equal(c.ssPopup.token,'many');assert.equal(c.ssMenuRead,null);
 });
+test('a stationary pointer on a loading row does not acquire a newly inserted command',()=>{
+  const {c,writes,open,reply,items}=setup();
+  Object.assign(c,{mx:20,my:53,TBH:30,hit:boxes=>boxes[0]});
+  open();c.SS_MENU_HB=[{item:items()[0],depth:0,index:0}];
+  reply(writes[0],'loaded');c.SS_MENU_HB=[{item:items()[0],depth:0,index:0}];c.ssPopupClick(20,53);
+  assert.equal(writes.length,1);assert.ok(c.ssPopup);
+  c.ssPopupMove(28,53);c.ssPopupClick(28,53);assert.equal(writes[1].op,'menu_execute');
+});

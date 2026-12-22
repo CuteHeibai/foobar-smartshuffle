@@ -80,6 +80,10 @@ function ssMenuWithStatus(context,extra,status){
 }
 function ssReplaceMenuItems(items){
   var level=ssPopup.levels[0],selected=level.items[level.selected];
+  if(ssPopup.token&&SS_MENU_HB.length&&typeof mx==='number'&&typeof my==='number'){
+    var before=ssPopupHit(mx,my);
+    if(before&&before.item)ssPopup.arrivalPoint={x:mx,y:my,item:before.item};
+  }
   level.selected=selected?items.indexOf(selected):-1;
   if(level.selected<0)ssPopup.levels.length=1;
   level.items=items;level.hover=level.prevHover=-1;level.offsets=null;
@@ -100,6 +104,14 @@ function ssOpenNativeMenu(kind,args,x,y,extra,menuHandles){
   ssShowPopup(ssMenuWithStatus(kind==='context',local,{label:'正在读取菜单…',disabled:true}),x,y,'',true,kind);
   ssPopup.root=kind==='main'?args.root:'';
   ssPopup.extra=local;ssPopup.menuHandles=menuHandles;
+  if(kind==='context'&&local.length){
+    // Measure the largest possible SDK tail before the first paint. These are
+    // sizing hints only, never clickable rows or a second set of commands.
+    var frame=ssMenuWithStatus(true,local,{label:'正在等待上一项操作 · 重试'});
+    frame.push({separator:true},{label:'属性'},{label:'音频、文件、标签与工具',children:true,drill:true});
+    if(!args.tracks||args.tracks.length===1)frame.push({separator:true},{label:'删除本地文件…'});
+    ssPopup.contextFrame=frame;
+  }
   var popup=ssPopup;
   ssPopup.retryMenu=function(){
     ssOpenNativeMenu(kind,args,x,y,extra,menuHandles);
@@ -152,7 +164,7 @@ function ssAcceptMenu(done,state){
     }catch(e){console.log('Smart Shuffle metadata menu: '+String(e));}
   }
   if(ssPopup.context&&result.track_id)details.push({label:'删除本地文件…',danger:true,run:function(){ssRecyclePrepare(result.track_id);}});
-  var items=ssPopup.context?ssTrackContextItems(result.items,extras,details):extras.concat(ssRewriteMainMenuItems(result.items,ssPopup.root));
+  var items=ssPopup.context?ssTrackContextItems(result.items,extras,details,!!ssPopup.contextFrame):extras.concat(ssRewriteMainMenuItems(result.items,ssPopup.root));
   if(ssPopup.context&&handles&&handles.Count===1&&typeof ssOpenTrackInfo==='function'){
     var singleHandle=handles[0],menuToken=ssPopup.token;
     for(var pi=0;pi<items.length;pi++){
@@ -165,7 +177,7 @@ function ssAcceptMenu(done,state){
   }
   ssReplaceMenuItems(items);
 }
-function ssTrackContextItems(nativeItems,extra,details){
+function ssTrackContextItems(nativeItems,extra,details,reservePlay){
   var play=null,properties=null,items=extra.slice(0);
   var audio=[],files=[],info=[],extensions=[];
   for(var i=0;i<nativeItems.length;i++){
@@ -189,7 +201,7 @@ function ssTrackContextItems(nativeItems,extra,details){
   var more=[{label:'播放与音频',icon:'headphones',children:audio},{label:'文件与复制',icon:'folderOpen',children:files},
     {label:'标签与资料',icon:'tag',children:info},{label:'工具与扩展',icon:'tools',children:extensions}].filter(function(group){return group.children.length;});
   if(items.length&&items[items.length-1].separator)items.pop();
-  if(play)items.splice(items.length&&items[0].heading?1:0,0,play);
+  if(play||reservePlay)items.splice(items.length&&items[0].heading?1:0,0,play||{label:'播放',disabled:true});
   if(items.length>1&&(properties||more.length))items.push({separator:true});
   if(properties)items.push(properties);
   if(more.length)items.push({label:'音频、文件、标签与工具',children:more,drill:true});
@@ -291,6 +303,8 @@ function ssDrawMenuLevels(gr,ox,oy){
   var rootRow=Math.max(34,Math.round(33*uiScale));
   var childRow=Math.max(32,Math.round(31*uiScale));
   var widths=ssPopup.levels.map(function(level,d){return ssPopupMenuWidth(gr,level,d?childRow:rootRow,uiScale,style,d>0);});
+  var frame=ssPopup.contextFrame;
+  if(frame)widths[0]=ssPopupMenuWidth(gr,{items:frame},rootRow,uiScale,style,false);
   var first=ssPopupFirstVisible();
   var contentBottom=context&&typeof R!=='undefined'&&R.barY>TBH+80?R.barY:H;
   for(var d=first;d<ssPopup.levels.length;d++){
@@ -304,7 +318,16 @@ function ssDrawMenuLevels(gr,ox,oy){
     for(var i=0;i<items.length;i++){
       offsets.push(total-pad*2);total+=ssPopupItemHeight(items[i],rh,separator);
     }
-    var height=Math.max(1,Math.min(total+header,limit-topBound-8)),scrollBand=height<total+header&&height>rh+2*pad+36?18:0;
+    // Anchor against the same height and scroll bands both before and after
+    // the reply. Paint only real rows, leaving the reserved tail transparent.
+    var reserved=total+header;
+    if(!d&&frame){
+      reserved=pad*2;
+      for(i=0;i<frame.length;i++)reserved+=ssPopupItemHeight(frame[i],rh,separator);
+    }
+    var frameH=Math.max(1,Math.min(reserved,limit-topBound-8));
+    var scrollBand=frameH<reserved&&frameH>rh+2*pad+36?18:0;
+    var height=Math.min(frameH,total+header+2*scrollBand);
     var x=ssPopup.x,y=ssPopup.y;
     var side=1;
     if(secondary&&!level.drill){
@@ -316,9 +339,9 @@ function ssDrawMenuLevels(gr,ox,oy){
       x=ssPopup.anchor.x1-width;y=ssPopup.below?ssPopup.anchor.y1+8:ssPopup.anchor.y0-height-8;
     }
     if(level.drill){x=level.drill.x;y=level.drill.y;}
-    else if(context&&!d){x+=4;y+=4;if(y+height>limit)y=ssPopup.y-height-4;}
+    else if(context&&!d){x+=4;y+=4;if(y+frameH>limit)y=ssPopup.y-frameH-4;}
     if(!d&&context&&x+width>W-edge)x=ssPopup.x-width-4;
-    x=Math.round(Math.max(edge,Math.min(x,W-width-edge)));y=Math.round(Math.max(topBound,Math.min(y,limit-height)));
+    x=Math.round(Math.max(edge,Math.min(x,W-width-edge)));y=Math.round(Math.max(topBound,Math.min(y,limit-frameH)));
     var drawX=x-offX,drawY=y-offY;
     level.max=Math.max(0,total+header-height+scrollBand*2);level.scroll=Math.max(0,Math.min(level.scroll,level.max));level.rect={x:x,y:y,w:width,h:height};
     level.rowHeight=rh;level.offsets=offsets;level.visibleHeight=height-2*(pad+scrollBand)-header;
@@ -391,6 +414,8 @@ function ssAnimatePopupHover(depth,level,prevIdx){
 }
 function ssPopupMove(x,y){
   if(!ssPopup)return false;
+  var point=ssPopup.arrivalPoint;
+  if(point&&(x!==point.x||y!==point.y))ssPopup.arrivalPoint=null;
   if(!fsMode&&ssPopup.root&&y<TBH&&typeof HB_MENU!=='undefined'){
     var title=hit(HB_MENU,x,y);if(title)return true;
   }
@@ -429,7 +454,9 @@ function ssPopupClick(x,y){if(!ssPopup)return false;
   var title=!fsMode&&ssPopup.root&&typeof HB_MENU!=='undefined'?hit(HB_MENU,x,y):null;
   if(title){if(title.root===ssPopup.root)ssClosePopup();else ssOpenNativeMenu('main',{root:title.root},title.mx,TBH);return true;}
   var h=ssPopupHit(x,y);
-  if(pressed!==undefined&&h&&h.item&&h.item!==pressed)return true;
+  var point=ssPopup.arrivalPoint;ssPopup.arrivalPoint=null;
+  if(h&&h.item&&((pressed!==undefined&&h.item!==pressed)||
+     (point&&x===point.x&&y===point.y&&point.item!==h.item)))return true;
   if(h){if(h.back){ssPopup.levels.pop();repaintAll();}else if(h.step)ssPopupScroll(h.depth,h.step);else if(h.item.children)ssPopupExpand(h);else ssPopupChoose(h.item);}
   else if(!ssPopup.context||!ssPopup.levels.slice(ssPopupFirstVisible()).some(function(level){return ssPopupContains(level.rect,x,y);}))ssClosePopup();
   return true;

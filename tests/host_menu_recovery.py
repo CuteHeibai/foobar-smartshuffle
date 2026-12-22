@@ -11,14 +11,17 @@ from host_desktop_lyrics import Host, NULL_OUTPUT, ROOT, isolated_player, make_w
 def main():
     if not __debug__:
         raise RuntimeError("Tests require assertions")
-    build = ROOT / "build"
+    fixture_root = ROOT
+    if ROOT.parent.name == "build" and not (ROOT / "test-player").exists():
+        fixture_root = ROOT.parent.parent
+    build = fixture_root / "build"
     out = build / "menu-recovery" / uuid.uuid4().hex
     out.mkdir(parents=True)
     print("Results", out, flush=True)
     track = out / "Test.wav"
     make_wav(track)
     with isolated_player(build) as player, private_desktop() as desktop:
-        profile = stage(player, ROOT / "test-player", "full")
+        profile = stage(player, fixture_root / "test-player", "full")
         dll = profile / "user-components-x64/foo_smartshuffle/foo_smartshuffle.dll"
         print("Candidate", hashlib.sha256(dll.read_bytes()).hexdigest(), flush=True)
         theme = profile / "verdant"

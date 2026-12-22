@@ -7,6 +7,15 @@ const path = require('node:path');
 const root = path.join(__dirname, '../theme/verdant');
 let passed = 0;
 function test(name, fn) { fn(); console.log('PASS ' + name); passed++; }
+test('script metadata, startup log, settings and bridge match the native version',()=>{
+  const native=fs.readFileSync(path.join(__dirname,'../src/version.hpp'),'utf8').match(/#define SS_VERSION "([^"]+)"/)[1];
+  for(const [file,pattern] of [
+    ['main.js',/window\.DefineScript[^\n]*version:'([^']+)'/],
+    ['app.js',/Smart Shuffle Chinese Verdant ([\d.]+) ready/],
+    ['views/settings.js',/upd\.current\|\|'([^']+)'/],
+    ['data/smartshuffle.js',/theme_version:'([^']+)'/]
+  ])assert.equal(fs.readFileSync(path.join(root,file),'utf8').match(pattern)[1],native,file);
+});
 function harness() {
   const writes = [], timers = new Map(); let next = 0,now=Date.now();
   const c = { console, Date:{now:()=>now}, Math, JSON, isFinite, Number,

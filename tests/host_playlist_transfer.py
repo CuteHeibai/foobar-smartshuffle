@@ -93,6 +93,14 @@ def main():
             assert state["source"] == source and state["component"] == version
             panel("open", pl=src)
             time.sleep(.4)
+            panel("hover-copy")
+            for _ in range(80):
+                if panel()["menuReady"]:
+                    break
+            one = panel("finish-copy")
+            assert one["clipboard"] == 1 and not one["cut"], one
+            assert not settled([a,b,c,d,b], [x], src)["transfers"]
+            print("PASS the same click point still copies after native commands load", flush=True)
             assert panel("select", items=[3, 1])["selection"] == [1, 3]
             copied = panel("track-menu", item=1, cut=False)
             assert copied["clipboard"] == 2 and not copied["cut"], copied

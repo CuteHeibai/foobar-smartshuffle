@@ -16,6 +16,40 @@ function context(){
  return {c,load,app,advance(ms){now+=ms;},tick(ms){now+=ms;c.scrollTick();},flush(){let jobs=[...timers.values()];timers.clear();jobs.forEach(fn=>fn());}};
 }
 function graphics(){return {SetTextRenderingHint(){},SetSmoothingMode(){},SetInterpolationMode(){},CalcTextHeight:(s,f)=>f.Size*1.3,CalcTextWidth:(s,f)=>Array.from(String(s)).length*f.Size*.9,MeasureString(s,f){return {Width:this.CalcTextWidth(s,f)};},DrawString(){},DrawImage(){},FillSolidRect(){},FillRoundRect(){},FillPolygon(){},DrawPolygon(){},FillEllipse(){},DrawEllipse(){},DrawLine(){},DrawRect(){}};}
+test('bottom-edge copy, cut and destination submenu keep their coordinates as plugin commands arrive',()=>{
+ for(const [height,scale,multi,play] of [[940,1,false,true],[940,1,true,false],[540,1.25,true,true],[720,1.5,false,true]]){
+  const {c,load}=context();load('ui/menus.js');const g=graphics(),calls=[];
+  Object.assign(c,{W:1340,H:height,UISCALE:scale,R:{barY:height-90},mx:-1,my:-1,ssSend:op=>{calls.push(op);return 'req';},ssPoll(){}});
+  const copy={label:'复制歌曲    Ctrl+C',run:()=>calls.push('copy')},cut={label:'剪切歌曲    Ctrl+X',run:()=>calls.push('cut')};
+  const dest={label:'添加到歌单',children:[{label:'目标',run:()=>calls.push('target')}]};
+  const local=[{label:'排到待播队尾'},{label:'下一首播放（保留来源）'},{label:'播放相似歌曲（电台）'},{separator:true},copy,cut,dest,
+   {label:'移动到歌单',children:[{label:'目标'}]},{label:'从此歌单移除',run:()=>calls.push('remove')}];
+  if(multi)local.unshift({label:'已选 2 首歌曲',heading:true});
+  const tracks=multi?['a','b']:['a'];
+  const menu={token:'token',items:[{label:'属性',command:2},{label:'转换',command:3}]};
+  if(play)menu.items.unshift({label:'播放',command:1});
+  if(!multi)menu.track_id='a';
+  for(const item of [copy,cut,dest]){
+   c.ssOpenNativeMenu('context',{tracks},height===940?400:1230,height-140,local);c.ssDrawMenuLevels(g);
+   const root=c.ssPopup.levels[0],offset=root.offsets[root.items.indexOf(item)];
+   if(offset+root.rowHeight>root.visibleHeight)root.scroll=Math.min(root.max,offset-root.rowHeight);
+   c.ssDrawMenuLevels(g);
+   function box(what){return c.SS_MENU_HB.find(b=>b.item===what);}
+   function coords(b){assert.ok(b,'missing row '+item.label);return [b.x0,b.y0,b.x1,b.y1];}
+   const before=coords(box(item));
+   c.mx=(before[0]+before[2])/2;c.my=(before[1]+before[3])/2;c.ssPopupMove(c.mx,c.my);
+   if(item===dest)c.ssDrawMenuLevels(g);
+   const child=item===dest&&coords(box(dest.children[0]));
+   c.ssAcceptMenu({id:'req',tracks},{response:{ok:true,menu}});c.ssDrawMenuLevels(g);
+   assert.deepEqual(coords(box(item)),before,item.label+' must not move');
+   if(item===dest)assert.deepEqual(coords(box(dest.children[0])),child);
+   const hit=child||before;
+   c.ssPopupClick((hit[0]+hit[2])/2,(hit[1]+hit[3])/2);
+   assert.equal(calls.at(-1),item===copy?'copy':item===cut?'cut':'target');
+   assert.ok(!calls.includes('remove'));
+  }
+ }
+});
 test('both library lists reserve a four-digit number column even before reaching 1000 tracks',()=>{
  const {c,load}=context();load('views/cards.js');
  for(const scale of [1,1.25])assert.equal(c.ssTrackNumberWidth(scale,99),c.ssTrackNumberWidth(scale,9999));

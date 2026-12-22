@@ -5,7 +5,7 @@ function transferFixtureKey(k){
   return k===17?transferCtrl:k===16?transferShift:utils.IsKeyPressed(k);
 }
 (function(){
-  var seen='',send=ssSend,transfers=0,lockOnSend=-1;
+  var seen='',send=ssSend,transfers=0,lockOnSend=-1,copyPoint=null;
   ssSend=function(op,args,reply){
     if(op==='metadata')return '';
     if(op==='tracks_transfer'){
@@ -90,6 +90,18 @@ function transferFixtureKey(k){
     }else if(j.op==='key'){
       if([27,65,67,86,88].indexOf(j.keycode)<0)throw Error('unsupported key');
       key(j.keycode);
+    }else if(j.op==='hover-copy'){
+      paint();
+      var bottom=point(HB_TR.find(function(r){return r.item===4;}));
+      on_mouse_rbtn_up(bottom[0],bottom[1]);paint();
+      copyPoint=point(SS_MENU_HB.find(function(b){return b.item&&/^复制歌曲/.test(b.item.label);}));
+      on_mouse_move(copyPoint[0],copyPoint[1],0);
+    }else if(j.op==='finish-copy'){
+      if(!ssPopup||!ssPopup.token)throw Error('SDK menu missing');
+      paint('ready-menu');
+      var current=ssPopupHit(copyPoint[0],copyPoint[1]);
+      if(!current||!current.item||!/^复制歌曲/.test(current.item.label))throw Error('clipboard row moved');
+      on_mouse_lbtn_down(copyPoint[0],copyPoint[1],1);on_mouse_lbtn_up(copyPoint[0],copyPoint[1],0);
     }else if(j.op==='track-menu'){
       paint();
       var a=point(HB_TR.find(function(r){return r.item===j.item;}));
@@ -113,7 +125,7 @@ function transferFixtureKey(k){
       }
       if(j.blocked)ssClosePopup();else ssPopupChoose(entry);
     }else if(j.op!=='state')throw Error('unknown test action');
-    return {active:plman.ActivePlaylist,source:ssState&&ssState.source,clipboard:ssTrackClipboard&&ssTrackClipboard.args.tracks.length,
+    return {menuReady:!!(ssPopup&&ssPopup.token),active:plman.ActivePlaylist,source:ssState&&ssState.source,clipboard:ssTrackClipboard&&ssTrackClipboard.args.tracks.length,
       visible:HB_PL.map(function(r){return r.i;}),scroll:navScroll,transfers:transfers,cut:!!(ssTrackClipboard&&ssTrackClipboard.cut),pending:!!ssTransferPending,selection:ssMainSelect.selectedIndices(),toast:ssToast&&ssToast.text,
       playlists:(ssState&&ssState.playlists||[]).length};
   }
