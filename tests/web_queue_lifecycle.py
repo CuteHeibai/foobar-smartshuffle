@@ -88,3 +88,18 @@ def run_queue_lifecycle(host, files):
     assert not priority(state())
     restart([])
     check(True, "cleared priority queue stays empty after a second clean restart")
+
+    temporary = host.fixture("setup", name="__verdant_np__", files=[files[i] for i in (5, 6, 5, 7)])["playlist"]
+    host.request("play", playlist=temporary, item=1)
+    guid = wait_for_track(b)["source"]
+    restart([])
+    current = state()
+    assert current["source_name"] == "__verdant_np__"
+    restored = next(p["index"] for p in host.fixture("status")["names"] if p["name"] == "__verdant_np__")
+    assert host.fixture("items", playlist=restored)["items"] == [a, b, a, c]
+    host.request("play_start")
+    wait_for_track(b)
+    host.bridge.wait(lambda r: r.get("pid") == host.process.pid and not r.get("seek_pending"), timeout=10)
+    host.fixture("seek", time=59.3)
+    wait_for_track(a, b)
+    check(True, "temporary source, duplicate order and next item survive cold restart")

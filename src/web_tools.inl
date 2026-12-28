@@ -91,14 +91,25 @@ bool web_tools_request(uint64_t id,const std::string& op,const json& f){
                     liked=liked&&personalReady&&personal.contains("favorites",track);
                 }
             }
-            if(key=="selection_flags")result={{"later",later},{"liked",liked}};
+            if(key=="selection_flags") result={{"later",later},{"liked",liked}};
             else{
                 webMenuToken.clear();webMenuTrack.clear();
                 result=nativeMenus.open_context(selected);
+                size_t tagged=0;
+                for(auto& h:selected){
+                    metadb_info_container::ptr cached;
+                    if(h->get_info_ref(cached)&&cached->info().get_replaygain().is_track_gain_present())++tagged;
+                }
+                result["tagged"]=tagged;
                 webMenuSession=webSession;
                 webMenuToken=result.at("token").get<std::string>();
             }
         }else if(key=="settings:playback"){
+            t_replaygain_config rg;replaygain_manager::get()->get_core_settings(rg);
+            using RG=t_replaygain_config;
+            const bool gain=rg.m_processing_mode==RG::processing_mode_gain||rg.m_processing_mode==RG::processing_mode_gain_and_peak;
+            result["gain"]=!gain||rg.m_source_mode==RG::source_mode_none?"off":
+                rg.m_source_mode==RG::source_mode_track?"track":rg.m_source_mode==RG::source_mode_album?"album":"order";
             result["devices"]=call({{"op","outputs"}}).at("devices");
             try{result["dsp"]=native_ss::dsp_panel::query_state();}
             catch(...){result["dsp"]=native_ss::dsp_panel::describe({},{});}
@@ -139,7 +150,52 @@ bool web_tools_request(uint64_t id,const std::string& op,const json& f){
     }
     json cmd;
     if(op=="tool_change"){
-        if(key=="output"){
+        if(key=="gain"){
+            auto manager=replaygain_manager::get();
+            t_replaygain_config config;manager->get_core_settings(config);
+            using RG=t_replaygain_config;
+            const auto mode=f.at("mode").get<std::string>();
+            if(mode=="off"){config.m_source_mode=RG::source_mode_none;config.m_processing_mode=RG::processing_mode_none;}
+            else{
+                if(mode=="track")config.m_source_mode=RG::source_mode_track;
+                else if(mode=="album")config.m_source_mode=RG::source_mode_album;
+                else if(mode=="order")config.m_source_mode=RG::source_mode_byPlaybackOrder;
+                else throw std::runtime_error("不支持的音量均衡模式");
+                config.m_processing_mode=RG::processing_mode_gain_and_peak;
+            }
+            manager->set_core_settings(config);
+            web_reply(id,{{"ok",true}});return true;
+        }else if(key=="scan_gain"){
+            // Only the host's per-file scanner is allowed here. No automatic tag writes.
+            metadb_handle_list list;
+            const auto scope=f.at("scope").get<std::string>();
+            if(scope=="library")library_manager::get()->get_all_items(list);
+            else if(scope=="selection"){
+                const auto ids=f.at("tracks").get<std::vector<std::string>>();
+                if(ids.empty()||ids.size()>1024)throw std::runtime_error("请选择 1 至 1024 首歌曲");
+                for(const auto& id:ids)list.add_item(web_handle(id));
+            }else throw std::runtime_error("未指定扫描范围");
+            if(!list.get_count())throw std::runtime_error("没有可扫描的歌曲");
+            native_ss::MenuBridge scannerMenu;
+            const auto menu=scannerMenu.open_context(list);
+            const auto findScan=[](auto&& self,const json& nodes)->unsigned{
+                for(const auto& n:nodes){
+                    if(n.value("disabled",false))continue;
+                    if(n.contains("children")){if(auto id=self(self,n.at("children")))return id;}
+                    auto label=n.value("label",std::string{});
+                    label=label.substr(0,label.find('\t'));
+                    label.erase(std::remove(label.begin(),label.end(),'&'),label.end());
+                    if(label=="Scan per-file track gain"||label=="扫描每个文件的音轨增益"||label=="逐个扫描音轨增益")
+                        return n.value("command",0u);
+                }
+                return 0;
+            };
+            const auto command=findScan(findScan,menu.at("items"));
+            if(!command)throw std::runtime_error("未找到逐曲扫描命令，请检查 foobar2000 的 ReplayGain 扫描组件");
+            DialogGuard guard(dispatchBusy);
+            scannerMenu.execute(menu.at("token").get<std::string>(),command);
+            web_reply(id,{{"ok",true}});return true;
+        }else if(key=="output"){
             cmd={{"op","set_output"},{"output_id",f.at("output_id")},{"device_id",f.at("device_id")}};
         }else if(key=="crossfade"||key=="equalizer"){
             json entry={{"enabled",f.at("enabled").get<bool>()}};

@@ -234,7 +234,8 @@ function ssAcceptState(s){
       try{window.SetProperty('SmartShuffle: reduce motion',ssReducedMotion);}catch(e){}
     }
     if(s.web_frontend.visible!==!!priorWeb.visible)repaintAll();
-    else if(s.web_frontend.visible&&!!s.web_frontend.immersive!==!!priorWeb.immersive)
+    else if(s.web_frontend.visible&&(!!s.web_frontend.immersive!==!!priorWeb.immersive||
+      s.web_frontend.session!==priorWeb.session||(s.theme&&s.theme.appearance!==(previous.theme||{}).appearance)))
       window.RepaintRect(0,0,W,ssWebTitleHeight());
     if(s.web_frontend.error&&priorWeb.error!==s.web_frontend.error&&typeof ssShowToast==='function')ssShowToast(s.web_frontend.error);
   }

@@ -7,6 +7,7 @@ import type { Request, State, Track } from './model'
 type MenuItem={label:string;checked?:boolean;disabled?:boolean;separator?:boolean;command?:number;children?:MenuItem[]}
 type Device={name:string;output_id:string;device_id:string;active:boolean}
 type Details={
+  gain?:string;tagged?:number
   reduce?:boolean;devices?:Device[];dsp?:{crossfade:{enabled:boolean;available:boolean;duration_ms:number};
     equalizer:{enabled:boolean;available:boolean;preset:string}}
   personal?:boolean;history?:boolean;favorites?:boolean;listening?:boolean;enabled?:boolean
@@ -134,10 +135,20 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
       {hint&&<small>{hint}</small>}<ChevronRight className="end"/></button>
   }
   const reload=()=>{tell('');set(undefined);refresh(t=>t+1)}
+  function scanGain(all:boolean){
+    const target=all?'整个音乐库':'所选 '+(tracks?.length??0)+' 首歌曲'
+    return action(all?'扫描整个音乐库':'扫描所选歌曲的音量',()=>confirming({
+      label:'逐曲扫描'+target+'的音量？扫描完成后，只有在 foobar2000 中确认更新标签才会写入音乐文件。现在开始扫描吗',
+      run:()=>change('scan_gain',all?{scope:'library'}:{scope:'selection',tracks:tracks||[]},'已请求扫描，请查看播放器提示',true)
+    }),'ReplayGain')
+  }
   function body(d:Details):ReactNode{
     if(menu){
       const groups=menuGroups((d.items||[]) as MenuItem[],query)
       return <>
+        {panel==='selection'&&!query&&<section><h3>音量均衡</h3>
+          <p>{d.tagged??0} / {tracks?.length??0} 首有单曲增益。可在“播放与音频”开启均衡。</p>
+          {scanGain(false)}</section>}
         <div className="commandSearch">
           <input type="search" aria-label="搜索命令" placeholder="搜索命令或分组" value={query} onChange={e=>search(e.target.value)}/>
         </div>
@@ -176,6 +187,12 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
             {choose('播放模式',s.enabled?'smart':String(s.nativeOrder??0),{smart:'智能随机',0:'顺序播放',1:'列表循环',2:'单曲循环'},
               mode=>mode==='smart'?send('mode',{enabled:true}):send('play_order',{order:Number(mode)}))}
             {s.enabled&&choose('随机策略',s.strategy||'round',{round:'整轮',free:'自由偏好'},value=>send('strategy',{value}))}
+          </section>
+          <section><h3>音量均衡</h3>
+            {choose('回放增益',d.gain??'off',{off:'关闭',track:'逐曲均衡',album:'按专辑均衡',order:'跟随播放顺序'},
+              mode=>change('gain',{mode},'已更新回放增益，从下一首生效'))}
+            <p>逐曲模式拉近歌曲间的音量差，专辑模式保留曲间动态。需要 ReplayGain 标签。开启时会根据已有峰值防止削波。</p>
+            {scanGain(true)}
           </section>
           <section><h3>音频输出</h3>
             {choose('输出设备',String(chosen),Object.fromEntries(devices.map((v,i)=>[i,v.name])),i=>device(Number(i)),!devices.length)}

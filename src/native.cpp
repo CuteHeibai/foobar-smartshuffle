@@ -680,7 +680,7 @@ public:
         const size_t srcPi=index_of_source();
         // A track played via the queue can also belong to an ordinary playlist.
         // Resume the selected full library when that track belongs to it.
-        const bool useLibrary=source_name()==Library;
+        const bool useLibrary=source_name()==Library||temporarySources.count(source)!=0;
         const size_t preferred=useLibrary?srcPi:savedPi;
         const size_t fallback=useLibrary?savedPi:srcPi;
         for(size_t candidate:{preferred,fallback==preferred?~size_t(0):fallback}){
@@ -1322,7 +1322,7 @@ public:
             preview->token.clear();previewDirty=true;autoApply=false;previewBatch.reset();
         }
         queueSnapshot=std::move(next);
-        if(own&&user&&!queueFixScheduled){queueFixScheduled=true;fb2k::inMainThread([this]{queueFixScheduled=false;if(!quitting){remove_owned_queue();changed=true;}});}
+        if(own&&user&&!queueFixScheduled){queueFixScheduled=true;fb2k::inMainThread([this,life=alive]{if(!life->load())return;queueFixScheduled=false;if(!quitting){remove_owned_queue();changed=true;}});}
         changed=true;
     }
     void queue_event(metadb_handle_ptr h){
@@ -1903,8 +1903,9 @@ public:
             if(!managed&&!route)continue;
             auto guid=guidstr(pm->playlist_get_guid(i));
             if(route&&!temporarySources.count(guid))continue;
-            // The full-library playlist is a resumable source even while the player is stopped.
-            if(name==Library&&guid==source)continue;
+            // Preserve the selected source and its round across stop, shutdown and cold start.
+            // Managed is a separate staging list and can still be discarded.
+            if(route&&guid==source)continue;
             if(pc->is_playing()&&(i==playing||(managed&&enabled)||(route&&i==index_of_source())))continue;
             bool queued=false;for(auto& q:queue)if(q.m_playlist==i){queued=true;break;}
             if(queued)continue;
@@ -2737,11 +2738,12 @@ public:
             const auto previousWindow = themeWindow;
             themeVersion = req.at("theme_version").get<std::string>();
             themeWindow = req.value("theme_window", uint64_t(0));
+            if(themeWindow!=previousWindow)nativeAppearanceSynced=false;
             themeUIWizard = req.value("ui_wizard", false);
             const auto panel = reinterpret_cast<HWND>(static_cast<uintptr_t>(themeWindow));
             hoverFocus.set_surface(web.visible()?nullptr:panel);
             // A state handshake can reinitialize chrome for the same window.
-            if (themeWindow != previousWindow || op == "state") darken_frame();
+            if (previousWindow != themeWindow || op == "state") darken_frame();
             reader.attach(panel);
             readerAction=nullptr;
         }
@@ -2752,6 +2754,7 @@ public:
             const bool ready = req.at("theme_chrome_ready").get<bool>();
             const bool readinessChanged = themeChromeReady != ready;
             themeChromeReady = ready;
+            if(!ready)nativeAppearanceSynced=false;
             const bool needsAppearanceSync = ready && !nativeAppearanceSynced;
             if (needsAppearanceSync) apply_native_appearance();
             if (readinessChanged || op == "state" || (needsAppearanceSync && nativeAppearanceSynced))

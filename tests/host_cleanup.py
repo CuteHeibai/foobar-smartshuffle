@@ -46,10 +46,10 @@ subprocess.run([str(ROOT / 'test-player/foobar2000.exe'), '/stop'], check=True)
 until = time.monotonic() + 10
 while time.monotonic() < until:
     names = [p['name'] for p in fixture('status')['names']]
-    if '__verdant_np__' not in names and '__smartshuffle__' not in names:
+    if '__smartshuffle__' not in names:
         break
-assert '__verdant_np__' not in names and '__smartshuffle__' not in names
-print('PASS Stop removes the completed temporary source and managed playback list', flush=True)
+assert '__verdant_np__' in names and '__smartshuffle__' not in names
+print('PASS Stop retains the selected temporary source and releases staging', flush=True)
 removed = fixture('cleanup')['removed']
 names = fixture('status')['names']
 music = next(p['index'] for p in names if p['name'] == 'Music')

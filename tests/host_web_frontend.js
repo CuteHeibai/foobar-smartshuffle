@@ -499,6 +499,13 @@
   window.dispatchEvent(new KeyboardEvent('keydown',{key:',',ctrlKey:true}));
   (await wait(()=>byName('播放与音频'))).click();
   await wait(()=>document.querySelector('.toolDetail[data-panel="settings:playback"] select'));
+  const gain=()=>[...document.querySelectorAll('.toolDetail label')].find(el=>el.textContent.includes('回放增益'))?.querySelector('select');
+  if(!gain())throw Error('missing ReplayGain');
+  const oldGain=gain().value;
+  for(const mode of ['track','album','off',oldGain]){
+    gain().value=mode;gain().dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>gain()&&!gain().disabled&&gain().value===mode);
+  }
   byName('返回设置').click();
   await wait(()=>!document.querySelector('.toolDetail')&&byName('播放与音频'));
   (await wait(()=>byName('关闭工具'))).click();

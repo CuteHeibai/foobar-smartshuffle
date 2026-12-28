@@ -426,7 +426,10 @@ function ssWebVisible(){
 function ssWebTitle(gr){
   var height=ssWebTitleHeight();
   var lyrics=typeof ssState!=='undefined'&&ssState&&ssState.web_frontend&&ssState.web_frontend.immersive;
-  gr.FillSolidRect(0,0,W,height,lyrics?COL.fsBase:COL.base);
+  var mode=typeof ssState!=='undefined'&&ssState&&ssState.theme&&ssState.theme.appearance;
+  var palette=(mode==='dark'||mode==='light')&&
+    (typeof SS_APPEARANCE==='undefined'||SS_APPEARANCE!==mode)?ssPalette(mode):COL;
+  gr.FillSolidRect(0,0,W,height,lyrics?palette.fsBase:palette.base);
   if(typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
   HB_MENU=[];HB_TOP_ACTIONS=[];
   MENU_END=drawWindowControls(gr,height);TOP_RIGHT_W=0;

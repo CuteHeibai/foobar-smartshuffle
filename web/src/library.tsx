@@ -102,7 +102,7 @@ export function QueueEntryMenu({entry,state,menuId,close,tools}:{
         <ListPlus/>加入歌单{entry.list?.writable?'或移动':''}<ChevronRight className="end"/></button>
       {branch('收藏与稍后听',Heart)}
       <button {...item} aria-haspopup="dialog" onClick={()=>{finish();if(player.demo)notify('歌曲工具在安装版中打开');else tools(ids)}}>
-        <FolderOpen/>文件与标签<ChevronRight className="end"/></button>
+        <FolderOpen/><span>文件与标签<small>音量均衡、歌曲属性</small></span><ChevronRight className="end"/></button>
       {entry.list?.writable&&<button {...item} className="removeSong" aria-haspopup="dialog" onClick={()=>transfer('remove')}>
         <X/>从此歌单移除</button>}
     </>}
