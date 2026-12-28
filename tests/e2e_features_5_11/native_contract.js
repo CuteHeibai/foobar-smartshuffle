@@ -361,7 +361,9 @@ test(2, 5, 'shortcut discovery queries both scopes independently and preserves t
 
 test(2, 6, 'play_match tries the saved playlist and exact subsong before building the fallback', () => {
     const body = extractBlock(readUtf8(nativeCppPath), /else if\(op=="play_match"\)/);
-    const fallback = body.indexOf('find_or_create_playlist("__verdant_np__")');
+    const helper = extractBlock(readUtf8(nativeCppPath), /void play_matched_list\(/);
+    assert.ok(helper.includes('find_or_create_playlist("__verdant_np__")'));
+    const fallback = body.indexOf('play_matched_list(list,');
     assert.ok(fallback >= 0);
     const beforeFallback = body.slice(0, fallback);
     assert.match(beforeFallback, /"source_guid"/);

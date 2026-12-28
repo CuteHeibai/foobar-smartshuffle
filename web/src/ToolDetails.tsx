@@ -12,6 +12,7 @@ type Details={
     equalizer:{enabled:boolean;available:boolean;preset:string}}
   personal?:boolean;history?:boolean;favorites?:boolean;listening?:boolean;enabled?:boolean
   locked?:boolean;font_bold?:boolean;karaoke_fill?:boolean;mode?:string;color_preset?:string;font_size?:number
+  width?:number;experimental_lyrics?:boolean;has_lyrics?:boolean
   opacity?:number;offset_ms?:number;online_lyrics?:boolean;auto_search_eslyric?:boolean;align_lyrics?:boolean
   actions?:{id:string;label:string;key:string;error:string}[]
   current?:string;available?:boolean;automatic?:boolean;checking?:boolean;error?:string;phase?:string;release?:{version:string}
@@ -74,6 +75,7 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
   const [confirm,confirming]=useState<{label:string;run:()=>void}>()
   const [name,rename]=useState('')
   const header=useRef<HTMLButtonElement>(null)
+  const lyricStatus=panel==='settings:desktop_lyrics'?[s.desktopLyrics,s.desktopLocked,s.current?.id,s.lyricsRevision].join('|'):''
   const current=panel==='track'?s.current?.id:undefined
   const [startDay]=useState(()=>localDay(0))
   const laterRevision=panel==='later'?s.personalRevision:0
@@ -104,7 +106,7 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
     }
     load()
     return ()=>{alive=false;clearTimeout(timer)}
-  },[panel,current,tick,offset,days,menu,laterRevision,startDay,tracks])
+  },[panel,current,tick,offset,days,menu,laterRevision,startDay,tracks,lyricStatus])
   async function send(op:string,fields:Request,success='已更新',quit=false){
     if(busy)return
     lock(true);tell('')
@@ -135,11 +137,14 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
       {hint&&<small>{hint}</small>}<ChevronRight className="end"/></button>
   }
   const reload=()=>{tell('');set(undefined);refresh(t=>t+1)}
-  function scanGain(all:boolean){
-    const target=all?'整个音乐库':'所选 '+(tracks?.length??0)+' 首歌曲'
-    return action(all?'扫描整个音乐库':'扫描所选歌曲的音量',()=>confirming({
-      label:'逐曲扫描'+target+'的音量？扫描完成后，只有在 foobar2000 中确认更新标签才会写入音乐文件。现在开始扫描吗',
-      run:()=>change('scan_gain',all?{scope:'library'}:{scope:'selection',tracks:tracks||[]},'已请求扫描，请查看播放器提示',true)
+  function scanGain(scope:'selection'|'current'|'library'){
+    const all=scope==='library',song=scope==='current'?s.current:undefined
+    const ids=song?[song.id]:tracks||[]
+    const target=all?'整个音乐库':song?'《'+song.title+'》':'所选 '+ids.length+' 首歌曲'
+    const label=all?'扫描整个音乐库':song?'扫描当前歌曲':'扫描所选歌曲的音量'
+    return action(label,()=>confirming({
+      label:'扫描'+target+'的逐曲增益？扫描结束后，请在 foobar2000 中核对结果，再决定是否更新标签。继续扫描吗',
+      run:()=>change('scan_gain',all?{scope:'library'}:{scope:'selection',tracks:ids},'已请求扫描，请查看播放器提示',true)
     }),'ReplayGain')
   }
   function body(d:Details):ReactNode{
@@ -148,7 +153,7 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
       return <>
         {panel==='selection'&&!query&&<section><h3>音量均衡</h3>
           <p>{d.tagged??0} / {tracks?.length??0} 首有单曲增益。可在“播放与音频”开启均衡。</p>
-          {scanGain(false)}</section>}
+          {scanGain('selection')}</section>}
         <div className="commandSearch">
           <input type="search" aria-label="搜索命令" placeholder="搜索命令或分组" value={query} onChange={e=>search(e.target.value)}/>
         </div>
@@ -192,7 +197,8 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
             {choose('回放增益',d.gain??'off',{off:'关闭',track:'逐曲均衡',album:'按专辑均衡',order:'跟随播放顺序'},
               mode=>change('gain',{mode},'已更新回放增益，从下一首生效'))}
             <p>逐曲模式拉近歌曲间的音量差，专辑模式保留曲间动态。需要 ReplayGain 标签。开启时会根据已有峰值防止削波。</p>
-            {scanGain(true)}
+            {s.current&&scanGain('current')}
+            {scanGain('library')}
           </section>
           <section><h3>音频输出</h3>
             {choose('输出设备',String(chosen),Object.fromEntries(devices.map((v,i)=>[i,v.name])),i=>device(Number(i)),!devices.length)}
@@ -210,27 +216,36 @@ export function ToolDetails({state:s,tracks,panel,title,page,back,close}:Props) 
       }
       case 'settings:desktop_lyrics':{
         const patch=(option:string)=>(value:boolean|number|string)=>change('lyrics',{option,value})
-        const step=(key:string,label:string,value:number,unit:string,delta:number,min:number,max:number)=>
+        const step=(key:string,label:string,value:number,unit:string,delta:number,min:number,max:number,write=patch(key))=>
           <div className="toolField"><span>{label}</span>
-            <button disabled={busy||value<=min} aria-label={'减小'+label} onClick={()=>patch(key)(Math.max(min,value-delta))}>−</button>
+            <button disabled={busy||value<=min} aria-label={'减小'+label} onClick={()=>write(Math.max(min,value-delta))}>−</button>
             <output>{value} {unit}</output>
-            <button disabled={busy||value>=max} aria-label={'增大'+label} onClick={()=>patch(key)(Math.min(max,value+delta))}>＋</button></div>
+            <button disabled={busy||value>=max} aria-label={'增大'+label} onClick={()=>write(Math.min(max,value+delta))}>＋</button></div>
         return <>
           <section>
             {toggle('显示桌面歌词',d.enabled,patch('enabled'))}
-            {toggle('锁定位置',d.locked,patch('locked'))}
+            {toggle('锁定并穿透鼠标',d.locked,patch('locked'))}
+            <p>{d.locked?'右键底栏歌词按钮，即可回到这里解锁。':'解锁后可拖动桌面歌词，也可以拖动两侧调整宽度。'}</p>
+            {d.enabled&&!d.has_lyrics&&<p role="status">{s.current?'当前尚无可显示的歌词':'开始播放后显示歌词'}</p>}
             {choose('显示方式',d.mode||'bilingual',{single:'单行',double:'双行',bilingual:'双语'},patch('mode'))}
             {choose('高亮颜色',d.color_preset||'apple_blue',{apple_blue:'蓝色',apple_white:'白色',cover:'跟随封面',mint:'薄荷',gold:'金色',netease_red:'红色'},patch('color_preset'))}
             {step('font_size','字号',d.font_size??28,'pt',2,18,56)}
+            {step('width','窗口宽度',d.width??760,'px',40,420,1400,patch('width'))}
+            {step('opacity','不透明度',Math.round(100*(d.opacity??.95)),'%',5,30,100,v=>patch('opacity')(Number(v)/100))}
             {step('offset_ms','时间偏移',d.offset_ms??0,'ms',100,-10000,10000)}
             {toggle('加粗文字',d.font_bold,patch('font_bold'))}
-            {toggle('逐字高亮',d.karaoke_fill,patch('karaoke_fill'))}
             {action('重置位置',()=>patch('reset_position')(true))}
           </section>
           <section>
-            {toggle('联网查找歌词',d.online_lyrics,patch('online_lyrics'))}
             {toggle('自动搜索 ESLyric',d.auto_search_eslyric,patch('auto_search_eslyric'))}
-            {toggle('歌词时间对齐',d.align_lyrics,patch('align_lyrics'))}
+            {toggle('实验性逐字歌词',d.experimental_lyrics,patch('experimental_lyrics'))}
+            <p>同时应用于全屏和桌面歌词。关闭时按句显示，并保留逐字设置。</p>
+            {d.experimental_lyrics&&<>
+              {toggle('逐字高亮',d.karaoke_fill,patch('karaoke_fill'))}
+              {toggle('联网查找与预取歌词',d.online_lyrics,patch('online_lyrics'))}
+              {toggle('本地歌词时间对齐',d.align_lyrics,patch('align_lyrics'))}
+              <p>联网查找会发送歌名和歌手。本地对齐需要 Whisper tiny 模型。</p>
+            </>}
           </section>
         </>
       }

@@ -7,7 +7,7 @@ import { Album as Disc, AudioLines, ChevronLeft, ChevronRight, Clock3, Heart, Ho
 import {lists,PlaylistActions,PlaylistShortcuts,type ListRequest} from './PlaylistActions'
 import { player } from 'player-source'
 import { buildIndex, formatTime, matches, playbackName, type State } from './model'
-import { act, Art, ArtRevision, Bar, Icon, PlayIcon, Preference, Stage, usePage } from './components'
+import { act, notify, Art, ArtRevision, Bar, Icon, PlayIcon, Preference, Stage, usePage } from './components'
 import { Albums, Rows, Spotlight, play } from './library'
 import { PreviewControls } from './PreviewControls'
 import { Tools, MiniBar, type ToolPage } from './Tools'
@@ -74,7 +74,11 @@ function Player({state:s}: {state:State}) {
   if (s.volume > -100) lastVolume.current = s.volume
   const [prefs, setPrefs] = useState(false)
   const [tools, setTools] = useState<ToolPage|null>(null)
-  const [initialTool,setInitialTool] = useState<'file'|'later'|'collections'>()
+  const [initialTool,setInitialTool] = useState<'file'|'later'|'collections'|'settings:desktop_lyrics'>()
+  function lyricSettings(){
+    if(player.demo){notify('桌面歌词在安装版中使用');return}
+    setPanel('');setInitialTool('settings:desktop_lyrics');setTools('设置')
+  }
   const [listDialog,showListDialog]=useState<ListRequest>()
   useEffect(()=>{
     const handle=(event:Event)=>showListDialog((event as CustomEvent<ListRequest>).detail)
@@ -242,7 +246,7 @@ function Player({state:s}: {state:State}) {
   </>
   if(s.miniPlayer)return <MiniBar state={s}/>
   const shortcuts=<PlaylistShortcuts s={s} home={home} openTool={key=>{setInitialTool(key);setTools('常用')}}/>
-  const transport=<Bar state={s} hero={home} liked={liked} detail={detail} open={()=>showDetail(true)} queue={!!panel} restoreVolume={lastVolume.current}
+  const transport=<Bar lyricSettings={lyricSettings} state={s} hero={home} liked={liked} detail={detail} open={()=>showDetail(true)} queue={!!panel} restoreVolume={lastVolume.current}
     toggleQueue={()=>setPanel(panel?'':'queue')} fallback={featured[0]} start={()=>play(featured,0)}/>
   return <>
     <div className={'shell ' + (home?'listening':'browsing')} inert={detail}>
@@ -345,7 +349,7 @@ function Player({state:s}: {state:State}) {
         </div>}
       </section>
     </div>
-    {detail && s.current && <Stage state={s} liked={liked} back={()=>showDetail(false)} restoreVolume={lastVolume.current}
+    {detail && s.current && <Stage lyricSettings={lyricSettings} state={s} liked={liked} back={()=>showDetail(false)} restoreVolume={lastVolume.current}
       toggleQueue={()=>setStageQueue(q=>!q)} queue={stageQueue ? <>
         {queueSections}
         {priority.done && upcoming.done && !priority.total && !upcoming.total && <p role="status">暂无待播歌曲</p>}

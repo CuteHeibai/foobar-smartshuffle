@@ -10,6 +10,8 @@ if($TestsOnly){
     try {
         & cmd.exe /d /c "`"$envBat`" >nul && cl /nologo /std:c++20 /EHsc /MD /O2 /utf-8 /I vendor /I src tests\core_tests.cpp src\core.cpp /Fe:build\core_tests.exe /Fo:build\ && build\core_tests.exe"
         if($LASTEXITCODE){throw "Core tests failed ($LASTEXITCODE)"}
+        & cmd.exe /d /c "`"$envBat`" >nul && cl /nologo /std:c++20 /EHsc /MD /O2 /utf-8 /I src tests\wheel_guard_tests.cpp user32.lib /Fe:build\wheel_guard_tests.exe /Fo:build\wheel-guard.obj && build\wheel_guard_tests.exe"
+        if($LASTEXITCODE){throw "Wheel guard tests failed ($LASTEXITCODE)"}
         if(-not $Windowless){
             & cmd.exe /d /c "`"$envBat`" >nul && cl /nologo /std:c++20 /EHsc /MD /O2 /utf-8 /I src tests\focus_policy_tests.cpp user32.lib /Fe:build\focus_policy_tests.exe /Fo:build\focus-policy.obj && build\focus_policy_tests.exe"
             if($LASTEXITCODE){throw "Hover focus tests failed ($LASTEXITCODE)"}

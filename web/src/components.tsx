@@ -1,5 +1,5 @@
 import { createContext, useContext, useCallback, useId, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { AudioLines, ChevronDown, ChevronUp, Disc3, Heart, ListMusic, MicVocal, Pause, Play, SkipBack,
+import { AudioLines, ChevronDown, ChevronUp, Disc3, Monitor, Heart, ListMusic, MicVocal, Pause, Play, SkipBack,
   SkipForward, SlidersHorizontal, Shuffle, ListOrdered, Repeat, Repeat1, VolumeX, Volume2, X, RotateCcw, Check } from 'lucide-react'
 import { canApply, clamp, decibels, findLine, formatTime, groupLines, loudness, pageKey, playbackName, pointAt, rangePreview, titleScrollSeconds,
   type Line, type Page, type Request, type State, type Track } from './model'
@@ -189,8 +189,8 @@ function Volume({value,restore}: {value:number;restore:number}) {
   </Icon>
   <Range label="音量" value={loudness(value)} max={100} change={v => act('volume',{value:decibels(v)})}/></span>
 }
-export function Bar({state, liked, detail, queue, toggleQueue, open, hero=false, fallback, start,restoreVolume}: {
-  hero?:boolean; fallback?:Track; start?:()=>void
+export function Bar({state, lyricSettings, liked, detail, queue, toggleQueue, open, hero=false, fallback, start,restoreVolume}: {
+  lyricSettings:()=>void; hero?:boolean; fallback?:Track; start?:()=>void
   restoreVolume:number
   state:State; liked:boolean; detail:boolean; queue:boolean; toggleQueue:()=>void; open:()=>void
 }) {
@@ -221,7 +221,13 @@ export function Bar({state, liked, detail, queue, toggleQueue, open, hero=false,
     </div>
     <div className="center"><Transport state={state} start={!state.current && fallback ? start : undefined}/><Seek state={state}/></div>
     <div className="tools">
-      <Icon name="歌词" disabled={!state.current} onClick={open}><MicVocal/>{hero && <span>歌词</span>}</Icon>
+      <button className={'icon'+(state.desktopLyrics?' active':'')} aria-label="歌词"
+        data-tip={state.current?'展开歌词 · 右键设置桌面歌词':'桌面歌词设置'}
+        aria-description="右键或按 Shift + F10 打开桌面歌词设置"
+        onClick={state.current?open:lyricSettings}
+        onContextMenu={e=>{e.preventDefault();lyricSettings()}}
+        onKeyDown={e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();lyricSettings()}}}>
+        <MicVocal/>{hero && <span>歌词</span>}</button>
       {!hero && <Icon name="待播队列" hint={queue?'收起待播队列':'查看待播、调整顺序'} extra="queueToggle" active={queue} onClick={toggleQueue}>
         <ListMusic/>{!!state.priorityCount&&<span className="queueCount" aria-hidden>{state.priorityCount}</span>}
       </Icon>}
@@ -230,8 +236,8 @@ export function Bar({state, liked, detail, queue, toggleQueue, open, hero=false,
   </footer>
 }
 
-export function Stage({state:s, back, liked,queue,toggleQueue,restoreVolume}: {
-  state:State; back:()=>void; liked:boolean; queue:ReactNode;toggleQueue:()=>void;restoreVolume:number
+export function Stage({state:s, lyricSettings, back, liked,queue,toggleQueue,restoreVolume}: {
+  lyricSettings:()=>void; state:State; back:()=>void; liked:boolean; queue:ReactNode;toggleQueue:()=>void;restoreVolume:number
 }) {
   const song = s.current!
   useLayoutEffect(()=>{
@@ -293,6 +299,7 @@ export function Stage({state:s, back, liked,queue,toggleQueue,restoreVolume}: {
     <Icon name="收起正在播放" extra="back" onClick={back}><ChevronDown/></Icon>
     <div className="stageTools">
       <Volume value={s.volume} restore={restoreVolume}/>
+      <Icon name="桌面歌词设置" hint={s.desktopLyrics?'桌面歌词已开启 · 调整显示':'桌面歌词设置'} active={!!s.desktopLyrics} onClick={lyricSettings}><Monitor/></Icon>
       <Icon name={queue?'返回歌词':'查看待播队列'} active={!!queue} onClick={toggleQueue}>
         {queue?<MicVocal/>:<ListMusic/>}
       </Icon>

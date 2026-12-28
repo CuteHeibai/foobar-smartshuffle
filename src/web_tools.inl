@@ -115,6 +115,7 @@ bool web_tools_request(uint64_t id,const std::string& op,const json& f){
             catch(...){result["dsp"]=native_ss::dsp_panel::describe({},{});}
         }else if(key=="settings:desktop_lyrics"){
             result=dl::save_config(desktopLyricsConfig);
+            result["has_lyrics"]=desktopLyrics->has_lyrics();
         }else if(key=="settings:shortcuts"){
             result=globalHotkeys.snapshot();
         }else if(key=="settings:personal"){
@@ -206,7 +207,7 @@ bool web_tools_request(uint64_t id,const std::string& op,const json& f){
             cmd={{"op","dsp_update"},{key,entry}};
         }else if(key=="lyrics"){
             static const std::unordered_set<std::string> options={"enabled","locked","font_bold","karaoke_fill",
-                "font_size","mode","color_preset","opacity","offset_ms","reset_position","online_lyrics",
+                "font_size","width","mode","color_preset","opacity","offset_ms","reset_position","online_lyrics",
                 "auto_search_eslyric","align_lyrics","experimental_lyrics"};
             const auto option=f.at("option").get<std::string>();
             if(!options.count(option))throw std::runtime_error("未知歌词设置");

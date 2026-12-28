@@ -1,6 +1,14 @@
 # 测试说明
 
-## 可选 WebView2 界面
+## 完整版发布后的播放与界面回归
+
+以下检查针对 v1.0.33 发布后的开发分支。
+
+- `scripts\build.ps1` 和 `scripts\build.ps1 -WebFrontendTests` 均编译通过。使用 `scripts\build.ps1 -TestsOnly -Windowless` 中的滚轮单测命令单独编译并运行 `wheel_guard_tests.cpp`，有效目标、失效句柄、未映射回调、消息窥视和无关消息均符合预期。该测试使用模拟消息，不能确认实际崩溃原因。
+- 在 `web` 目录执行 `npm run build` 和 `npm test`，18 项通过。根目录执行 `node --test tests/web_queue_entry.test.mjs tests/web_tool_pages.test.mjs tests/player_recovery.test.mjs`，12 项通过。`node tests/theme_tests.js` 的 28 项和 `node tests/e2e_features_5_11/native_contract.js 2` 的 11 项通过。
+- `.\.venv\Scripts\python.exe -B tests\host_web_frontend.py` 在隔离播放器的正式构建与截图构建均通过。使用重复曲目测试临时来源关闭、重启、续播和自然换曲。检查全屏歌词与顶栏状态、桌面歌词开关、穿透锁定、不透明度和原值恢复。正式构建额外检查逐曲扫描命令、当前歌曲与全库扫描确认的取消。测试切换回放增益并还原，无标签写入。使用 Null Output，未测真实扬声器响度或显示器色差。
+
+## WebView2 界面
 
 先按 [开发说明](development.md) 编译前端与原生组件。执行 `node --experimental-strip-types --test tests/web_frontend.test.mjs` 校验曲目身份、排序、歌词时轴和偏好状态。执行 `node tests/menu_recovery_tests.js` 检查旧接口隐藏入口、标题栏高度和减少动效的传递。
 

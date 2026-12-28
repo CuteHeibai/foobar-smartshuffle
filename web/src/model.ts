@@ -41,6 +41,7 @@ export interface State {
   nativeOrder?: number
   strategy?: 'round'|'free'
   desktopLyrics?: boolean
+  desktopLocked?: boolean
   inLater?: boolean
   queueRevision: number
   lyricsRevision: number

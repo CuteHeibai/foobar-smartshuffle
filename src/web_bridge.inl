@@ -114,7 +114,7 @@ void web_publish(){
         {"tools",true},{"immersive",webImmersive},{"miniPlayer",miniPlayer.enabled()},
         {"priorityCount",web_priority_count()},{"canUndoQueue",webUndo&&webUndoAt==webQueueRevision},
         {"nativeOrder",pm->playback_order_get_active()},{"strategy",shuffleStrategy},
-        {"desktopLyrics",desktopLyricsConfig.enabled},
+        {"desktopLyrics",desktopLyricsConfig.enabled},{"desktopLocked",desktopLyricsConfig.locked},
         {"inLater",personalReady&&current.is_object()&&personal.contains("later",current.at("id").get_ref<const std::string&>())},
         {"preview",std::move(p)},{"preview_pending",previewDirty||previewWork.valid()}};
     size_t pi=~size_t(0),item=~size_t(0);

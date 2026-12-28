@@ -12,8 +12,8 @@ export type ToolPage = typeof tabs[number]
 type Entry = readonly [string,string,LucideIcon,string?]
 const settings: Entry[] = [
   ['settings:appearance','外观',Sun,'主题、减少动效'],
-  ['settings:playback','播放与音频',Headphones,'输出设备、均衡器'],
-  ['settings:desktop_lyrics','桌面歌词',MicVocal,'字体、颜色、位置'],
+  ['settings:playback','播放与音频',Headphones,'音量均衡、音效、输出设备'],
+  ['settings:desktop_lyrics','桌面歌词',MicVocal,'锁定、字体、透明度、逐字歌词'],
   ['settings:shortcuts','快捷键',Keyboard,'全局快捷键'],
   ['settings:personal','个人与统计',UserRound,'偏好信号、历史记录'],
   ['settings:duplicates','重复文件体检',CopyCheck],
@@ -30,11 +30,11 @@ const shortcuts: Entry[] = [
 ]
 const orderNames=['智能随机','顺序','列表循环','单曲循环']
 export function Tools({state:s,page,select,close,initialMenu}:{
-  initialMenu?:'file'|'later'|'collections'
+  initialMenu?:'file'|'later'|'collections'|'settings:desktop_lyrics'
   state:State; page:ToolPage; select:(value:ToolPage)=>void; close:()=>void
 }){
   const dialog=useRef<HTMLDialogElement>(null)
-  const [entry,enter]=useState<Entry|null>(()=>initialMenu==='file'?menus[0]:shortcuts.find(item=>item[0]===initialMenu)??null)
+  const [entry,enter]=useState<Entry|null>(()=>initialMenu==='file'?menus[0]:[...settings,...shortcuts].find(item=>item[0]===initialMenu)??null)
   const lastTrigger=useRef<HTMLElement|null>(null)
   const [note,show]=useState('')
   const [busy,lock]=useState(false)

@@ -422,6 +422,9 @@
       rightClick(rows()[2]);
       (await wait(()=>popupItem('文件与标签'))).click();
       await wait(()=>document.querySelector('[data-panel="selection"] .menuCommand'));
+      const commands=[...document.querySelectorAll('.toolDetail .menuCommand')];
+      if(!commands.some(b=>/Scan per-file track gain|扫描每个文件的音轨增益|逐个扫描音轨增益/i.test(b.textContent)))
+        throw Error('missing host per-file ReplayGain command');
       const filter=document.querySelector('.commandSearch input');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(filter,'NoSuchCommand-938');
       filter.dispatchEvent(new Event('input',{bubbles:true}));
@@ -489,6 +492,11 @@
       stage.querySelector('[aria-label="上一首"]').click();
       await wait(()=>live.current?.title.includes('03')&&live.sourceItem===3);
       if(!stage.isConnected||!live.immersive)throw Error('previous closed lyrics during a track change');
+      byName('桌面歌词设置').click();
+      await wait(()=>byName('增大窗口宽度'));
+      byName('关闭工具').click();
+      await wait(()=>!document.querySelector('.toolPanel'));
+      if(!stage.isConnected||!live.immersive)throw Error('desktop settings dismissed full screen');
       byName('收起正在播放').click();
       await wait(()=>!document.querySelector('.stage'));
       byName('设置与工具').click();
@@ -502,6 +510,14 @@
   const gain=()=>[...document.querySelectorAll('.toolDetail label')].find(el=>el.textContent.includes('回放增益'))?.querySelector('select');
   if(!gain())throw Error('missing ReplayGain');
   const oldGain=gain().value;
+  for(const label of ['扫描当前歌曲','扫描整个音乐库']){
+    const button=[...document.querySelectorAll('.toolDetail button')].find(b=>b.textContent.startsWith(label));
+    if(!button)throw Error('missing '+label);
+    button.click();
+    await wait(()=>document.querySelector('.toolDetail p')?.textContent.includes('更新标签'));
+    [...document.querySelectorAll('.toolDetail button')].find(b=>b.textContent==='取消').click();
+    await wait(()=>gain()&&gain().value===oldGain);
+  }
   for(const mode of ['track','album','off',oldGain]){
     gain().value=mode;gain().dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>gain()&&!gain().disabled&&gain().value===mode);
@@ -509,6 +525,30 @@
   byName('返回设置').click();
   await wait(()=>!document.querySelector('.toolDetail')&&byName('播放与音频'));
   (await wait(()=>byName('关闭工具'))).click();
+  await wait(()=>!document.querySelector('.toolPanel'));
+  byName('歌词').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+  const opt=label=>[...document.querySelectorAll('.toolDetail [role=switch]')].find(b=>b.textContent===label);
+  const flag=async(label,value)=>{
+    const button=await wait(()=>!opt(label)?.disabled&&opt(label));
+    if(button.getAttribute('aria-checked')!==String(value))button.click();
+    await wait(()=>opt(label)?.getAttribute('aria-checked')===String(value)&&!opt(label)?.disabled);
+  };
+  await wait(()=>byName('减小不透明度'));
+  const original=(await request('tool_read',701050,{key:'settings:desktop_lyrics'})).result;
+  await flag('显示桌面歌词',true);
+  await wait(()=>live.desktopLyrics);
+  await flag('锁定并穿透鼠标',!original.locked);
+  await wait(()=>live.desktopLocked!==original.locked);
+  byName('减小不透明度').click();
+  await wait(()=>byName('减小不透明度').parentElement.querySelector('output').textContent.includes(String(Math.round(original.opacity*100)-5)));
+  const changed=(await request('tool_read',701051,{key:'settings:desktop_lyrics'})).result;
+  if(Math.abs(changed.opacity-original.opacity+.05)>.001)throw Error('opacity failed');
+  byName('增大不透明度').click();
+  await wait(()=>byName('减小不透明度').parentElement.querySelector('output').textContent.includes(String(Math.round(original.opacity*100))));
+  await flag('锁定并穿透鼠标',original.locked);
+  await flag('显示桌面歌词',original.enabled);
+  await wait(()=>live.desktopLyrics===original.enabled&&live.desktopLocked===original.locked);
+  byName('关闭工具').click();
   await wait(()=>!document.querySelector('.toolPanel'));
   if(!live.playing || !live.current?.title.includes('03'))throw Error('settings interrupted playback');
   const homeLists=async()=>{
