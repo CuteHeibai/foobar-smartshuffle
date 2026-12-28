@@ -258,6 +258,10 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
     albums.reserve(std::min<size_t>(history.size(),10000));
     std::array<double,90> dailyBuckets{};
     std::array<bool,90> dailySeen{};
+    // Keep bridge v1's rolling 90-day overview intact. These counts follow the rank filter.
+    std::map<std::string,unsigned> periodTracks;
+    std::array<double,24> periodHours{};
+    std::array<unsigned,24> periodHourTracks{};
     std::array<bool,90> dayInRange{};
     for(int di=analyticsAcc.min_valid_day;di<90;++di){
         const auto& dt=analyticsAcc.out.heatmap_90d[di].date;
@@ -327,6 +331,12 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
             if (last.empty() || dateFallback > last) last = dateFallback;
             if (dateFallback < from || dateFallback > to) return;
             add_capped_seconds(daily[dateFallback], elapsed);
+            if (elapsed > 0) ++periodTracks[dateFallback];
+        }
+        if (elapsed > 0) {
+            const int hour = analyticsAcc.local_hour_for_day(d, started);
+            add_capped_seconds(periodHours[hour], elapsed);
+            ++periodHourTracks[hour];
         }
         auto [row,inserted]=byId.get_or_emplace(*e.id);
         if(inserted)row.id=*e.id;
@@ -374,7 +384,10 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
         if(last.empty()||maxDate>last)last=maxDate;
     }
     for(int di=0;di<90;++di){
-        if(dailySeen[di])add_capped_seconds(daily[analyticsAcc.out.heatmap_90d[di].date], dailyBuckets[di]);
+        if (!dailySeen[di]) continue;
+        const auto& cell = analyticsAcc.out.heatmap_90d[di];
+        add_capped_seconds(daily[cell.date], dailyBuckets[di]);
+        if (cell.tracks) periodTracks[cell.date] = cell.tracks;
     }
     if(order=="plays" && ascending){
         for(const auto& id:zeroIds){
@@ -459,18 +472,22 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
             {"average",row.samples?json(row.seconds.average(row.samples)):json(nullptr)},
             {"score",row.positive?json(row.score(maxPlays)):json(nullptr)}});
     }
-    auto topArtists=[&](){
+    auto topArtists=[&](bool byTime=false){
         std::vector<const FlatSVMap<GroupStat>::Entry*> rank;
         rank.reserve(artists.size());
-        for(const auto& e:artists.entries)rank.push_back(&e);
-        const size_t n=std::min<size_t>(10,rank.size());
-        std::partial_sort(rank.begin(),rank.begin()+n,rank.end(),[](auto a,auto b){
-            if(a->val.plays!=b->val.plays)return a->val.plays>b->val.plays;
+        for(const auto& e:artists.entries)if(!byTime || e.val.seconds>0)rank.push_back(&e);
+        const size_t n=std::min<size_t>(byTime?5:10,rank.size());
+        std::partial_sort(rank.begin(),rank.begin()+n,rank.end(),[byTime](auto a,auto b){
+            if(!byTime && a->val.plays!=b->val.plays)return a->val.plays>b->val.plays;
             if(a->val.seconds!=b->val.seconds)return a->val.seconds>b->val.seconds;
             return a->key<b->key;
         });
         json result=json::array();
         for(size_t i=0;i<n;++i){
+            if(byTime){
+                result.push_back({{"artist",rank[i]->key},{"seconds",rank[i]->val.seconds}});
+                continue;
+            }
             result.push_back({{"name",rank[i]->key},{"artist",""},
                 {"plays",rank[i]->val.plays},{"seconds",rank[i]->val.seconds}});
         }
@@ -498,6 +515,8 @@ nlohmann::json listening_stats(const History& history,const std::set<std::string
     json overview={{"seconds",seconds},{"plays",plays},{"unique",unique},{"daily",daily},
         {"artists",topArtists()},{"albums",topAlbums()}};
     append_analytics_overview(overview,analytics);
+    overview["period"]={{"from",from},{"to",to},{"daily_tracks",periodTracks},
+        {"hourly_24",periodHours},{"hourly_24_tracks",periodHourTracks},{"top_artists",topArtists(true)}};
     return {{"rows",std::move(rows)},{"total",ordered.size()},{"first",first},{"last",last},
         {"overview",std::move(overview)}};
 }

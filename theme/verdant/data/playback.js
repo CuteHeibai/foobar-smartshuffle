@@ -98,6 +98,10 @@ function ssRemoveQueueRow(row){
   }
   var queue=ssState&&ssState.queue;
   if(row.scope!=='priority'||!queue||!queue[at]||queue[at].id!==row.track_id)return false;
+  if(ssState.queue_buffered){
+    ssSend('queue_remove',{scope:'priority',index:at,track_id:row.track_id});
+    return true;
+  }
   try{
     var live=plman.GetPlaybackQueueContents();
     if(!live||live.length!==queue.length)return false;
@@ -107,6 +111,11 @@ function ssRemoveQueueRow(row){
   }catch(e){return false;}
 }
 function playQueueItem(qi){
+  if(typeof ssState!=='undefined'&&ssState&&ssState.playlist_queue_modes){
+    var row=ssState.queue&&ssState.queue[qi];
+    if(row&&row.id)ssSend('queue_play',{index:qi,track_id:row.id});
+    return;
+  }
   var c=null; try{ c=plman.GetPlaybackQueueContents(); }catch(e){}
   if(!c||qi>=c.length) return;
   var it=c[qi]; try{ plman.RemoveItemFromPlaybackQueue(qi); }catch(e){}

@@ -9,9 +9,9 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "dist/public-release"
 VERSION = re.search(r'#define SS_VERSION "([0-9.]+)"', (ROOT / "src/version.hpp").read_text(encoding="utf-8")).group(1)
 
+OUTPUT = ROOT / "dist" / f"release-{VERSION}"
 
 def copy(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -23,18 +23,31 @@ def copy(source, destination):
 
 def main():
     component = ROOT / "build/foo_smartshuffle.dll"
+    frontend = ROOT / "build/web"
+    web_files = ("index.html", "notices.txt")
+    if not all((frontend / name).is_file() for name in web_files):
+        raise FileNotFoundError("Build the frontend in web/ with npm run build first")
     runtime = ROOT / "build/analyzer/smartshuffle-analyzer"
     assert component.is_file() and (runtime / "smartshuffle-analyzer.exe").is_file(), "Build component and analyzer first"
     assert OUTPUT.resolve().is_relative_to((ROOT / "dist").resolve())
-    if OUTPUT.exists():
-        shutil.rmtree(OUTPUT)
     bundle = OUTPUT / f"foobar-smartshuffle-full-{VERSION}"
+    if bundle.exists():
+        if bundle.resolve() != bundle or not (bundle / 'edition.json').is_file():
+            raise RuntimeError('Refusing to replace unknown build directory')
+        shutil.rmtree(bundle)
     payload = bundle / "payload"
     copy(component, payload / "components/foo_smartshuffle/foo_smartshuffle.dll")
     copy(ROOT / "vendor/verdant-foobar2000-theme-master/components/foo_ui_wizard", payload / "components/foo_ui_wizard")
     copy(runtime, payload / "runtime/smartshuffle-analyzer")
     copy(ROOT / "assets/fonts", payload / "fonts")
     copy(ROOT / "theme/verdant", payload / "theme/verdant")
+    # Older JSplitter builds do not expose utils.IsFile. This package always carries the web page.
+    app = payload / "theme/verdant/app.js"
+    if app.is_file():
+        with app.open('a', encoding='utf-8', newline='\n') as stream:
+            stream.write("\nif(!ssWebOnly){ssWebOnly=true;ssSend('web_frontend',{enabled:true,top:ssWebTitleHeight(),reduce:!ssAnimEnabled()});}\n")
+    for name in web_files:
+        copy(frontend / name, payload / "theme/verdant/web" / name)
     helper_files=('update_apply.py','update-and-restart.ps1','install.py','switch_mode.py','profile_style.py')
     for name in helper_files:
         copy(ROOT / 'scripts' / name,payload / 'update-helper' / name)
@@ -71,34 +84,12 @@ def main():
     (bundle / "licenses/analyzer/dependencies.json").write_text(
         json.dumps(sorted(distributions, key=lambda d: d["name"].lower()), indent=2), encoding="utf-8")
     (bundle / "edition.json").write_text(json.dumps({"edition": "full"}), encoding="utf-8")
-    core = OUTPUT / f"foobar-smartshuffle-core-{VERSION}"
-    for name in ("README.md", "AGENTS.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "licenses", "scripts", "docs"):
-        copy(bundle / name, core / name)
-    for name in ("components/foo_smartshuffle", "runtime", "fonts", "update-helper"):
-        copy(payload / name, core / "payload" / name)
-    (core / "edition.json").write_text(json.dumps({"edition": "core"}), encoding="utf-8")
-    assets = []
-    for edition, folder in (("full", bundle), ("core", core)):
-        asset = OUTPUT / f"foobar-smartshuffle-{edition}-{VERSION}.zip"
-        with zipfile.ZipFile(asset, "w", zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(folder.rglob("*")):
-                if path.is_file():
-                    archive.write(path, path.relative_to(OUTPUT).as_posix())
-        assets.append(asset)
-    native = OUTPUT / "foo_smartshuffle.fb2k-component"
-    with zipfile.ZipFile(native, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.write(component, "foo_smartshuffle.dll")
-        for name in helper_files:
-            archive.write(ROOT / 'scripts' / name, 'update-helper/' + name)
-        for path in sorted((ROOT / "assets/fonts").glob("*")):
+    asset = OUTPUT / f"{bundle.name}.zip"
+    with zipfile.ZipFile(asset, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
+        for path in sorted(bundle.rglob("*")):
             if path.is_file():
-                archive.write(path, "fonts/" + path.name)
-        for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
-            archive.write(ROOT / name, name)
-        for path in sorted((ROOT / "licenses").rglob("*")):
-            if path.is_file():
-                archive.write(path, path.relative_to(ROOT).as_posix())
-    assets.append(native)
+                archive.write(path, path.relative_to(OUTPUT).as_posix())
+    assets = [asset]
     (OUTPUT / "SHA256SUMS.txt").write_text("".join(
         f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in assets), encoding="utf-8")
     print(json.dumps({"assets": [{"name": p.name, "bytes": p.stat().st_size} for p in assets],

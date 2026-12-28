@@ -253,16 +253,18 @@ function ssRefreshSettingsOutput(){
     }
   }catch(e){}
 }
-function ssOpenSettings(checkUpdate){
+function ssOpenSettings(checkUpdate,tab){
   if(view!=='settings')ssSettingsBackView=view||'home';
   view='settings';
   ssRestoreChoice=false;
-  ssSettingsTab=checkUpdate?'updates':'appearance';
+  ssSettingsTab=checkUpdate?'updates':SS_SETTINGS_TABS.some(function(t){return t.id===tab;})?tab:'appearance';
   ssSettingsScroll=ssSettingsScrollT=0;
   ssSettingsDown='';ssSettingsHoverId='';ssSettingsPending={};
   ssSettingsWidgets=Object.create(null);ssSettingsDamage=null;
   ssSettingsAnimStop();
   ssRefreshSettingsOutput();
+  if(ssSettingsTab==='playback'&&ssState&&ssState.version===1)ssSend('dsp_state');
+  if(ssSettingsTab==='duplicates')ssScanDuplicates();
   if(checkUpdate&&typeof ssSend==='function')ssSend('update_check');
   repaintAll();
 }
@@ -717,7 +719,7 @@ function drawSettings(gr,r){
     phase==='installing'?'正在校验与安装，完成后重新打开…':
     available?('发现新版本 '+(upd.release&&upd.release.version?upd.release.version:'')):
     upd.error?String(upd.error):upd.checked_at?'当前已是最新版本':'尚未检查更新';
-  var updBadge='v'+(upd.current||'1.0.32')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
+  var updBadge='v'+(upd.current||'1.0.33')+' · '+(upd.edition==='core'?'独立插件版':'完整版');
   var hasFeedback=ssSettingsFeedback&&(Date.now()-ssSettingsFeedbackAt)<3500;
 
   var pad=Math.round(18*s),rowH=Math.round(62*s),secH=Math.round(28*s),segH=Math.round(32*s),btnH=Math.round(32*s),swW=Math.round(42*s),swH=Math.round(24*s);
@@ -1135,6 +1137,7 @@ function ssSettingsClick(x,y){
     if(typeof applyKeyMode==='function')applyKeyMode();
     ssSettingsAnimStop();
     view=typeof ssSettingsBackView==='string'&&ssSettingsBackView?ssSettingsBackView:'home';
+    if(typeof ssWebOrigin!=='undefined'&&ssWebOrigin.indexOf('settings:')===0)ssWebResume();
     repaintAll();return true;
   }
   if(b.act==='tab'){

@@ -83,12 +83,34 @@ def _pace(root, marker_name, interval):
 
 def _read_url(root, url, limit, deadline, params=None):
     import requests
+    for attempt in range(2):
+        try:
+            return _fetch_url(root, url, limit, deadline, params)
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as error:
+            if attempt or isinstance(error, requests.exceptions.SSLError):
+                raise
+            response = error.response
+            if response is not None and response.status_code not in (429, 502, 503, 504):
+                raise
+            # Do not shorten Retry-After or spend the next album's time budget.
+            delay = response.headers.get('Retry-After', '2') if response is not None else '2'
+            if not delay.isdecimal() or len(delay) > 3 or int(delay) > 8:
+                raise
+            delay = max(1.1, int(delay))
+            if time.monotonic() + delay + 1 >= deadline:
+                raise
+            time.sleep(delay)
+
+
+def _fetch_url(root, url, limit, deadline, params):
+    import requests
     is_mb = url.startswith('https://musicbrainz.org/')
     _pace(root, 'musicbrainz-time.txt' if is_mb else 'coverart-time.txt', 1.1 if is_mb else 0.2)
-    if time.monotonic() >= deadline:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         raise TimeoutError('Cover task time budget exhausted')
     response = requests.get(url, params=params, headers={'User-Agent': UA},
-                            timeout=(5, 12), stream=True)
+                            timeout=(min(7, remaining), min(12, remaining)), stream=True)
     try:
         if response.status_code == 404:
             return None, '', ''

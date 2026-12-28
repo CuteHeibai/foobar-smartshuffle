@@ -139,16 +139,31 @@ function artDone(key,img){
   delete artPending[key];
   artInFlight--; pumpArt();
 }
+// Some ID3 writers label the only jacket image as "Media" (APIC 6).
+// Keep the normal front search first. Only accept an embedded disc image as
+// fallback, never a folder-wide disc placeholder, back cover or artist photo.
+function ssProbeArtwork(h,done){
+  function read(slot){
+    function resolved(result){
+      var image=result&&result.image;
+      if(!image&&slot===0&&/\.mp3$/i.test(h.Path))read(2);
+      else done(image||null);
+    }
+    var request;
+    try{request=utils.GetAlbumArtAsyncV2(0,h,slot,false,slot===2,false);}
+    catch(e){resolved(null);return;}
+    request.then(resolved,function(){resolved(null);});
+  }
+  read(0);
+}
 function startArt(h,key){
-  try{
-    utils.GetAlbumArtAsyncV2(0,h,0,false,false,false).then(function(res){
-      var img=res?res.image:null;if(!img&&typeof ssCachedCover==='function')img=ssCachedCover(h);
-      if(img && img.Width>ART_MAXPX){
-        try{ img=img.Resize(ART_MAXPX,Math.round(img.Height*ART_MAXPX/img.Width),ART_DOWNSCALE); }catch(e){}
-      }
-      artDone(key,img); artWarmRepaint();
-    }, function(){ artDone(key,typeof ssCachedCover==='function'?ssCachedCover(h):null);artWarmRepaint(); });
-  }catch(e){ artDone(key,typeof ssCachedCover==='function'?ssCachedCover(h):null); }
+  ssProbeArtwork(h,function(img){
+    if(!img&&typeof ssCachedCover==='function')img=ssCachedCover(h);
+    if(img&&img.Width>ART_MAXPX){
+      try{img=img.Resize(ART_MAXPX,Math.round(img.Height*ART_MAXPX/img.Width),ART_DOWNSCALE);}catch(e){}
+    }
+    artDone(key,img);artWarmRepaint();
+  });
 }
 function getArtK(h,key){                        // cached image, or null (not-loaded -> request async)
   if(!h) return null;

@@ -52,6 +52,20 @@ function ssStatsFilterKey(){
 function ssStatsNormalizeOverview(raw){
   var o=raw&&typeof raw==='object'?raw:{};
   var sec=typeof o.seconds==='number'&&isFinite(o.seconds)&&o.seconds>=0?o.seconds:0;
+  var period=o.period,days=0;
+  if(period&&ssStatsValidDate(period.from)&&ssStatsValidDate(period.to)&&period.from<=period.to){
+    // Date-only ISO strings are UTC. Measure calendar days, including silent days and DST changes.
+    days=1+(Date.parse(period.to)-Date.parse(period.from))/86400000;
+    var selected=[],counts=period.daily_tracks||{},active=0;
+    for(var date in o.daily)if(o.daily[date]>0)active++;
+    for(var n=Math.min(days,90)-1;n>=0;n--){
+      var stamp=new Date(Date.parse(period.to)-n*86400000).toISOString().slice(0,10);
+      selected.push({date:stamp,seconds:o.daily&&o.daily[stamp],tracks:counts[stamp]});
+    }
+    o=Object.assign({},o,{total_seconds:sec,daily_avg_seconds:sec/days,active_days:active,
+      heatmap_90d:selected,hourly_24:period.hourly_24,hourly_24_tracks:period.hourly_24_tracks,
+      top_artists:period.top_artists,periodDays:days});
+  }
   var totalSec=(typeof o.total_seconds==='number'&&isFinite(o.total_seconds)&&o.total_seconds>=0)?o.total_seconds:sec;
   var dailyAvg=(typeof o.daily_avg_seconds==='number'&&isFinite(o.daily_avg_seconds)&&o.daily_avg_seconds>=0)?o.daily_avg_seconds:(totalSec/90);
   var dailyMap=o.daily&&typeof o.daily==='object'?o.daily:{};

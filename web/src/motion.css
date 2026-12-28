@@ -1,0 +1,53 @@
+:root{--easeOut:cubic-bezier(.2,.76,.24,1);--easeIn:cubic-bezier(.44,0,.78,.35)}
+.page,.feature{--offset:10px}
+.page[data-back=true],.feature[data-back=true]{--offset:-10px}
+@keyframes pageIn{from{opacity:.32;transform:translateX(var(--offset))}}
+
+/* Keep the outgoing image behind the incoming one until the blend completes. */
+.sceneLayer+.sceneLayer{animation:featureBlend .32s var(--easeOut)}
+@keyframes featureBlend{
+  from{opacity:0;transform:translateX(var(--offset)) scale(1.026)}
+  to{opacity:1;transform:none}
+}
+.sceneLayer img,.stage .wash img{animation:coverReady .18s var(--easeOut)}
+@keyframes coverReady{from{opacity:0}}
+.sectionTitle button svg{transition:transform var(--fade) var(--easeOut)}
+
+/* Both icons share the same box, keeping the transport and the feature label still. */
+.playShape{display:grid;place-items:center;flex:none}
+.playShape svg{grid-area:1/1;transition:transform .2s var(--spring),opacity .12s}
+.playShape[data-pause=false] svg:last-child{opacity:0;transform:scale(.62) rotate(10deg)}
+.playShape[data-pause=true] svg:first-child{opacity:0;transform:scale(.62) rotate(-10deg)}
+.transport .primaryPlay:active:not(:disabled){transform:scale(.92)}
+.favorite svg{transition:transform .22s var(--spring),fill .14s,color .14s}
+.favorite:active:not(:disabled) svg{transform:scale(.8);transition-duration:75ms}
+.slider b{animation:tipIn .12s var(--easeOut);transform-origin:bottom}
+@keyframes tipIn{from{opacity:0;transform:translate(-50%,3px) scale(.94)}}
+.toast{animation:noteIn .2s var(--easeOut),noteOut .15s ease-in 2.85s forwards}
+@keyframes noteIn{from{opacity:0;transform:translate(-50%,8px)}}
+@keyframes noteOut{to{opacity:0;transform:translate(-50%,4px)}}
+
+.queueLayer{position:absolute;inset:0;overflow:hidden;z-index:3;opacity:0;transition:opacity .16s var(--easeIn)}
+.queueLayer[data-open]{opacity:1;transition:opacity .2s var(--easeOut)}
+.queue{transform:translateX(26px) scale(.985);transform-origin:right center;transition:transform .16s var(--easeIn)}
+.queueLayer[data-open] .queue{transform:none;transition:transform .26s var(--easeOut)}
+.preferenceSheet{opacity:0;transform:translateY(10px) scale(.975);transition:opacity .15s var(--easeIn),transform .15s var(--easeIn)}
+.preferenceSheet[data-open]{opacity:1;transform:none;transition:opacity .16s var(--easeOut),transform .25s var(--spring)}
+.preferenceSheet::backdrop{opacity:0;transition:opacity .15s ease-out}
+.preferenceSheet[data-open]::backdrop{opacity:1}
+.pad:active i{transition:none}
+
+::view-transition-group(record){animation-duration:.35s;animation-timing-function:cubic-bezier(.22,.72,.16,1)}
+::view-transition-group(root){animation-duration:.26s;animation-timing-function:var(--easeOut)}
+::view-transition-image-pair(record){border-radius:var(--lg);overflow:hidden}
+.lines button{transition:color .25s var(--easeOut)}
+:root[data-playing=false] .wash,.shell[inert] :is(.scrollTitle span,.meter i),
+:root:has(dialog[open]) :is(.wash,.scrollTitle span,.meter i){animation-play-state:paused}
+
+/* Applies immediately on a system setting change, including while a layer is leaving. */
+:root[data-reduce=true] *, :root[data-reduce=true] *::before, :root[data-reduce=true] *::after,
+:root[data-reduce=true] dialog::backdrop{
+  animation:none!important;transition:none!important;scroll-behavior:auto!important
+}
+:root[data-reduce=true] :is(button:active,article:is(:hover,:focus-within) .art,article .albumPlay,
+.sectionTitle button:hover svg,.favorite:active svg,.transport .primaryPlay:hover){transform:none!important}

@@ -1,0 +1,21 @@
+{
+  "name": "smartshuffle-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "node --experimental-strip-types --test ../tests/web_frontend.test.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.577.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.27.4",
+    "typescript": "5.9.3",
+    "wawoff2": "2.0.1"
+  }
+}

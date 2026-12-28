@@ -51,11 +51,55 @@ function ssQueueDisplayMeta(row,contents){
   }
   return {t:'未知曲目',a:row.artist||''};
 }
+function ssQueueTitlePrefix(gr,text,width,font){
+  var prefix=ssTitlePrefix(gr,text,width,font),space=prefix.lastIndexOf(' ');
+  return space>prefix.length*.72?prefix.slice(0,space):prefix;
+}
+// A delayed, paint-only label leaves the queue's play, drag and remove targets in place.
+var ssQueuePeekState=null;
+function ssQueueTitlePeek(gr,hover){
+  var row=hover&&hover.queueItem,panel=row&&R.queue;
+  var eligible=row&&row.titleWidth>0&&row.title&&mx<(row.remove||row.more).x0&&
+    !ssModal&&!ssPopup&&!fsMode&&!(typeof drag!=='undefined'&&drag);
+  var key=eligible?[row.track_id,row.title,row.y0,row.y1,row.titleWidth,panel.x,panel.y,panel.w,panel.h].join('|'):'';
+  if(ssQueuePeekState&&key===ssQueuePeekState.key)return ssQueuePeekState.ready?ssQueuePeekState.box:null;
+  if(ssQueuePeekState&&ssQueuePeekState.timer)window.ClearTimeout(ssQueuePeekState.timer);
+  ssQueuePeekState=null;
+  if(!key)return null;
+  var state=ssQueuePeekState={key:key},font=row.titleFont,title=row.title;
+  if(ssMeasureText(gr,title,font)<=row.titleWidth)return null;
+  var prefix=ssQueueTitlePrefix(gr,title,row.titleWidth,font);
+  if(ssMeasureText(gr,title.slice(prefix.length).trimStart(),font)<=row.titleWidth)return null;
+  var pad=12,width=panel.w-16,lh=ssFontLineHeight(FONT.plSub)+3;
+  var above=row.y0-panel.y-6,below=panel.y+panel.h-row.y1-6;
+  var limit=Math.floor((Math.max(above,below)-2*pad)/lh),lines=[];
+  if(limit<1||width<=2*pad)return null;
+  while(title&&lines.length<limit){
+    var line=lines.length===limit-1||ssMeasureText(gr,title,FONT.plSub)<=width-2*pad?
+      title:ssQueueTitlePrefix(gr,title,width-2*pad,FONT.plSub);
+    if(!line)return null;
+    lines.push(line);title=title.slice(line.length).trimStart();
+  }
+  var height=lines.length*lh+2*pad;
+  state.box={x:panel.x+8,y:below>=height?row.y1+6:row.y0-6-height,w:width,h:height,lines:lines,lh:lh,pad:pad};
+  state.timer=window.SetTimeout(function(){
+    if(ssQueuePeekState!==state)return;
+    state.ready=true;state.timer=0;
+    if(!fsMode&&!ssPopup&&!ssModal)repaintQueue();
+  },460);
+  return null;
+}
+function ssDrawQueuePeek(gr,b){
+  var radius=ssRad('md');
+  ssFillContinuousRect(gr,b.x,b.y,b.w,b.h,radius,radius,COL.elev);
+  strokeRound(gr,b.x,b.y,b.w,b.h,radius,1,COL.line);
+  for(var i=0;i<b.lines.length;i++)
+    tL(gr,b.lines[i],FONT.plSub,COL.text,b.x+b.pad,b.y+b.pad+i*b.lh,b.w-2*b.pad,b.lh);
+}
 function ssDrawQueueTrackLabels(gr,title,artist,x,y,w,h,metrics,next){
   var first=title,second='',titleColor=next?(COL.accentText||COL.green):COL.text;
   if(ssMeasureText(gr,title,FONT.rowTitle)>w){
-    var prefix=ssTitlePrefix(gr,title,w,FONT.rowTitle),space=prefix.lastIndexOf(' ');
-    if(space>prefix.length*.72)prefix=prefix.slice(0,space);
+    var prefix=ssQueueTitlePrefix(gr,title,w,FONT.rowTitle);
     if(prefix){first=prefix;second=title.slice(prefix.length).trimStart();}
   }
   var height=(second?2:1)*metrics.title+(artist||next?metrics.detail:0);

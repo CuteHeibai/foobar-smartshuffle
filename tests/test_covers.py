@@ -160,9 +160,39 @@ class CoverTests(unittest.TestCase):
     def test_transient_http_failure_does_not_abort_other_album_results(self):
         rows = [{**self.row, 'musicbrainz_releasegroupid': GROUP},
                 {**self.row, 'path': 'second.flac', 'musicbrainz_releasegroupid': OTHER}]
-        with patch('requests.get', side_effect=[Response(b'', status=503), Response(JPEG, mime='image/jpeg')]):
+        with patch('requests.get', side_effect=[Response(b'', status=503), Response(b'', status=503), Response(JPEG, mime='image/jpeg')]):
             result = self.run_covers(rows)
         self.assertEqual([r['status'] for r in result['covers']], ['error', 'downloaded'])
+
+    def test_transient_service_failure_retries_once_within_budget(self):
+        import requests
+        for first, tagged in [(Response({}, 503), False), (requests.ReadTimeout('busy'), True)]:
+            responses = self.download_responses()
+            row = dict(self.row)
+            if tagged:
+                row['musicbrainz_releasegroupid'] = GROUP
+                responses = responses[1:]
+            with self.subTest(tagged=tagged), patch('requests.get', side_effect=[first, *responses]) as get:
+                result = self.run_covers([row])
+                self.assertEqual(result['covers'][0]['status'], 'downloaded')
+                self.assertEqual(get.call_count, 1 + len(responses))
+
+    def test_slow_connect_can_complete_without_exceeding_the_normal_timeout(self):
+        import requests
+        responses = iter(self.download_responses())
+        def slow(url, *, timeout, **kwargs):
+            self.assertLessEqual(sum(timeout), 19)
+            if timeout[0] < 6.5:
+                raise requests.ConnectTimeout('slow initial connection')
+            return next(responses)
+        with patch('requests.get', side_effect=slow):
+            self.assertEqual(self.run_covers()['covers'][0]['status'], 'downloaded')
+
+    def test_retry_after_beyond_deadline_does_not_spin_or_report_a_miss(self):
+        with patch('requests.get',return_value=Response({}, 503, headers={'Retry-After': '300'})) as get:
+            item = self.run_covers(time_budget=2)['covers'][0]
+        self.assertEqual(item['status'], 'error')
+        self.assertEqual(get.call_count, 1)
 
     def test_missing_cached_file_is_downloaded_again(self):
         row = {**self.row, 'musicbrainz_releasegroupid': GROUP}

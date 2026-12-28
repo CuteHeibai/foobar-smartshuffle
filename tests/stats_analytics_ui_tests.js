@@ -357,6 +357,35 @@ test('an explicitly empty 90-day artist ranking stays empty', () => {
   assert.equal(c.ssStatsNormalizeOverview(overview).top_artists.length, 0);
 });
 
+test('the selected range is visible instead of repeating unrelated history bounds', () => {
+  const h=createHarness({height:2000});
+  const stats=makeAnalyticsStats();
+  h.c.ssStatsOpen();
+  const {from,to}=h.c.ssStats;
+  Object.assign(stats,{first:'2020-01-01',last:'2020-02-01'});
+  stats.overview.period={from,to,top_artists:[],hourly_24:[],daily_tracks:{}};
+  h.c.ssAcceptStats(h.sent[0],{response:{stats}});
+  h.c.ssStatsActivate({tab:'overview'});
+  h.draw();
+  const lines=renderedLines(h.draws);
+  assert.ok(lines.some(t=>t.includes(from)&&t.includes(to)));
+  assert.ok(lines.some(t=>t.includes('所选 30 天听歌热力图')));
+  assert.ok(!lines.some(t=>t.includes('近 90 天听歌热力图')||t.includes(stats.first)));
+});
+
+test('a selected week uses one horizontal strip with a distinct day target per cell',()=>{
+ const h=createHarness({height:1700});
+ const stats=makeAnalyticsStats();
+ h.c.ssStatsOpen();
+ const [from,to]=h.c.ssStatsRange(7);
+ h.c.ssStats.from=from;h.c.ssStats.to=to;
+ stats.overview.period={from,to,daily_tracks:{}};
+ h.c.ssStats.data=stats;h.c.ssStats.tab='overview';h.draw();
+ const days=h.c.HB_STATS.filter(b=>b.heatmapCell);
+ assert.equal(days.length,7);
+ assert.equal(new Set(days.map(d=>d.y0)).size,1);
+ assert.ok(days.every((d,i)=>!i||d.x0>days[i-1].x1));
+});
 test('selected-period plays and unique tracks are labeled separately from the 90-day recap', () => {
   const h = createHarness({ height: 2000 });
   const stats = makeAnalyticsStats();

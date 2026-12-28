@@ -140,11 +140,24 @@ def search(root,request):
 def get_json(url,params=None):
     import requests
     for attempt in range(3):
-        r=requests.get(url,params=params,headers={'User-Agent':UA},timeout=(8,20))
-        if r.status_code not in (429,503) or attempt==2:r.raise_for_status();return r.json()
-        try:delay=float(r.headers.get('Retry-After',2*(attempt+1)))
-        except ValueError:delay=2*(attempt+1)
-        time.sleep(max(1,min(30,delay)))
+        try:
+            r=requests.get(url,params=params,headers={'User-Agent':UA},timeout=(7,10))
+        except (requests.Timeout,requests.ConnectionError) as error:
+            if attempt or isinstance(error,requests.exceptions.SSLError):raise
+            time.sleep(2)
+            continue
+        try:
+            if r.status_code not in (429,502,503,504) or attempt==2:
+                r.raise_for_status()
+                return r.json()
+            delay=r.headers.get('Retry-After',str(2*(attempt+1)))
+            # Defer a long service throttle to a later action, never retry early.
+            if not delay.isdecimal() or len(delay)>3 or int(delay)>8:
+                r.raise_for_status()
+                raise RuntimeError('资料服务繁忙，请稍后重试')
+        finally:
+            r.close()
+        time.sleep(max(1.1,int(delay)))
 
 def mb_endpoint(root,entity,suffix,params):
     # Requests across worker processes share the rate limit marker.
@@ -238,20 +251,22 @@ def wikidata_artist_ids(name):
 def auto_artist(root,request):
     name=str(request['name']).strip()[:240]
     identities=list(dict.fromkeys(m for m in request.get('mbids',[]) if re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',m,re.I)))
-    if len(identities)==1:return confirm_artist(root,{'name':name,'mbid':identities[0],'verification':'embedded MusicBrainz artist ID'})
+    require_credit=request.get('require_credit') is True
+    if not require_credit and len(identities)==1:return confirm_artist(root,{'name':name,'mbid':identities[0],'verification':'embedded MusicBrainz artist ID'})
     try:cached=json.loads((root/'artists.json').read_text(encoding='utf-8')).get(name,{})
     except (OSError,ValueError):cached={}
     if cached.get('verified') and cached.get('mbid'):
         return confirm_artist(root,{'name':name,'mbid':cached['mbid'],'verification':cached.get('verification','previously verified identity')})
     try:candidates=lookup_artist(root,{'name':name})['candidates']
     except Exception:
+        if require_credit:raise
         identities=wikidata_artist_ids(name)
         if len(identities)==1:return confirm_artist(root,{'name':name,'mbid':identities[0],'verification':'Wikidata name / alias with MusicBrainz artist ID'})
         raise
     exact=[c for c in candidates if norm(name) in [norm(c['name'])]+[norm(a) for a in c.get('aliases',[])]]
-    if len(exact)==1:return confirm_artist(root,{'name':name,'mbid':exact[0]['mbid'],'verification':'unique matching artist name / alias'})
+    if not require_credit and len(exact)==1:return confirm_artist(root,{'name':name,'mbid':exact[0]['mbid'],'verification':'unique matching artist name / alias'})
     # Multiple identical names require actual release credits rather than popularity scores.
-    credited=set();candidate_ids={c['mbid'] for c in candidates}
+    credited=set();candidate_ids={c['mbid'] for c in (exact if require_credit else candidates)}
     escaped=lambda text:re.sub(r'([+\-!(){}\[\]^"~*?:\\/])',r'\\\1',str(text))
     for album in request.get('albums',[])[:3]:
         if not album or album in ('未知专辑','?'):continue
@@ -263,6 +278,7 @@ def auto_artist(root,request):
                 if identity in candidate_ids:credited.add(identity)
         if len(credited)==1:break
     if len(credited)==1:return confirm_artist(root,{'name':name,'mbid':next(iter(credited)),'verification':'matching release artist credit'})
+    if require_credit:return {'name':name,'needs_review':True,'candidates':candidates}
     try:
         identities=wikidata_artist_ids(name)
         if len(identities)==1:return confirm_artist(root,{'name':name,'mbid':identities[0],'verification':'Wikidata name / alias with MusicBrainz artist ID'})

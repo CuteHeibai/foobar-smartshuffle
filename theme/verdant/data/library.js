@@ -64,6 +64,18 @@ function ssCatalogArtistNames(){
 
 /* ------------------------- catalog artist list ------------------------- */
 var artistList=null, artistTracksMap=null, artistCandCache={};
+// Preserve a verified name as a whole (including bands like AC/DC).
+// For joint credits, link only independently verified names to the original
+// album. Never copy one performer's portrait or identity onto a collaboration.
+function ssCreditNames(name){
+  if(!name)return [];
+  if(typeof ssArtistRecord!=='function'||ssArtistRecord(name)||!/[\/／;；、]/.test(name))return [name];
+  var parts=Array.from(new Set(name.split(/[\/／;；、]/).map(function(s){return s.trim();}).filter(Boolean)));
+  return parts.length>1&&parts.length<=8&&parts.some(ssArtistRecord)?parts:[name];
+}
+function ssVerifiedCredits(name){
+  return typeof ssArtistRecord==='function'?ssCreditNames(name).filter(ssArtistRecord):[];
+}
 function getArtistList(){
   if(artistList) return artistList;
   var lib=ssCatalogHandles();
@@ -71,10 +83,11 @@ function getArtistList(){
   if(lib && lib.Count){
     var names=ssCatalogArtistNames(), seen={};
     for(var i=0;i<names.length;i++){
-      var nm=names[i]; if(!nm||!ssArtistRecord(nm)) continue;
-      if(!artistTracksMap[nm]) artistTracksMap[nm]=[];
-      artistTracksMap[nm].push(lib[i]);
-      if(!seen[nm]){ seen[nm]=1; out.push({name:nm, handle:lib[i]}); }
+      for(var nm of ssVerifiedCredits(names[i])){
+        if(!artistTracksMap[nm]) artistTracksMap[nm]=[];
+        artistTracksMap[nm].push(lib[i]);
+        if(!seen[nm]){ seen[nm]=1; out.push({name:nm, handle:lib[i]}); }
+      }
     }
     out.sort(function(a,b){ var an=a.name.toLowerCase(), bn=b.name.toLowerCase(); return an<bn?-1:(an>bn?1:0); });
   }
@@ -122,8 +135,10 @@ function getAlbumCatalog(){
         byKey.set(key,album);
         if(name)albums.push(album);
       }
-      if(!byArtist.has(artist))byArtist.set(artist,new Set());
-      byArtist.get(artist).add(album);
+      for(var credit of [artist].concat(ssVerifiedCredits(artist))){
+        if(!byArtist.has(credit))byArtist.set(credit,new Set());
+        byArtist.get(credit).add(album);
+      }
       album.tracks.push({title:titles[i],dur:lengths[i],handle:handles[i],disc:parseInt(discs[i],10)||1,number:parseInt(numbers[i],10)||0});
     }
     for(var album of byKey.values())album.tracks.sort(function(a,b){return a.disc-b.disc||(a.number||1e9)-(b.number||1e9);});
@@ -140,7 +155,10 @@ function ssSyncCollection(){
 }
 function loadArtist(name){
   view='artist';viewArtist=name;artScroll=artScrollT=0;ssOpenCatalog=null;ssSyncCollection();
-  for(var k=0;k<artistAlbums.length&&k<3;k++)ssQueueArtistAuto(name,artistAlbums[k].album,artistAlbums[k].handle,true);
+  for(var k=0;k<artistAlbums.length&&k<3;k++){
+    var album=artistAlbums[k],split=album.artist!==name;
+    ssQueueArtistAuto(name,album.album,split?null:album.handle,true,null,split);
+  }
 }
 function ssOpenAlbum(id){
   ssAlbumBack={view:view,scroll:artScrollT};

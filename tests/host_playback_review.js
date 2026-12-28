@@ -23,6 +23,67 @@
    }finally{image.ReleaseGraphics(gr);}
    image.SaveAs(REVIEW_ROOT+name+'.png','image/png');if(image.Dispose)image.Dispose();
  }
+ // Record the isolated host's paint callbacks. Keep partial paints on the same
+ // backing surface. Clone now, encode after playback so PNG I/O can't pace the animation.
+ var trace=null,paintFrame=ssPaintFrame;
+ function pressStage(name){
+   var b=HB_FS.find(function(box){return box.act==='fs-'+name;});
+   if(!b)throw Error('missing stage button '+name);
+   var x=Math.round((b.x0+b.x1)/2),y=Math.round((b.y0+b.y1)/2);
+   on_mouse_move(x,y,0);on_mouse_lbtn_down(x,y,1);on_mouse_lbtn_up(x,y,0);
+ }
+ function startTrace(name){
+   if(trace)throw Error('unfinished trace');
+   var surface=gdi.CreateImage(W,H);
+   trace={name:name,surface:surface,start:Date.now(),frames:[],images:[],motion:ssReducedMotion,
+     limit:name==='marquee'?70:Math.min(32,Math.max(6,Math.floor(50000000/(W*H))))};
+   dirtyAll=true;
+ }
+ ssPaintFrame=function(gr){
+   var t=trace;
+   if(!t||t.error||t.frames.length>=t.limit)return paintFrame(gr);
+   if(W!==t.surface.Width||H!==t.surface.Height){
+     if(t.name!=='enter'&&t.name!=='exit'){t.error='resized during '+t.name;return paintFrame(gr);}
+     if(t.surface.Dispose)t.surface.Dispose();
+     t.surface=gdi.CreateImage(W,H);dirtyAll=true;
+     t.limit=Math.min(t.limit,Math.max(6,Math.floor(50000000/(W*H))));
+   }
+   var start=Date.now(),g=t.surface.GetGraphics(),result;
+   try{result=paintFrame(g);}finally{t.surface.ReleaseGraphics(g);}
+   gr.DrawImage(t.surface,0,0,W,H,0,0,W,H);
+   try{
+     var moving=fsMode&&ssFsTransFrom,box=fsMode&&ssFsCoverFrame(ssFsStageBottom(W,H));
+     var y=t.name==='marquee'?Math.floor(R.barY):0;
+     var frame={name:'motion-'+t.name+'-'+t.frames.length,ms:start-t.start,paint:Date.now()-start,
+       w:W,h:H,full:fsMode,view:fsMode?fsView:view,tab:ssStats.tab,fade:ssFadeStart?ssTransPaintedRemaining:0,oldLayer:!!ssTransImg,
+       art:!!ssFsBlurImg,offset:ssFooterMarquee?ssFooterMarquee.offset:null,t:moving?ssFsTransT:1,box:box};
+     t.images.push(t.surface.Clone(0,y,W,H-y));t.frames.push(frame);
+     if(t.name==='reverse'&&moving&&!t.turn&&frame.t>0&&frame.t<.95){
+       t.turn=true;
+       window.SetTimeout(function(){
+         if(trace!==t)return;
+         try{
+           t.before=ssFsCoverFrame(ssFsStageBottom(W,H));t.at=ssFsTransT;
+           pressStage('lyrics');
+           t.after=ssFsCoverFrame(ssFsStageBottom(W,H));
+         }catch(e){t.error=String(e);}
+       },1);
+     }
+   }catch(e){t.error=String(e);}
+   return result;
+ };
+ function flushTrace(){
+   var t=trace;trace=null;ssReducedMotion=t.motion;
+   try{
+     if(t.error)throw Error(t.error);
+     for(var n=0;n<t.images.length;n++)t.images[n].SaveAs(REVIEW_ROOT+t.frames[n].name+'.png','image/png');
+     return {name:t.name,frames:t.frames,before:t.before,after:t.after,at:t.at,
+       main:[R.main.x,R.main.y,R.main.x+R.main.w,R.main.y+R.main.h],
+       settled:!ssFsTransFrom&&!ssFadeStart,stage:fsView};
+   }finally{
+     t.images.concat([t.surface]).forEach(function(image){if(image&&image.Dispose)image.Dispose();});
+   }
+ }
  function run(job){
    var a=job.action;
    if(a==='search'){
@@ -111,6 +172,11 @@
      if(m){m.started=Date.now()-3300;ssFooterMarqueeTick();ssMeterDirty=true;capture('title-merged',0,0,false);}
      fsMode=true;fsView='viz';ssFsWakeControls();capture('viz',1265,720);
      capture('viz-small',720,540);
+     var back=HB_CTRL.find(function(z){return z.act==='fullscreen';});
+     if(!back)throw Error('missing compact back control');
+     on_mouse_move(Math.round((back.x0+back.x1)/2),Math.round((back.y0+back.y1)/2),0);
+     capture('viz-hover');
+     on_mouse_move(Math.round(W/2),Math.round(H/2),0);
      fsView='default';ssStartFsEnterTransition({x:10,y:644,size:54,h:720});
      for(var j=0;j<3;j++){ssFsTransT=[.15,.48,.81][j];capture('entry-'+j,1265,720);}
      ssStopFsTransition();
@@ -136,21 +202,59 @@
        result.first=first.track_id;result.text=first.remove.x0-first.x0-14;
        result.clear=first.remove.x1<=first.more.x0&&first.more.x1<=first.x1&&first.more.y1<=first.y1;
      }
+     if(job.width===720&&first)on_mouse_move(Math.round(first.x0+28),Math.round((first.y0+first.y1)/2),0);
+     return result;
+   }else if(a==='peek'){
+     var peek=ssQueuePeekState&&ssQueuePeekState.ready&&ssQueuePeekState.box;
+     var q=HB_Q.find(function(row){return row.next;});
+     capture('queue-title');
+     on_mouse_move(Math.round((q.more.x0+q.more.x1)/2),Math.round((q.more.y0+q.more.y1)/2),0);
+     capture('queue-more');
+     var whole=peek&&peek.lines.join('').replace(/ /g,'')===q.title.replace(/ /g,'');
+     on_mouse_move(0,0,0);
+     return {complete:!!whole,cleared:!ssQueuePeekState};
+   }else if(a==='openStats'){
      view='settings';ssSettingsTab='playback';capture('window-settings-'+job.width);
      view='stats';ssStatsOpen();capture('window-stats-'+job.width);
-     return result;
+     return {};
    }else if(a==='loadedStats'){
      capture('window-rank-'+job.width);ssDropTransition();
      ssStatsActivate({tab:'overview'});capture('window-overview-'+job.width);
      if(!ssFadeStart)throw Error('no stats transition');
      ssFadeStart=Date.now()-32;ssTransDirty=true;capture('window-mid-'+job.width,0,0,false);
      ssDropTransition();
-     var loaded=!!ssStats.data;ssStatsStop();view='playlist';repaintAll();
+     var loaded=!!ssStats.data;
      return {loaded:loaded,rows:loaded?ssStats.data.rows.length:0};
+   }else if(a==='statsPeriod'){
+     var o=ssStats.data&&ssStats.data.overview;
+     if(!o||!o.period||ssStats.request)return {ready:false};
+     capture('period-'+job.width+'-'+o.periodDays);
+     var res={ready:true,days:o.periodDays,cells:o.heatmap_90d.length,dates:[o.period.from,o.period.to],
+       filter:[ssStats.from,ssStats.to],seconds:o.total_seconds,hours:o.hourly_24.reduce(function(x,y){return x+y;},0)};
+     if(job.next)ssStatsActivate({days:job.next});
+     else{ssStatsStop();view='playlist';repaintAll();}
+     return res;
+   }else if(a==='prepareTrace'){
+     if(job.name==='stats')ssStatsActivate({tab:'rank'});
+     else{view='home';ssSetRightPane('queue',false);repaintAll();}
+   }else if(a==='trace'){
+     if(job.name==='albums'||job.name==='stats')capture('before-'+job.name);
+     startTrace(job.name);
+     if(job.name==='stats')ssStatsActivate({tab:'overview'});
+     else if(job.name==='albums'){view='albums';repaintAll();}
+     else if(job.name==='marquee')repaintAll();
+     else{
+       if(job.name==='reduced')ssReducedMotion=true;
+       ssFsWakeControls();pressStage(job.name==='lyrics'?'lyrics':'default');
+     }
+     return {stage:fsView};
+   }else if(a==='flushTrace'){
+     return flushTrace();
    }else if(a==='actual'){
      on_size(window.Width,window.Height);capture('actual');
-     var before={w:W,h:H};enterFullscreen();capture('actual-entry');return before;
+     var before={w:W,h:H};startTrace('enter');enterFullscreen();return before;
    }else if(a==='actualFull'){
+     if(ssFsBlurImg)ssFsBlurImg.SaveAs(REVIEW_ROOT+'stage-background.png','image/png');
      capture('actual-fullscreen');var size={w:W,h:H,full:fsMode};return size;
    }else if(a==='lyricStall'){
      // Fault injection only. Keep the actual track and document revision,
@@ -184,7 +288,7 @@
      return {x:oldX,y:oldY};
    }else if(a==='position'){
      return {x:UIWizard.WindowX,y:UIWizard.WindowY,pinned:ssState.mini_player.always_on_top};
-   }else if(a==='leaveFull')exitFullscreen();
+   }else if(a==='leaveFull'){startTrace('exit');exitFullscreen();}
    else if(a==='restore')ssMiniAction('restore');
    return {last:last,id:searchTrks[0]&&searchTrks[0].id,query:searchQuery,busy:ssSearchBusy,matches:searchTrks.length,issue:ssSearchError};
  }

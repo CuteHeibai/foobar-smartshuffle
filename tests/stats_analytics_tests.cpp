@@ -198,6 +198,32 @@ int main() {
             std::abs(artists.at(1).at("share").get<double>() - 1.0/3) < 1e-15, "shares retain relative totals");
     });
 
+    test("overview follows the selected dates without changing v1 rolling data", [] {
+        const auto now = make_local_epoch(2026, 6, 15, 17, 0, 0);
+        const auto recent = make_local_epoch(2026, 6, 1, 9, 0, 0);
+        const auto old = make_local_epoch(2026, 1, 15, 23, 0, 0);
+        const json events = json::array({
+            {{"id","A"},{"artist","Today"},{"outcome","completed"},{"started_at",now},{"listened",70}},
+            {{"id","B"},{"artist","June"},{"outcome","completed"},{"started_at",recent},{"listened",95}},
+            {{"id","C"},{"artist","January"},{"outcome","completed"},{"started_at",old},{"listened",20}}
+        });
+        auto query = [&](std::string from, std::string to) {
+            return ss::listening_stats(events, {}, from, to, "plays", false, 0, 10,
+                ss::LocalListeningDay{}, false, now).at("overview");
+        };
+        const auto week = query("2026-06-09","2026-06-15");
+        expect(week.at("total_seconds") == 165 && week.at("hourly_24").at(9) == 95, "v1 still uses 90 days");
+        const auto& p = week.at("period");
+        expect(p.at("from") == "2026-06-09" && p.at("to") == "2026-06-15", "period is explicit");
+        expect(p.at("hourly_24").at(9) == 0 && p.at("hourly_24").at(17) == 70, "hourly distribution is filtered");
+        expect(p.at("daily_tracks") == json{{"2026-06-15",1}}, "only active dates included");
+        expect(p.at("top_artists").at(0).at("artist") == "Today", "shares exclude other days");
+        const auto month = query("2026-05-17","2026-06-15").at("period");
+        expect(month.at("hourly_24_tracks").at(9) == 1 && month.at("top_artists").at(0).at("artist") == "June", "monthly totals");
+        const auto prior = query("2026-01-15","2026-01-15").at("period");
+        expect(prior.at("hourly_24").at(23) == 20 && prior.at("daily_tracks").at("2026-01-15") == 1, "historical day");
+    });
+
     test("recent selected dates honor the Day callback independently of the local heatmap", [] {
         const int64_t start = make_local_epoch(2026, 6, 14, 23, 0, 0);
         const json events = json::array({{{"id","A"},{"outcome","completed"},{"started_at",start},{"listened",20}}});

@@ -1,0 +1,38 @@
+.queueCount{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:20px;font-size:11px;font-weight:var(--semibold);font-variant-numeric:tabular-nums;color:var(--accentText);background:var(--accentTint)}
+.queueToggle{position:relative}
+.queueToggle .queueCount{position:absolute;right:-4px;top:-4px;color:var(--onAccentFill);background:var(--accentFill);height:16px;font-size:10px;min-width:16px;padding:0 4px;pointer-events:none}
+.priority{min-width:0;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.priority h3{min-height:32px;gap:5px;white-space:nowrap}
+.priority h3 small{margin-left:0!important;font-weight:var(--medium);color:var(--textMuted)}
+.queueActions,.queuePages{display:flex;align-items:center;gap:4px;margin-left:auto}
+.queueActions button,.queuePages button{color:var(--accentText);font-weight:var(--medium);height:30px;gap:4px;font-size:var(--captionSize);padding:0 8px}
+.queueActions svg{width:14px;height:14px}
+.queuePages{justify-content:space-between;font-size:var(--fineSize)}
+.priority .queueHint,.queue .priority .queueHint{color:var(--textMuted);margin:0;padding:0 8px 8px;font-size:var(--fineSize);line-height:1.5}
+.priorityRow{position:relative;min-height:52px;border-radius:var(--md);gap:0}
+.priorityRow:hover,.priorityRow:focus-within,.queueActions button:hover{background:var(--rowHover)}
+.priorityRow .miniRow{padding-inline:5px;gap:8px}
+.priorityRow .miniRow:hover{background:none}
+.priorityRow .miniRow .art{width:36px}
+.priorityRow .slot{width:28px;flex:none;min-height:42px;cursor:grab;touch-action:none;color:var(--textMuted);font-size:var(--fineSize);font-variant-numeric:tabular-nums}
+.priorityRow .slot:active{cursor:grabbing}
+.priorityRow .slot:hover{color:var(--accentText)}
+.priorityRow .icon{width:31px;height:31px;color:var(--textMuted)}
+.priorityRow .icon:hover{color:var(--text)}
+.priorityRow[data-drop]::after{content:'';height:2px;position:absolute;left:6px;right:6px;background:var(--playingAccent)}
+.priorityRow[data-drop=before]::after{top:0}
+.priorityRow[data-drop=after]::after{bottom:0}
+.stage{--line:#ffffff2e;--textMuted:#ffffffcb}
+.stage .priorityRow .miniRow{padding-left:6px}
+.stage .priorityRow .icon{color:#ffffffd9}
+dialog.queueMenu{width:min(310px,92vw);padding:0;max-height:90vh;background:var(--popup);color:var(--text);border:1px solid var(--line);border-radius:var(--lg);box-shadow:0 12px 40px #03071a26}
+dialog.queueMenu>div{padding:9px;display:block;overflow:visible;margin:0}
+dialog.queueMenu header{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:2px 2px 7px 10px}
+dialog.queueMenu h3{margin:0;display:block;font-size:var(--controlSize);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.queueMenu>div>button{width:100%;justify-content:flex-start;height:39px;gap:12px;padding-inline:12px;font-size:var(--controlSize)}
+.queueMenu>div>button:hover{background:var(--rowHover)}
+.queueMenu svg{height:16px;width:16px}
+.queueMenu kbd{font:inherit;font-size:var(--fineSize);margin-left:auto;color:var(--textMuted)}
+.stage .queueMenu{--text:var(--fsInk);--popup:#24262e;--textMuted:#ffffffba}
+.toast{max-width:calc(100vw - 24px);width:max-content;text-align:center}
+@media(max-width:420px){.priorityRow .miniRow .art{display:none}.priorityRow .icon{width:30px}.priority .queueActions button{padding:0 6px}.toast{font-size:12px}}

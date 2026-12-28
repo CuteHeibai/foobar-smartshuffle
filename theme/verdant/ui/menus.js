@@ -97,10 +97,47 @@ function ssMenuFailed(id,reason){
   var retry={label:reason+' · 重试',run:ssPopup.retryMenu};
   ssReplaceMenuItems(ssMenuWithStatus(ssPopup.context,ssPopup.extra||[],retry));
 }
+// The engine publishes one typed destination when the embedded page releases the panel.
+// A state snapshot can be read many times while a menu or settings view is active.
+var ssWebOrigin='',ssWebHandledSession=0;
+function ssWebResume(){
+  ssSend('web_frontend',{enabled:true,top:ssWebTitleHeight(),reduce:typeof ssAnimEnabled==='function'&&!ssAnimEnabled()},function(reply){
+    if(reply&&!reply.ok&&typeof ssShowToast==='function')ssShowToast(reply.message);
+  });
+}
+function ssWebReceivePanel(info){
+  if(info.visible){ssWebOrigin='';return;}
+  var dest=info.destination;
+  if(info.active||!info.session||!dest||info.session===ssWebHandledSession)return;
+  ssWebHandledSession=info.session;
+  var tab=dest.slice(9),root=dest.slice(5),run=null;
+  if(dest.indexOf('settings:')===0&&SS_SETTINGS_TABS.some(function(t){return t.id===tab;}))
+    run=function(){ssOpenSettings(false,tab);};
+  else if(dest.indexOf('menu:')===0&&MENUS.some(function(m){return m[1]===root;}))
+    run=function(){ssOpenNativeMenu('main',{root:root},Math.round(16*UISCALE),TBH);};
+  else if(dest==='stats')run=function(){ssStatsOpen();};
+  else if(dest==='later')run=function(){ssOpenPersonal('later');};
+  else if(dest==='collections')run=function(){ssOpenSmartCollections();};
+  else if(dest==='mini')run=function(){ssSend('mini_player',{enabled:true});};
+  else if(dest==='playlists')run=function(){ssOpenNewPlaylistMenu(Math.round(16*UISCALE),TBH);};
+  else if(dest==='track')run=function(){ssOpenNowPlayingMenu(Math.round(16*UISCALE),TBH);};
+  if(!run)return;
+  ssWebOrigin=dest;
+  run();repaintAll();
+}
 function ssOpenNativeMenu(kind,args,x,y,extra,menuHandles){
   var local=extra||[];
-  if(kind==='main'&&args.root==='view'&&typeof ssAppearanceMenuItems==='function')
+  if(kind==='main'&&args.root==='view'&&typeof ssAppearanceMenuItems==='function'){
     local=[{label:'外观',children:ssAppearanceMenuItems()},{separator:true}].concat(local);
+    if(typeof ssState!=='undefined'&&ssState&&ssState.web_frontend){
+      var loading=ssState.web_frontend.active;
+      local.unshift({label:loading?'取消加载新版界面':'体验新版播放器',run:function(){
+        ssSend('web_frontend',{enabled:!loading,top:ssWebTitleHeight(),reduce:typeof ssAnimEnabled==='function'&&!ssAnimEnabled()},function(reply){
+          if(reply&&!reply.ok&&typeof ssShowToast==='function')ssShowToast(reply.message);
+        });
+      }});
+    }
+  }
   ssShowPopup(ssMenuWithStatus(kind==='context',local,{label:'正在读取菜单…',disabled:true}),x,y,'',true,kind);
   ssPopup.root=kind==='main'?args.root:'';
   ssPopup.extra=local;ssPopup.menuHandles=menuHandles;
@@ -161,6 +198,16 @@ function ssAcceptMenu(done,state){
     try{
       handles=ssResolveMediaTracks(ids,ssPopup.menuHandles);
       if(handles.Count)details.push({label:'补齐封面和歌手资料',run:function(){ssRefreshMedia(handles);}});
+      if(handles.Count===1&&typeof ssArtistLookup==='function'){
+        var artist=TF.artistName.EvalWithMetadb(handles[0]),mx=ssPopup.x,my=ssPopup.y;
+        if(artist&&artist!=='?'&&artist!=='未知歌手'){
+          var credits=ssCreditNames(artist);
+          if(credits.length>1)details.push({label:'核验歌手身份…',children:credits.concat([artist]).map(function(name){
+            return {label:name,run:function(){ssArtistLookup(name,mx,my);}};
+          })});
+          else details.push({label:'核验歌手身份…',run:function(){ssArtistLookup(artist,mx,my);}});
+        }
+      }
     }catch(e){console.log('Smart Shuffle metadata menu: '+String(e));}
   }
   if(ssPopup.context&&result.track_id)details.push({label:'删除本地文件…',danger:true,run:function(){ssRecyclePrepare(result.track_id);}});

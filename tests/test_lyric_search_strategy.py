@@ -153,6 +153,19 @@ class SearchStrategy(unittest.TestCase):
                     dict(result=dict(songs=[variant])), dict(yrc=dict(lyric=timeline()))]):
                 self.assertEqual(sources.platform_lookup(req, "netease")[0], expected)
 
+    def test_original_title_of_a_bilingual_single_needs_full_credits_album_and_clock(self):
+        request = dict(TRACK, title="夜空 Night Sky", artist="Demo & Guest")
+        returned = dict(SONG, name="夜空", artists=[dict(name="Guest"), dict(name="Demo")])
+        for change in ({}, dict(artists=SONG["artists"]), dict(duration=123000),
+                       dict(name="夜空 Live"), dict(album=dict(name="Else")), dict(name="夜")):
+            def service(action, fields):
+                if action == "netease_search":
+                    return dict(result=dict(songs=[returned | change]))
+                return dict(yrc=dict(lyric=timeline()))
+            with self.subTest(change=change), patch.object(sources, "platform_request", side_effect=service):
+                status = sources.platform_lookup(request, "netease")[0]
+                self.assertEqual(status, "mismatch" if change else "word")
+
     def test_bilingual_title_fallback_keeps_identity_filters(self):
         request = dict(TRACK, title="夜空 Night Sky", artist="Demo/Guest")
         returned = dict(SONG, artists=[dict(name="Guest"), dict(name="Demo")])
@@ -1247,6 +1260,294 @@ class SearchStrategy(unittest.TestCase):
         with patch.object(sources, "platform_request", side_effect=fetch):
             self.assertEqual(sources.platform_lookup(TRACK, "netease"), ("word", timeline(), "58"))
         self.assertEqual(ids, [41,42,58])
+
+
+    def test_same_release_prefers_independent_onsets_over_grouped_yrc(self):
+        data = dict(yrc=dict(lyric=timeline(group=2)), klyric=dict(lyric=timeline()))
+        with patch.object(sources, "platform_request", side_effect=[dict(result=dict(songs=[SONG])),data]):
+            self.assertEqual(sources.platform_lookup(TRACK,"netease"),("word",timeline(),"41"))
+
+    def test_second_title_can_upgrade_a_verified_line_without_repeating_an_id(self):
+        track = dict(TRACK, title="夜空 Night Sky")
+        primary = dict(SONG,name=track["title"])
+        other = dict(SONG,id=56)
+        text = "\n".join("["+sources.stamp(2500+i*14500)+"]"+s for i,s in enumerate(TEXT))
+        def attempt(change):
+            actions=[]
+            def api(op,params):
+                actions.append(params)
+                if op=="netease_search":
+                    return dict(result=dict(songs=[primary] if len(actions)==1 else [primary,other|change]))
+                if params["id"]==41:return {"lrc":{"lyric":text}}
+                return {"yrc":{"lyric":timeline()}}
+            with patch.object(sources,"platform_request",side_effect=api):
+                return sources.platform_lookup(track,"netease"),actions
+        hit,calls=attempt({})
+        self.assertEqual(hit,("word",timeline(),"56"))
+        self.assertEqual(calls,[{"s":"夜空 Night Sky Demo"},{"id":41},{"s":"Night Sky Demo"},{"id":56}])
+        for edit in [dict(duration=123000),dict(name="Night Sky - Live"),
+                     dict(artists=[dict(name="Another")]),dict(album=dict(name="Other"))]:
+            self.assertEqual(attempt(edit)[0],("line",text,"41"))
+
+    def test_local_disc_and_verified_partial_credit_need_consistent_words(self):
+        body=[s+"仰头看夜空与风里的星光" for s in TEXT]
+        req=dict(TRACK,title="夜空 (青い空)",album="夜空 原声集 [Disc 1]",
+                 _reference=sources.text_evidence(body))
+        row=dict(SONG, name="夜空（青い空）",album=dict(name="夜空 (原声集)"),
+                 artists=[dict(name="Demo"),dict(name="Band")])
+        def fetch(t,**changes):
+            with patch.object(sources,"platform_request",side_effect=[
+                    dict(result=dict(songs=[row|changes])),
+                    dict(yrc=dict(lyric=timeline(lines=body).replace(",1000]",",3500]")))]):
+                return sources.platform_lookup(t,"netease")[0]
+        self.assertEqual(fetch(req),"word")
+        for t in [dict(req,_reference=None),dict(req,_reference=sources.text_evidence(TEXT)),
+                  dict(req,title="夜空 (Live)"),dict(req,album="夜空"),dict(req,artist="Other")]:
+            self.assertNotEqual(fetch(t),"word")
+        self.assertNotEqual(fetch(req,duration=120900),"word")
+
+    def test_bilingual_alias_handles_punctuation_and_single_latin_word_only_with_strict_identity(self):
+        for title,short in [("月之歌 — Luna","Luna"), ("琴弦呀，琴弦 O Strings, My Strings","琴弦呀，琴弦"),
+                            ("星之诗 Étoiles du soir","Étoiles du soir"),("星之诗（Star Song）","Star Song")]:
+            req=dict(TRACK,title=title)
+            for artist,same,delta,expected in [("Demo",True,.8,True),("Other",True,.8,False),
+                                               ("Demo",True,1.2,False),("Demo",False,0,False)]:
+                with self.subTest(title=title,artist=artist,same=same,delta=delta):
+                    self.assertEqual(sources.same_alias(req,short,artist,same,delta),expected)
+        for title in ("夜空 Night Sky (Live)","夜空 Instrumental","夜空 Radio Edit","夜空 (Piano Version)","夜空 Remix"):
+            self.assertFalse(sources.same_alias(dict(TRACK,title=title),"夜空","Demo",True,.2))
+
+    def test_qq_artist_first_page_does_not_mask_title_result_or_request_singer_twice(self):
+        master=dict(mid="A1234567890123",id=73,name="Night Sky",title="Night Sky",interval=120,
+                    singer=[dict(name="Demo",mid="B1234567890123")],album={"name":"Paper Boats"})
+        calls=[]
+        def api(op,fields):
+            calls.append((op,fields))
+            if op=="qq_suggest":
+                if fields["key"]=="Demo":
+                    return dict(singer=dict(itemlist=[dict(mid="B1234567890123",name="Demo")]))
+                return dict(song=dict(itemlist=[dict(mid=master["mid"],name="Night Sky",singer="Demo")]))
+            if op=="qq_artist":
+                return dict(singer_info=master["singer"][0],
+                            songlist=[dict(master,id=74,name="Different",title="Different")])
+            if op=="qq_detail":return dict(track_info=master)
+            if op=="qq_lyrics":return dict(qrc=1,lyric="0000",songID=73)
+            raise AssertionError(op)
+        with patch.object(sources,"platform_request",side_effect=api), \
+             patch.object(sources,"unpack_qrc",return_value=self.qrc_body("Night Sky","Demo")):
+            result=sources.suggested_qq(self.root,dict(TRACK,_check_times=lambda text:True))
+        self.assertEqual(result[0],"word")
+        self.assertEqual([a for op,a in calls if op=="qq_suggest"],[{"key":"Demo"},{"key":"Night Sky"}])
+        self.assertEqual([a for op,a in calls if op=="qq_lyrics"],[{"songID":73}])
+
+    def test_catalog_artist_link_with_no_recording_still_tries_verified_title(self):
+        peer=dict(trackName="Night Sky",artistName="Demo",albumName="Paper Boats",id=101,duration=120,
+                  syncedLyrics="\n".join("["+sources.stamp(2500+i*14500)+"]"+s for i,s in enumerate(TEXT)))
+        with patch.object(sources,"artist_anchor",return_value=("123","demo",set())), \
+             patch.object(sources,"platform_lookup",side_effect=lambda r,n:("service_2001" if n=="qq" else "none","","")), \
+             patch.object(sources,"qq_by_artist",return_value=("mismatch","","")), \
+             patch.object(sources,"suggested_qq",return_value=("word",timeline(),"71")) as hints, \
+             patch.object(sources,"fetch_amll",return_value=[]),patch.object(sources,"search",return_value=[peer]):
+            self.assertEqual(sources.lookup(self.root,TRACK)["source"],"qq")
+            hints.assert_called_once()
+
+    def test_personnel_only_timing_rejected_in_live_and_legacy_cache_but_manual_pin_survives(self):
+        lines=["指挥Conductor:Someone","乐队Orchestra:Ensemble","录音棚Recording Studio:Hall",
+               "工程师ProTools Operator:Somebody","混音Mixing Engineer:Engineer","母带Mastering Engineer:Name"]
+        text=timeline(lines=lines).replace(",1000]",",10000]")
+        with patch.object(sources,"platform_request",side_effect=[dict(result=dict(songs=[SONG])),
+                      dict(yrc=dict(lyric=text))]):
+            self.assertNotEqual(sources.platform_lookup(TRACK,"netease")[0],"word")
+        with patch.object(sources,"fetch_amll",return_value=[]),patch.object(sources,"search",return_value=[]), \
+             patch.object(sources,"platform_lookup",side_effect=lambda t,n:("word",timeline(),"43") if n=="netease" else ("none","","")):
+            first=sources.lookup(self.root,TRACK)
+        path=next((self.root/"lyric-cache-v1").glob("*.json"))
+        records=json.loads(path.read_bytes())
+        records[first["id"]]["lyrics"]=text
+        path.write_text(json.dumps(records),encoding="utf-8")
+        self.assertNotIn("lyrics",sources.lookup(self.root,dict(TRACK,online=False)))
+        self.assertEqual(sources.lookup(self.root,dict(TRACK,online=False,choice=first["id"]))["lyrics"],text)
+
+    def test_album_and_cast_reordered_cache_never_shares_a_user_choice_or_wrong_recording(self):
+        song=dict(lr_row(),artistName="Guest, Demo")
+        first=self.lr([song],artist="Demo/Guest",track_id="copy|1",isrc="AA1234567890")
+        self.assertEqual(first["quality"],3)
+        query=dict(TRACK,artist="Guest & Demo",isrc="AA1234567890",track_id="copy|1",online=False)
+        self.assertEqual(sources.lookup(self.root,query).get("lyrics"),first["lyrics"])
+        for change in [dict(track_id="copy|0"),dict(artist="Demo"),dict(duration=121),
+                       dict(title="Night Sky (Live)"),dict(isrc="AA1234567891"),dict(album="Else")]:
+            self.assertNotIn("lyrics",sources.lookup(self.root,query|change))
+
+
+    def amll_probe(self, *, attributes=None, name="fixture.ttml", end=106, **changes):
+        metadata=dict(musicName=["夜空","Night Sky"],artists=["Demo"],album=["Paper Boats"],
+                      ncmMusicId=["954321"],isrc=["XA1234567890"])
+        metadata.update(attributes or {})
+        raw=json.dumps(dict(metadata=list(metadata.items()),rawLyricFile=name)).encode()
+        text="\n".join(f"[{sources.stamp(i*14000+2000)}]<{sources.stamp(i*14000+2000)}>one "
+                       f"<{sources.stamp(i*14000+2500)}>two{i}<{sources.stamp(end*1000 if i==7 else i*14000+3000)}>"
+                       for i in range(8))
+        with patch.object(sources,"get_bytes",side_effect=[raw,b"fixture"]) as fetch, \
+             patch.object(sources,"search",return_value=[]) as lr, \
+             patch.object(sources,"platform_request",return_value={"result":{"songs":[]}}) as web, \
+             patch.object(sources,"ttml",return_value=(text,end)):
+            req=dict(TRACK,title="夜空 Night Sky",netease_id="954321",platforms=False)
+            ans=sources.lookup(self.root/str(len(list(self.root.iterdir()))),req|changes)
+            self.assertNotIn("954321",str([fetch.call_args_list,lr.call_args_list,web.call_args_list]))
+            return ans
+
+    def test_catalog_rejoins_two_declared_titles_with_an_exact_recording_and_a_short_outro(self):
+        self.assertEqual(self.amll_probe().get("source"),"amll")
+        self.assertEqual(self.amll_probe(netease_id="",isrc="XA-123-45-67890").get("source"),"amll")
+        for change in [dict(netease_id=""),dict(netease_id="0"),dict(netease_id="954322"),
+                       dict(netease_id="954321/secret"),dict(isrc="XA1234567891"),dict(duration=99),
+                       dict(duration=160),dict(title="夜空 Night Sky (Live)"),dict(artist="Demo & Guest"),
+                       dict(attributes={"musicName":["Night Sky","月光"]}),dict(attributes={"artists":["Other"]})]:
+            with self.subTest(change=change):
+                self.assertNotIn("lyrics",self.amll_probe(**change))
+
+    def test_full_title_uses_the_tag_only_locally_and_preserves_arrangement(self):
+        attrs=dict(musicName=["Night Sky"])
+        self.assertEqual(self.amll_probe(title="Night Sky",attributes=attrs).get("source"),"amll")
+        self.assertNotIn("lyrics",self.amll_probe(title="Night Sky",attributes=attrs,netease_id="0"))
+        self.assertNotIn("lyrics",self.amll_probe(title="Night Sky",attributes=attrs,name="../skip.ttml"))
+        self.assertEqual(self.amll_probe(title="Night Sky",attributes=attrs,name="123-43,57-name.ttml").get("source"),"amll")
+
+    def test_east_asian_colon_is_not_a_drive_or_url_and_nested_schemes_still_fail(self):
+        self.assertEqual(sources.search_artist("月之曲（其一）：花开 Song (I): Blossom","Demo"),"Demo")
+        for name in ("月夜：C:private","月夜：file:private","月夜：星 C:private","月夜：星 data:private",
+                     "C：花开","月夜：星/后","月夜：星\\后","https：隐私","月夜：星 http:site"):
+            self.assertIsNone(sources.search_artist(name,"Demo"))
+
+
+    def test_new_local_identity_revisits_a_cached_miss_once_even_with_an_unexpired_retry(self):
+        with patch.object(sources,"platform_lookup",return_value=("none","","")), \
+             patch.object(sources,"fetch_amll",return_value=[]) as amll, \
+             patch.object(sources,"search",return_value=[]):
+            sources.lookup(self.root,TRACK)
+            sources.lookup(self.root,TRACK)
+            self.assertEqual(amll.call_count,1)
+            tagged=TRACK|dict(netease_id="987654")
+            sources.lookup(self.root,dict(tagged,online=False))
+            self.assertEqual(amll.call_count,1)
+            sources.lookup(self.root,tagged)
+            sources.lookup(self.root,tagged)
+            self.assertEqual(amll.call_count,2)
+            sources.lookup(self.root,dict(tagged,refresh=True))
+            self.assertEqual(amll.call_count,3)
+
+    def test_bad_cached_sibling_and_alias_pointer_cannot_break_a_usable_recording(self):
+        first=self.lr([dict(lr_row(),artistName="Demo, Guest")],artist="Guest/Demo")
+        path=next((self.root/"lyric-cache-v1").glob("*.json"))
+        records=json.loads(path.read_bytes())
+        records["broken"]=dict(quality="3",lyrics=None)
+        path.write_text(json.dumps(records),encoding="utf-8")
+        offline=dict(TRACK,artist="Guest/Demo",online=False,platforms=False)
+        self.assertEqual(sources.lookup(self.root,offline)["id"],first["id"])
+        link=next((self.root/"lyric-cache-v1"/"credits-v1").glob("*.ref"))
+        link.write_text("../"+path.stem[:61])
+        self.assertNotIn("lyrics",sources.lookup(self.root,dict(offline,artist="Demo & Guest")))
+
+    def test_short_outro_identity_never_overrides_a_trusted_conflicting_transcript(self):
+        lyrics=["风吹草低月光里的渔船靠岸了","雨声连绵花香陪着帆船回家",
+                "来日方长阳光照耀我的心间","一闪一闪夏日夜里的萤火虫"]
+        self.assertNotIn("lyrics",self.amll_probe(reference=lyrics))
+
+
+    def test_returned_recording_id_prioritizes_a_verified_release_not_a_wrong_artist(self):
+        def attempt(other):
+            ids=[]
+            def api(op,fields):
+                if op=="netease_search":
+                    return dict(result=dict(songs=[SONG,dict(SONG,id=52,duration=120350)|other]))
+                ids.append(fields["id"])
+                return dict(yrc=dict(lyric=timeline()))
+            with patch.object(sources,"platform_request",side_effect=api):
+                sources.platform_lookup(dict(TRACK,netease_id="52"),"netease")
+            return ids
+        self.assertEqual(attempt({}),[52])
+        for change in [dict(artists=[{"name":"Another"}]),dict(name="Night Sky (Live)"),dict(duration=134000)]:
+            self.assertEqual(attempt(change),[41])
+
+    def test_correct_clock_but_wrong_words_do_not_end_the_search(self):
+        wrong=["大海湖水","冰心一片","河流入海","彩虹高悬","梦里黄花","天边明月","蓝色雨衣","故乡山野"]
+        bad=timeline(lines=wrong)
+        with patch.object(sources,"platform_request",side_effect=[
+            dict(result=dict(songs=[SONG,dict(SONG,id=42,duration=120300)])),
+            dict(yrc=dict(lyric=bad)),dict(yrc=dict(lyric=timeline()))]) as api:
+            result=sources.platform_lookup(dict(TRACK,_reference=sources.text_evidence(TEXT)),"netease")
+        self.assertEqual(result[2],"42")
+        self.assertEqual(api.call_count,3)
+
+    def test_lyric_failure_does_not_start_a_new_keyword_search(self):
+        req=dict(TRACK,title="夜空 Night Sky")
+        row=dict(SONG,name=req["title"])
+        with patch.object(sources,"platform_request",side_effect=[
+            dict(result=dict(songs=[row,dict(row,id=42)])),dict(lrc=dict(lyric="[00:01]One\n[00:10]Two")),
+            sources.PlatformError("http_429")]) as api:
+            self.assertEqual(sources.platform_lookup(req,"netease")[0],"line")
+        self.assertEqual(api.call_count,3)
+
+
+    def test_conflicting_clocks_for_one_tag_cannot_validate_a_shorter_cut_by_outro(self):
+        # Both releases claim the same ID. One still has sung words after
+        # the local recording ends, so the shorter file cannot infer an outro.
+        index=b"\n".join(json.dumps(dict(metadata=[["artists",["Demo"]],["album",["Paper Boats"]],
+                        ["musicName",["Night Sky"]],["ncmMusicId",["91"]]],
+                        rawLyricFile=name)).encode() for name in ["older.ttml","newer.ttml"])
+        def parse(raw):
+            end=146 if raw==b"newer" else 103
+            text=f"[00:08.00]<00:08.00>one <00:08.50>two<{sources.stamp(1000*end)}>"
+            return text,end
+        for i,order in enumerate(((b"older",b"newer"),(b"newer",b"older"))):
+            with patch.object(sources,"get_bytes",side_effect=[index,*order]), \
+                 patch.object(sources,"ttml",side_effect=parse),patch.object(sources,"search",return_value=[]):
+                result=sources.lookup(self.root/str(i),dict(TRACK,platforms=False,netease_id="91"))
+                self.assertNotIn("lyrics",result)
+
+    def test_catalog_single_subtitle_requires_the_exact_album_cast_and_recording(self):
+        title="夜晚的风"
+        label=title+"（故事集原创同人曲）"
+        meta=dict(musicName=[label],album=[label],artists=["Demo","Guest"])
+        req=dict(title=title,album=label,artist="Guest & Demo",attributes=meta)
+        self.assertEqual(self.amll_probe(**req).get("source"),"amll")
+        for change in (dict(netease_id=""),dict(artist="Demo"),dict(album="Other"),
+                       dict(title="夜晚"),dict(attributes=meta|dict(album=["Other"])),
+                       dict(attributes=meta|dict(musicName=["夜晚的风（Live）"])),
+                       dict(title="夜晚的风 Remix"),dict(isrc="XA1234567891")):
+            self.assertNotIn("lyrics",self.amll_probe(**(req|change)))
+        for note in ("Live", "伴奏", "Demo", "翻唱", "Acoustic Mix", "钢琴版", "第二乐章"):
+            full=title+"（"+note+"）"
+            changed=meta|dict(musicName=[full],album=[full])
+            self.assertNotIn("lyrics",self.amll_probe(**(req|dict(album=full,attributes=changed))))
+
+    @unittest.skipUnless(os.name=="nt","Windows script conversion")
+    def test_bilingual_alternate_script_needs_full_translation_and_recording(self):
+        names=["遠方的島","A Distant Island"]
+        req=dict(title="远方的岛 A Distant Island",attributes=dict(musicName=names))
+        self.assertEqual(self.amll_probe(**req).get("source"),"amll")
+        for change in (dict(netease_id=""),dict(title="远方的山 A Distant Island"),
+                       dict(title="远方的岛 A Distant Island (Live)"),dict(title="远方的岛 Other Island"),
+                       dict(artist="Demo & Guest"),dict(album="Other"),dict(attributes=dict(musicName=names[1:]))):
+            self.assertNotIn("lyrics",self.amll_probe(**(req|change)))
+
+    def test_extended_outro_needs_both_song_identity_and_local_vocal_anchors(self):
+        req=dict(duration=172,reference=["one two"+str(i) for i in range(8)],
+                 reference_ms=[2200,16200,30200,44200,58200,72200,86200,100200])
+        self.assertEqual(self.amll_probe(**req).get("source"),"amll")
+        for change in (dict(reference_ms=[]),dict(reference_ms=[5300+14000*i for i in range(8)]),
+                       dict(reference_ms=[True]*8),dict(reference_ms=[2200,"",None,[],{},0,0,0]),
+                       dict(reference=["one two0"]*8),dict(reference=TEXT),dict(netease_id=""),
+                       dict(reference_ms=list(reversed(req["reference_ms"]))),dict(duration=400)):
+            self.assertNotIn("lyrics",self.amll_probe(**(req|change)))
+
+    def test_music_staff_not_confused_with_vocal_text_or_used_as_match_evidence(self):
+        staff=["指挥 Conductor：A Person","乐队 Orchestra：Ensemble",
+               "合唱指挥 Choir Conductor：B Person","语言顾问 Language Coach：C Person",
+               "木管乐器 Woodwinds：D Person"]
+        self.assertEqual(sources.text_evidence(staff+TEXT),sources.text_evidence(TEXT))
+        self.assertTrue(sources.personnel_only("\n".join(staff)))
+        self.assertFalse(sources.personnel_only("\n".join(staff+["君の声：まだ聞こえる"])))
 
     def test_netease_requests_one_broader_page_using_only_public_tags(self):
         response = MagicMock()

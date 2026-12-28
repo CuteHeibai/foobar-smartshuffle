@@ -6,17 +6,19 @@
 var TBH=Math.round(44*UISCALE);
 var UIWizard=null; try{ UIWizard=new ActiveXObject('UIWizard'); }catch(e){ UIWizard=null; }
 var MENUS=[['文件','file'],['编辑','edit'],['视图','view'],['播放','playback'],['音乐库','library'],['帮助','help']];
-var MENU_END=0,capW=-1,capEnd=-1,capFullscreen=false;
+var MENU_END=0,capW=-1,capEnd=-1,capHeight=-1,capFullscreen=false;
+function ssWebTitleHeight(){return Math.round(32*UISCALE);}
 function applyCaption(){
   if(!UIWizard)return;
   var immersive=typeof fsMode!=='undefined'&&fsMode||typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive();
-  if(capW===W&&capEnd===MENU_END&&capFullscreen===immersive)return;
+  var height=ssWebVisible()?ssWebTitleHeight():TBH;
+  if(capW===W&&capEnd===MENU_END&&capHeight===height&&capFullscreen===immersive)return;
   try{
     var rightReserve=typeof TOP_RIGHT_W==='number'?TOP_RIGHT_W:0;
     if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive())UIWizard.SetCaptionAreaSize(0,0,W,Math.floor(H*.45));
     else if(immersive)UIWizard.SetCaptionAreaSize(0,0,0,0);
-    else UIWizard.SetCaptionAreaSize(MENU_END,0,Math.max(0,W-MENU_END-rightReserve),TBH);
-    capW=W;capEnd=MENU_END;capFullscreen=immersive;
+    else UIWizard.SetCaptionAreaSize(MENU_END,0,Math.max(0,W-MENU_END-rightReserve),height);
+    capW=W;capEnd=MENU_END;capHeight=height;capFullscreen=immersive;
   }catch(e){}
 }
 function ssConfigureChrome(){
@@ -387,19 +389,20 @@ function tPara(gr,s,f,c,x,y,w,lh){
 }
 
 function winMaxed(){ if(!UIWizard) return false; try{ return UIWizard.WindowState===1; }catch(e){ return false; } }
-function drawWindowControls(gr){
+function drawWindowControls(gr,height){
+  height=height||TBH;
   var left=Math.round(13*UISCALE),step=Math.round(20*UISCALE),diameter=Math.round(12*UISCALE);
-  var h=Math.round(28*UISCALE),top=Math.round((TBH-h)/2),bottom=top+h;
+  var h=Math.round(28*UISCALE),top=Math.round((height-h)/2),bottom=top+h;
   var hot=hv(left,top,left+3*step,bottom),symbol=Math.round(8*UISCALE);
   if((diameter-symbol)%2!==0)symbol+=symbol<diameter-2?1:-1;
-  var controls=[
-    ['close','windowClose',RGB(255,95,87),RGBA(224,68,62,185),RGBA(96,0,4,195)],
-    ['minimize','windowMinimize',RGB(254,188,46),RGBA(218,158,28,185),RGBA(153,87,0,215)],
-    ['maximize',winMaxed()?'windowRestore':'windowMaximize',RGB(40,200,64),RGBA(24,166,40,185),RGBA(0,101,0,215)]
+  var colors=SS_WINDOW_COLORS,controls=[
+    ['close','windowClose',colors.closeFill,colors.closeEdge,colors.closeMark],
+    ['minimize','windowMinimize',colors.minimizeFill,colors.minimizeEdge,colors.minimizeMark],
+    ['maximize',winMaxed()?'windowRestore':'windowMaximize',colors.maximizeFill,colors.maximizeEdge,colors.maximizeMark]
   ];
   HB_CAP=[];
   for(var i=0;i<controls.length;i++){
-    var x=left+i*step,item=controls[i],cx=x+Math.round((step-diameter)/2),cy=Math.round((TBH-diameter)/2);
+    var x=left+i*step,item=controls[i],cx=x+Math.round((step-diameter)/2),cy=Math.round((height-diameter)/2);
     gr.FillEllipse(cx,cy,diameter,diameter,item[2]);
     if(typeof gr.DrawEllipse==='function')gr.DrawEllipse(cx,cy,diameter,diameter,0.6,item[3]);
     if(hot)drawIcon(gr,item[1],item[4],cx,cy,diameter,diameter,symbol);
@@ -416,6 +419,19 @@ function ssWindowControl(act){
   }catch(e){}
 }
 var HB_TOP_ACTIONS=[],TOP_RIGHT_W=0;
+function ssWebVisible(){
+  return (typeof ssWebOnly!=='undefined'&&ssWebOnly)||
+    (typeof ssState!=='undefined'&&ssState&&ssState.web_frontend&&ssState.web_frontend.visible);
+}
+function ssWebTitle(gr){
+  var height=ssWebTitleHeight();
+  var lyrics=typeof ssState!=='undefined'&&ssState&&ssState.web_frontend&&ssState.web_frontend.immersive;
+  gr.FillSolidRect(0,0,W,height,lyrics?COL.fsBase:COL.base);
+  if(typeof gr.SetSmoothingMode==='function')gr.SetSmoothingMode(2);
+  HB_MENU=[];HB_TOP_ACTIONS=[];
+  MENU_END=drawWindowControls(gr,height);TOP_RIGHT_W=0;
+  applyCaption();
+}
 function drawTitleBar(gr){
   gr.FillSolidRect(0,0,W,TBH,COL.black);
   var mainStart=typeof R!=='undefined'&&R.main?Math.round(R.main.x):0;
@@ -434,6 +450,15 @@ function drawTitleBar(gr){
     tC(gr,lbl,FONT.titleMenu,mhover?COL.text:COL.text2,mx0,0,mw,TBH);
     HB_MENU.push({x0:mx0,y0:0,x1:mx0+mw,y1:TBH,root:MENUS[mi][1],mx:mx0});
     mx0+=mw;
+  }
+  if(typeof ssWebOrigin!=='undefined'&&ssWebOrigin){
+    var returnLabel='回到播放器',returnW=Math.ceil(ssMeasureText(gr,returnLabel,FONT.titleMenu,TBH))+pad;
+    if(mx0+returnW+Math.round(24*UISCALE)<=W){
+      if(hv(mx0,0,mx0+returnW,TBH))ssFillContinuousRect(gr,mx0+2,itemY,returnW-4,itemH,rTitle,rTitle,COL.rowHover);
+      tC(gr,returnLabel,FONT.titleMenu,COL.accentText,mx0,0,returnW,TBH);
+      HB_TOP_ACTIONS.push({x0:mx0,y0:0,x1:mx0+returnW,y1:TBH,act:'resumeWeb'});
+      mx0+=returnW;
+    }
   }
   MENU_END=mx0;
   // right toolbar: one-click appearance toggle + in-theme Settings gear

@@ -109,9 +109,47 @@ function ssSend(op,args,onReply){
   if(op==='cancel') ssOut=ssOut.filter(function(q){return q.op!=='preview';});
   if(r.theme_accessibility)ssOut=ssOut.filter(function(q){return !q.theme_accessibility;});
   if(onReply)r.onReply=onReply;
-  ssOut.push(r); ssPump(); return r.id;
+  // Only overtake unsent view refreshes. Never cross a queued edit, startup
+  // handshake or foreground command whose result may change the SDK menu.
+  var at=ssOut.length;
+  if(op==='menu_open')while(at>0&&ssViewRead(ssOut[at-1],true))at--;
+  ssOut.splice(at,0,r);ssPump();return r.id;
 }
-var ssBridgeTimeout='组件尚未回应，正在等待当前请求完成。';
+var ssBridgeTimeout=null;
+function ssBridgeWaitMessage(r){
+  // Only fixed labels are shown. Never copy paths, search terms or menu arguments.
+  var label={tracks_transfer:r.move?'移动歌曲':'复制歌曲',tracks_remove:'移出歌曲',track_reorder:'调整顺序',
+    menu_execute:'菜单命令',next:'下一首',previous:'上一首',play_pause:'播放或暂停',play:'播放歌曲',
+    play_playlist:'播放歌单',queue_add:'加入待播',queue_add_playlists:'歌单加入待播',personal_set:'更新个人列表',apply:'应用随机偏好',
+    update_tags:'保存标签',state:'同步界面'}[r.op];
+  return '组件尚未回应，正在等待'+(label||'当前请求')+'完成。';
+}
+// Only queries and replaceable UI snapshots can yield. A plain state or local
+// document read keeps its normal deadline unless a popup is waiting for it.
+function ssViewRead(r,forMenu){
+  if(!r)return false;
+  if(r.op==='state')return r.theme_version===undefined&&r.theme_chrome_ready===undefined&&
+    !!(forMenu||r.theme_accessibility||r.theme_layout||r.theme_color||r.theme_accessibility_ack!==undefined);
+  if(r.op==='lyrics_document')return !!forMenu;
+  return r.op==='personal_flags'||r.op==='personal_list'||r.op==='smart_collections'||r.op==='dsp_state';
+}
+function ssTickViewRead(){
+  var r=ssFlight,age=Date.now()-r.sentAt;
+  // The original deadline includes the retry. Reserve at least two seconds
+  // of the menu deadline for the actual menu, even when a refresh is lost.
+  if(age>=(ssMenuRead?1600:4200)){
+    ssFlight=null;
+    var failure={ok:false,code:'timeout',error:'读取超时，请点击重试',message:'读取超时，请点击重试'};
+    if((r.op==='personal_flags'||r.op==='personal_list')&&typeof ssPersonalReadFailed==='function')ssPersonalReadFailed(r);
+    if(r.op==='smart_collections'&&typeof ssAcceptSmartCollections==='function'){
+      ssAcceptSmartCollections(r,{response:failure});
+      if(typeof repaintMain==='function')repaintMain();
+    }
+    if(r.onReply)r.onReply(failure);
+  }else if(!r.retried&&age>=(ssMenuRead?350:1000)){
+    r.retried=true;ssFlight=null;ssOut.unshift(r);ssPump();
+  }
+}
 // Only the open popup owns a menu read. Its deadline includes queue time and the retry.
 var ssMenuRead=null;
 function ssCancelMenuRead(id){
@@ -126,7 +164,7 @@ function ssTickMenuRead(){
   var read=ssMenuRead,r=read.request,now=Date.now(),sent=ssFlight===r;
   if(now-read.started>=4000||(read.writeFailed&&r.retried)){
     ssCancelMenuRead(r.id);
-    var reason=!sent?'正在等待上一项操作':read.writeFailed?'菜单请求写入失败':'菜单读取超时';
+    var reason=!sent?'等待上一项操作超时':read.writeFailed?'菜单请求写入失败':'菜单读取超时';
     if(typeof ssMenuFailed==='function')ssMenuFailed(r.id,reason);
   }else if(sent&&!r.retried&&now-r.sentAt>=(read.writeFailed?200:1200)){
     // Same ID lets the component republish its existing SDK tree and command token.
@@ -138,7 +176,8 @@ function ssPump(){
   // A prior operation can acknowledge after the popup deadline, before the next timer tick.
   if(ssMenuRead&&ssOut[0]===ssMenuRead.request)ssTickMenuRead();
   if(!ssOut.length)return;
-  ssFlight=ssOut.shift(); ssFlight.sentAt=Date.now();
+  ssFlight=ssOut.shift();
+  if(!ssFlight.retried||!ssViewRead(ssFlight,ssMenuRead))ssFlight.sentAt=Date.now();
   if(ssFlight.op==='mini_player'&&ssFlight.enabled&&typeof ssApplyWindowMinimum==='function')ssApplyWindowMinimum();
   try{
     var wire={}; for(var k in ssFlight) if(k!=='sentAt'&&k!=='onReply'&&k!=='retried') wire[k]=ssFlight[k];
@@ -146,6 +185,8 @@ function ssPump(){
     ssError='';
   }catch(e){
     if(ssMenuRead&&ssFlight===ssMenuRead.request){ssMenuRead.writeFailed=true;return;}
+    // A temporary write failure follows the same bounded schedule as a lost reply.
+    if(ssViewRead(ssFlight,ssMenuRead))return;
     ssError='请求未发送：'+e.message+'。请检查 smartshuffle 目录和组件。'; ssOut.unshift(ssFlight); ssFlight=null;
   }
 }
@@ -186,6 +227,17 @@ function ssAcceptState(s){
     else if(ssDesktopLyricsConfig(previous))s.desktop_lyrics=previous.desktop_lyrics;
   }
   ssState=s;
+  if(s.web_frontend){
+    var priorWeb=previous.web_frontend||{};
+    if(s.web_frontend.visible&&typeof ssReducedMotion!=='undefined'&&typeof s.web_frontend.reduce==='boolean'&&ssReducedMotion!==s.web_frontend.reduce){
+      ssReducedMotion=s.web_frontend.reduce;
+      try{window.SetProperty('SmartShuffle: reduce motion',ssReducedMotion);}catch(e){}
+    }
+    if(s.web_frontend.visible!==!!priorWeb.visible)repaintAll();
+    else if(s.web_frontend.visible&&!!s.web_frontend.immersive!==!!priorWeb.immersive)
+      window.RepaintRect(0,0,W,ssWebTitleHeight());
+    if(s.web_frontend.error&&priorWeb.error!==s.web_frontend.error&&typeof ssShowToast==='function')ssShowToast(s.web_frontend.error);
+  }
   if(typeof fsMode!=='undefined'&&fsMode&&fsView==='lyrics'&&(previous.lyrics_instrumental||s.lyrics_instrumental)&&
      (previous.lyrics_revision!==s.lyrics_revision||previous.lyrics_instrumental!==s.lyrics_instrumental))repaintAll();
   else if(typeof ssLyricRefresh==='function'&&typeof NP!=='undefined'&&NP&&
@@ -236,14 +288,21 @@ function ssAcceptState(s){
     if(!ssDraftTimer&&!ssOut.some(function(q){return q.op==='preview';})) ssDraft=ssPoint((s.preview&&s.preview.point)||s.point);
   }
   if(done&&done.op!=='menu_open'&&done.op!=='listening_stats'&&done.op!=='smart_collections'&&s.response&&s.response.ok===false){
-    ssMessage=s.response.code==='stale_preview'?'歌单已变化，预览已更新；请核对后再次应用。':('操作失败：'+(s.response.message||s.response.code||'请重试'));
+    ssMessage=s.response.code==='stale_preview'?'歌单或待播已变化，请核对新预览后再应用。':('操作失败：'+(s.response.message||s.response.code||'请重试'));
     if(!ssModal)ssError=ssMessage;
     if(done.op==='tracks_transfer'&&typeof ssTransferToast==='function')ssTransferToast(ssMessage,'error');
     else if(typeof ssShowToast==='function')ssShowToast(ssMessage,'error');
   }else if(done){ ssMessage=''; }
   if(done&&s.response&&s.response.ok===true&&typeof ssFlashFooter==='function'){
-    if(done.op==='apply')ssFlashFooter('已应用随机偏好');
-    if(done.op==='queue_add'||done.op==='queue_add_playlists')ssFlashFooter(done.play?'正在插播 · 保留来源':done.position==='next'?'已排到下一首':'已加入待播队尾');
+    if(done.op==='apply'){
+      var applied=previous.preview,items=applied&&applied.include_queue?applied.queue_count:0;
+      ssFlashFooter(items?'已应用随机偏好 · 重排 '+items+' 项待播':'已应用随机偏好');
+    }
+    if(done.op==='queue_add_playlists'){
+      var count=s.response.count||0,order=s.response.queue_order==='smart'?'智能随机':'按顺序';
+      ssFlashFooter((count?count+' 首 · ':'')+order+(done.position==='next'?'排到下一首':'加入队尾'));
+    }
+    if(done.op==='queue_add')ssFlashFooter(done.play?'正在插播 · 保留来源':done.position==='next'?'已排到下一首':'已加入待播队尾');
     if(done.op==='return_source')ssFlashFooter('已返回原歌单');
     if(done.op==='play_match'&&!done.resume&&s.source_name==='__verdant_np__')ssFlashFooter('已切换到临时列表');
   }
@@ -338,20 +397,21 @@ function ssPoll(){
     (ssFlight.op==='backup_export'||ssFlight.op==='backup_import'||ssFlight.op==='update_cover'||ssFlight.op==='autoplaylist_folder');
   var nativePending=ssFlight&&ssFlight.id&&ssState&&ssState.pending_request_id===ssFlight.id;
   // Never replay a mutating command. Retry reads with the same identity.
-  if(ssFlight&&!nativePending&&!ssFlight.retried&&Date.now()-ssFlight.sentAt>3000&&
+  if(!nativePending&&ssViewRead(ssFlight,ssMenuRead))ssTickViewRead();
+  else if(ssFlight&&!nativePending&&!ssFlight.retried&&Date.now()-ssFlight.sentAt>3000&&
      (ssFlight.op==='state'||ssFlight.op==='lyrics_document')){
     ssFlight.retried=true;ssOut.unshift(ssFlight);ssFlight=null;ssPump();
   }
   // Cancel only reads. A late reply is ignored by request ID. Never repeat a playlist edit.
   if(ssFlight&&(ssFlight.op==='lyrics_document'||ssFlight.op==='state'||
-      (ssFlight.op==='metadata'&&ssFlight.task==='search'))&&Date.now()-ssFlight.sentAt>(ssFlight.op==='state'?10000:6000)){
+      (ssFlight.op==='metadata'&&['search','covers','artist_auto','artist_lookup'].indexOf(ssFlight.task)>=0))&&Date.now()-ssFlight.sentAt>(ssFlight.op==='state'?10000:6000)){
     var expired=ssFlight;ssFlight=null;
     if(expired.onReply)expired.onReply({ok:false,code:'timeout',error:'读取超时，请重试'});
     if(ssError===ssBridgeTimeout)ssError='';
   }
   if(ssFlight&&!choosingFile&&!nativePending&&Date.now()-ssFlight.sentAt>6000){
-    var msg=ssBridgeTimeout;
-    if(ssError!==msg){ ssError=msg; if(typeof ssShowToast==='function')ssShowToast(msg,'error'); repaintAll(); }
+    var msg=ssBridgeWaitMessage(ssFlight);
+    if(ssError!==msg){ ssBridgeTimeout=ssError=msg; if(typeof ssShowToast==='function')ssShowToast(msg,'error'); repaintAll(); }
   }
   if(!ssFlight&&ssOut.length) ssPump();
   if(typeof ssTickLyricLine==='function')ssTickLyricLine();
@@ -359,7 +419,7 @@ function ssPoll(){
 function ssStart(){
   if(ssStarted) return;
   ssStarted=true;ssStarting=true;ssPoll();ssStarting=false;
-  ssSend('state',{theme_version:'1.0.32',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
+  ssSend('state',{theme_version:'1.0.33',theme_window:Number(window.ID)||0,ui_wizard:typeof UIWizard!=='undefined'&&!!UIWizard,theme_color:typeof SS_APPEARANCE!=='undefined'?SS_APPEARANCE:'dark'});
   if(typeof ssReportLayout==='function')ssReportLayout();
   if(typeof UIWizard!=='undefined'&&UIWizard)window.SetTimeout(function(){
     ssSend('state',{theme_chrome_ready:ssConfigureChrome()});
@@ -375,13 +435,16 @@ function ssShow(local){
   if(typeof ssSyncMiniWindow==='function')ssSyncMiniWindow();
   if(typeof ssSyncLyricPanel==='function') ssSyncLyricPanel();
   ssDraft=ssPoint(ssState&&((ssState.preview&&ssState.preview.point)||ssState.point));
+  if(!local&&ssState&&ssState.queue_preference&&ssState.preview&&!ssState.preview.include_queue){
+    ssSend('preview',{x:ssDraft.x,y:ssDraft.y,include_queue:true});
+  }
   if(typeof stopScrollAnim==='function') stopScrollAnim();
   applyKeyMode(); repaintAll();
 }
 function ssOpen(){
   if(ssModal) return;
   ssShow(true); ssOpenDraftPending=true;
-  var id=ssSend('open'); ssOwnOpen[id]=true;
+  var id=ssSend('open',{include_queue:true}); ssOwnOpen[id]=true;
 }
 function ssSetDraft(x,y){
   if(!ssModal||ssApplyId) return;
@@ -399,11 +462,13 @@ function ssCommitDraft(){
   if(ssDragging)return;
   var remaining=ssDraftDue-Date.now();
   if(remaining>0){ssDraftTimer=window.SetTimeout(ssCommitDraft,remaining);return;}
-  ssDraftTimer=null;if(ssModal)ssSend('preview',ssDraft);
+  ssDraftTimer=null;
+  if(ssModal)ssSend('preview',{x:ssDraft.x,y:ssDraft.y,include_queue:true});
 }
 function ssReady(){
   var p=ssState&&ssState.preview;
-  return !!(ssModal&&!ssDragging&&!ssApplyId&&!ssDraftTimer&&!ssFlight&&!ssOut.length&&p&&p.token&&!ssState.preview_pending&&ssPointSame(p.point,ssDraft));
+  return !!(ssModal&&!ssDragging&&!ssApplyId&&!ssDraftTimer&&!ssFlight&&!ssOut.length&&p&&p.token&&!ssState.preview_pending&&
+    (!ssState.queue_preference||p.include_queue===true)&&ssPointSame(p.point,ssDraft));
 }
 function ssApply(){
   if(!ssReady()) return false;

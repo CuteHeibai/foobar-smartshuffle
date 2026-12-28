@@ -496,12 +496,12 @@ function metadataHarness(){
  const list=items=>Object.assign([...items],{Count:items.length,Add(item){this.push(item);this.Count++;}});
  const format=key=>({EvalWithMetadb:t=>t[key]||'',EvalWithMetadbs:ts=>Array.from(ts,t=>t[key]||'')});
  c.fb.CreateHandleList=()=>list([]);c.fb.GetLibraryItems=()=>list(library);c.fb.GetNowPlaying=()=>null;c.fb.TitleFormat=()=>format('mbid');
- c.TF={artist:format('artist'),artistName:format('artist'),album:format('album')};
+ c.TF={artist:format('artist'),artistName:format('artist'),album:format('album'),albkey:format('album')};
  Object.assign(c.plman,{PlaylistCount:2,GetPlaylistName:i=>['Music','__smartshuffle__'][i],GetPlaylistItems:i=>list(playlists[i]),GetPlaybackQueueContents:()=>[]});
  Object.assign(c,{SS_ROOT:'P:\\smartshuffle\\',artInFlight:0,artCache:{},ssSelectOwner:null,
    ssAppearanceMenuItems:()=>[],artWarmRepaint(){},dupWatch:null});
  c.utils.GetAlbumArtAsyncV2=()=>({then(resolve){resolve(null);}});
- h.load('data/playback.js');h.load('data/library.js');h.load('data/discovery.js');h.load('data/covers.js');
+ h.load('data/playback.js');h.load('data/library.js');h.load('data/discovery.js');h.load('data/art.js');h.load('data/covers.js');
  const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
  vm.runInContext(app.slice(0,app.lastIndexOf('\nlayout();')),c);
  function finish(request,result){
@@ -511,6 +511,116 @@ function metadataHarness(){
  }
  return {...h,library,playlists,list,finish};
 }
+test('disc-only MP3 artwork reaches both the displayed album and the automatic probe without a network lookup',()=>{
+ const h=metadataHarness(),c=h.c;
+ const track={RawPath:'file://D:/disc.mp3',Path:'D:/disc.mp3',SubSong:0,artist:'Name',album:'Album'};
+ const disc={Width:240},front={Width:256},calls=[];
+ Object.assign(c,{capPut:(cache,order,cap,key,img)=>cache[key]=img,artOrder:[],ART_CAP:8});
+ c.artWarmRepaint=()=>{};c.pumpArt=()=>{};c.artInFlight=1;
+ c.utils.GetAlbumArtAsyncV2=(id,t,slot,stub,embedded)=>({then(ok){
+   calls.push([slot,embedded]);ok({image:slot===2?disc:null});
+ }});
+ c.startArt(track,'Album');assert.equal(c.artCache.Album,disc);assert.equal(c.artInFlight,0);
+ c.ssQueueMedia(h.list([track]),false,true);c.ssCoverStep();
+ assert.equal(c.ssCoverMissing.size,0);
+ assert.deepEqual(calls,[[0,false],[2,true],[0,false],[2,true]]);
+ c.utils.GetAlbumArtAsyncV2=(id,t,slot)=>({then(ok){assert.equal(slot,0);ok({image:front});}});
+ c.artInFlight=1;c.startArt(track,'Album2');assert.equal(c.artCache.Album2,front);
+});
+test('manual refresh takes priority over a startup probe, retries a verified artist and reports failed cover rows',()=>{
+ const h=metadataHarness(),c=h.c,notes=[];
+ c.ssShowToast=text=>notes.push(text);
+ const track={RawPath:'file://D:/missing.mp3',Path:'D:/missing.mp3',SubSong:0,artist:'Name',album:'Album'};
+ const other={...track,Path:'D:/backlog.mp3',RawPath:'file://D:/backlog.mp3',artist:'Other'};
+ c.ssArtists.Name={verified:true,portrait:'existing.jpg'};
+ c.ssQueueMedia(h.list([other,track]),false,false);c.ssRefreshMedia(h.list([track]));
+ assert.equal(c.ssCoverRows[0].handle,track);assert.equal(c.ssCoverRows.length,2);
+ assert.match(notes[0],/正在/);c.ssCoverStep();h.advance(500);c.ssCoverStep();
+ const request=h.writes.at(-1);assert.equal(request.task,'artist_auto');assert.equal(request.name,'Name');
+ c.utils.ReadTextFile=()=>JSON.stringify({Name:{verified:true,portrait:'existing.jpg'}});
+ h.finish(request,{artist:{verified:true,portrait:'existing.jpg'}});h.advance(1200);c.ssCoverStep();
+ const covers=h.writes.at(-1);assert.equal(covers.task,'covers');assert.equal(covers.refresh_missing,true);
+ h.finish(covers,{covers:covers.rows.map(r=>({id:r.id,status:'error',error:'503'}))});
+ assert.match(notes.at(-1),/封面.*(失败|暂不可用|超时)/);
+});
+test('transport rejection releases both media queues, and later unrelated automatic work stays silent',()=>{
+ const h=metadataHarness(),c=h.c,notes=[];c.ssShowToast=text=>notes.push(text);
+ const t={RawPath:'file://D:/offline.mp3',Path:'D:/offline.mp3',SubSong:0,artist:'Offline',album:'Album'};
+ c.ssRefreshMedia(h.list([t]));c.ssCoverStep();h.advance(500);c.ssCoverStep();
+ for(let i=0;i<2;i++){
+   const req=c.ssFlight;c.ssFlight=null;assert.equal(typeof req.onReply,'function');
+   req.onReply({ok:false,error:'offline'});c.ssCoverStep();
+ }
+ assert.equal(c.ssCoverRequest,'');assert.equal(c.ssArtistAutoRequest,'');
+ assert.match(notes.at(-1),/暂不可用|失败/);
+ const before=notes.length;
+ c.ssQueueArtistAuto('Other','Other Album',null,false);h.advance(500);c.ssCoverStep();
+ h.finish(h.writes.at(-1),{needs_review:true});assert.equal(notes.length,before);
+});
+test('a new unverified singer can be checked from the track menu and a rejected request is recoverable',()=>{
+ const h=metadataHarness(),c=h.c;
+ const track={RawPath:'file://D:/new.flac',Path:'D:/new.flac',SubSong:0,artist:'Unverified Artist',album:'New Album'};
+ h.library.push(track);
+ c.ssOpenNativeMenu('context',{tracks:[c.ssTrackID(track)]},12,24);
+ c.ssAcceptMenu(c.ssFlight,{response:{menu:{token:'context',items:[]}}});
+ const options=c.ssPopup.levels[0].items.find(item=>item.label==='音频、文件、标签与工具').children.flatMap(group=>group.children);
+ const lookup=options.find(item=>item.label==='核验歌手身份…');assert.ok(lookup);c.ssFlight=null;lookup.run();
+ assert.equal(c.ssFlight.task,'artist_lookup');assert.equal(c.ssFlight.name,track.artist);
+ c.ssFlight.onReply({ok:false,error:'unavailable'});
+ assert.equal(c.ssArtistRequest,'');assert.ok(c.ssPopup.levels[0].items.some(item=>item.label==='重试'));
+});
+test('manual refresh observes an existing local image even when the album tag is missing',()=>{
+ const h=metadataHarness(),c=h.c,notes=[];c.ssShowToast=text=>notes.push(text);
+ const t={Path:'D:/disc.mp3',RawPath:'file://D:/disc.mp3',SubSong:0,artist:'?',album:''};
+ c.utils.GetAlbumArtAsyncV2=()=>({then(ok){ok({image:{Width:100}});}});
+ c.ssRefreshMedia(h.list([t]));c.ssCoverStep();
+ assert.match(notes.at(-1),/本地封面.*歌手缺少标签/);
+ assert.equal(h.writes.length,0);
+});
+test('an unacknowledged background lookup cannot block manual retry or the next playback action',()=>{
+ const h=metadataHarness(),c=h.c;
+ c.ssQueueArtistAuto('Test','Album',null,true);c.ssCoverStep();
+ const old=c.ssFlight.id;c.ssSend('play_pause');h.advance(6100);c.ssPoll();
+ assert.equal(c.ssArtistAutoRequest,'');assert.equal(c.ssFlight.op,'play_pause');
+ c.ssFlight=null;c.ssQueueArtistAuto('Test','Album',null,true);c.ssCoverStep();
+ assert.notEqual(c.ssArtistAutoRequest,old);
+ const retry=c.ssArtistAutoRequest;
+ c.ssAcceptDiscovery({metadata:{artist_auto:{id:old,ok:false}}});assert.equal(c.ssArtistAutoRequest,retry);
+});
+test('a known collaborator does not suppress the missing guest or pass a shared ID to the guest',()=>{
+ const h=metadataHarness(),c=h.c;
+ c.ssArtists.Group={verified:true,portrait:'group.jpg'};
+ const item={RawPath:'file://D:/duet.mp3',Path:'D:/duet.mp3',SubSong:0,artist:'Group/Guest',album:'Duets',mbid:'11111111-1111-1111-1111-111111111111'};
+ c.utils.GetAlbumArtAsyncV2=()=>({then(ok){ok({image:{Width:100}});}});
+ c.ssQueueMedia(h.list([item]),false,true);c.ssCoverStep();h.advance(500);c.ssCoverStep();
+ const job=h.writes.at(-1);
+ assert.equal(job.name,'Guest');assert.deepEqual(job.mbids,[]);assert.equal(job.require_credit,true);
+ assert.equal(job.path,undefined);assert.equal(job.report,undefined);
+});
+test('missing cached artwork is retried even if both manifests still contain file names',()=>{
+ const h=metadataHarness(),c=h.c;
+ const track={RawPath:'file://D:/a.mp3',Path:'D:/a.mp3',SubSong:0,artist:'Name',album:'Album'};
+ c.utils.IsFile=()=>false;
+ c.ssArtists.Name={verified:true,portrait:'vanished.jpg'};
+ c.ssCoverTracks['D:/a.mp3|0']={cover:'vanished-cover.jpg'};
+ c.ssQueueMedia(h.list([track]),false,true);c.ssCoverStep();h.advance(500);c.ssCoverStep();
+ assert.equal(h.writes.at(-1).task,'artist_auto');h.finish(h.writes.at(-1),{needs_review:true});
+ c.ssCoverStep();assert.equal(h.writes.at(-1).task,'covers');
+});
+test('a partial batch reports both successful and missing covers and keeps the artist request unique',()=>{
+ const h=metadataHarness(),c=h.c,notes=[];
+ c.ssShowToast=text=>notes.push(text);
+ const tracks=[0,1].map(n=>({RawPath:'file://D:/'+n+'.mp3',Path:'D:/'+n+'.mp3',SubSong:0,artist:'Solo',album:'Album'+n}));
+ c.utils.GetAlbumArtAsyncV2=(id,t)=>({then(ok){ok(t===tracks[0]?{image:{Width:100}}:null);}});
+ c.ssRefreshMedia(h.list(tracks));c.ssCoverStep();h.advance(500);c.ssCoverStep();
+ const job=h.writes.at(-1);assert.equal(job.task,'artist_auto');
+ h.finish(job,{artist:{verified:true,portrait:'pic.jpg'}});c.ssCoverStep();
+ const request=h.writes.at(-1);assert.equal(request.task,'covers');assert.equal(request.rows.length,1);
+ assert.equal(request.rows[0].report,undefined);assert.equal(notes.length,1);
+ h.finish(request,{covers:[{id:request.rows[0].id,status:'missing'}]});c.ssCoverStep();
+ assert.equal(h.writes.filter(r=>r.task==='artist_auto').length,1);
+ assert.match(notes.at(-1),/封面 1\/2.*未找到/);assert.equal(c.ssMediaReport,null);
+});
 test('opening an artist schedules silent verification again after the earlier job finishes',()=>{
  const h=metadataHarness(),c=h.c;
  c.ssShowPopup=()=>{throw Error('automatic lookup must stay silent');};
@@ -596,6 +706,20 @@ test('a valid GdiBitmap without Dispose remains available for artist rendering',
  c.gdi={Image:()=>bitmap,CreateImage:()=>({GetGraphics:()=>graphics,ReleaseGraphics(){},ApplyMask(){}})};
  c.circleMask=()=>({});c.coverCol=()=>1;c.ssArtists.Name={verified:true,name:'Name',portrait:'local.jpg'};
  c.ssDrawArtistAvatar({DrawImage(){drawn++;},FillEllipse(){}},0,0,64,'Name');assert.equal(drawn,1);assert.ok(c.ssArtistImages['Name|64']);
+});
+test('known collaborators keep their albums without inventing a joint artist or splitting a verified band',()=>{
+ const h=metadataHarness(),c=h.c;
+ for(const key of ['title','len','year','discno','trackno'])c.TF[key]=c.TF.album;
+ h.library.push({RawPath:'file://D:/a.mp3',SubSong:0,Path:'D:/a.mp3',artist:'Group/Guest',album:'Duet'},
+                {RawPath:'file://D:/b.mp3',SubSong:0,Path:'D:/b.mp3',artist:'AC/DC',album:'Rock'});
+ c.ssArtists={Group:{verified:true},'AC/DC':{verified:true},AC:{verified:true}};
+ assert.deepEqual(Array.from(c.getArtistList(),r=>r.name),['AC/DC','Group']);
+ assert.equal(c.ssArtistRecord('Group/Guest'),null);
+ assert.equal(c.getAlbumCatalog().byArtist.get('Group').size,1);
+ assert.equal(c.getAlbumCatalog().albums.length,2);
+ assert.equal(c.getAlbumCatalog().byArtist.get('Group/Guest').size,1);
+ c.utils.ReadTextFile=()=>JSON.stringify({...c.ssArtists,Guest:{verified:true}});c.ssLoadArtists();
+ assert.equal(c.getAlbumCatalog().byArtist.get('Guest').size,1);
 });
 test('artist lists contain only confirmed records while all song handles remain intact',()=>{
  const h=harness(),c=h.c;h.load('data/discovery.js');h.load('data/library.js');

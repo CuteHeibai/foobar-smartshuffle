@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$TestsOnly,[switch]$Windowless)
+param([switch]$TestsOnly,[switch]$Windowless,[switch]$WebFrontendTests)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -30,6 +30,7 @@ if($TestsOnly){
         }
     }finally{Pop-Location}
 }else{
-    & (Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe') (Join-Path $repo 'foo_smartshuffle.vcxproj') /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.22621.0 /v:minimal /nologo
+    $capture=if($WebFrontendTests){'true'}else{'false'}
+    & (Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe') (Join-Path $repo 'foo_smartshuffle.vcxproj') /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.22621.0 /p:WebFrontendTests=$capture /v:minimal /nologo
     if($LASTEXITCODE){throw "Native build failed ($LASTEXITCODE)"}
 }

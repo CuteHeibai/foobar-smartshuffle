@@ -67,6 +67,33 @@ class MetadataTests(unittest.TestCase):
   candidates=[{'mbid':'11111111-1111-1111-1111-111111111111','name':'Same'},{'mbid':identity,'name':'Same'}]
   with patch('analyzer.metadata.lookup_artist',return_value={'candidates':candidates}),patch('analyzer.metadata.mb_endpoint',return_value={'release-groups':[{'title':'Specific Album','artist-credit':[{'artist':{'id':identity}}]}]}),patch('analyzer.metadata.confirm_artist',return_value={'artist':{'verified':True}}) as confirm:
    auto_artist(self.root,{'name':'Same','albums':['Specific Album']});self.assertEqual(confirm.call_args.args[1]['mbid'],identity)
+ def test_joint_artist_requires_album_credit_even_with_a_single_matching_name(self):
+  identity='11111111-1111-1111-1111-111111111111'
+  match={'name':'Guest','mbid':identity}
+  request={'name':'Guest','albums':['Duets'],'require_credit':True}
+  with patch('analyzer.metadata.lookup_artist',return_value={'candidates':[match]}),patch('analyzer.metadata.confirm_artist',return_value={'artist':{'verified':True}}) as confirm,patch('analyzer.metadata.mb_endpoint') as albums:
+   albums.return_value={'release-groups':[]}
+   self.assertTrue(auto_artist(self.root,request)['needs_review']);confirm.assert_not_called()
+   albums.return_value={'release-groups':[{'title':'Duets','artist-credit':[{'artist':{'id':identity}}]}]}
+   self.assertTrue(auto_artist(self.root,request)['artist']['verified'])
+   self.assertEqual(confirm.call_args.args[1]['mbid'],identity)
+ def test_request_timeout_retries_once_then_stops(self):
+  import requests
+  from unittest.mock import Mock
+  ok=Mock(status_code=200);ok.json.return_value={'ok':True}
+  with patch('requests.get',side_effect=[requests.ReadTimeout(),ok]) as get,patch('analyzer.metadata.time.sleep'):
+   self.assertTrue(get_json('https://musicbrainz.org/test')['ok'])
+   self.assertEqual(get.call_count,2)
+  with patch('requests.get',side_effect=requests.ReadTimeout()) as get,patch('analyzer.metadata.time.sleep'):
+   with self.assertRaises(requests.ReadTimeout):get_json('https://musicbrainz.org/test')
+   self.assertEqual(get.call_count,2)
+ def test_an_overlong_rate_limit_is_not_retried_early(self):
+  import requests
+  from unittest.mock import Mock
+  busy=Mock(status_code=503,headers={'Retry-After':'120'});busy.raise_for_status.side_effect=requests.HTTPError('503')
+  with patch('requests.get',return_value=busy) as get,patch('analyzer.metadata.time.sleep') as sleep:
+   with self.assertRaises(requests.HTTPError):get_json('https://musicbrainz.org/test')
+   self.assertEqual(get.call_count,1);sleep.assert_not_called()
  def test_temporary_service_limit_retries_without_dropping_cache(self):
   from unittest.mock import Mock
   limited=Mock(status_code=503,headers={'Retry-After':'2'});success=Mock(status_code=200);success.json.return_value={'ok':True}

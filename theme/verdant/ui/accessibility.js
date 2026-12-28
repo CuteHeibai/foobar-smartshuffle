@@ -48,6 +48,12 @@ function ssReaderTree(){
     }
     var curView=typeof view!=='undefined'?view:'';
     if(typeof HB_SMART_NAV!=='undefined'&&HB_SMART_NAV)add('nav:smart_collections','button','智能合集',HB_SMART_NAV,function(){if(typeof ssOpenSmartCollections==='function')ssOpenSmartCollections();},{checked:curView==='smart_collections'});
+    if(curView==='playlist'&&typeof HB_PLAYLIST_PLAY!=='undefined'&&HB_PLAYLIST_PLAY){
+      for(let b of [HB_PLAYLIST_PLAY,HB_PLAYLIST_PLAY.options,HB_PLAYLIST_PLAY.queue]){
+        if(b)add('playlistAction:'+b.mode,'button',b.mode==='playlistQueue'?'加入待播队尾，跟随当前播放模式':b.label,b,
+          function(){ssActivateHeaderPlay(b);},{},b.guid);
+      }
+    }
     if(curView==='smart_collections'&&typeof HB_SMART_ACTIONS!=='undefined'){
       for(let b of HB_SMART_ACTIONS){
         let sid='smart:'+b.act+':'+(b.id||b.val||'');

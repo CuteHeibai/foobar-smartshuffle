@@ -1,7 +1,33 @@
 ﻿/* Probe local artwork in small steps and share the metadata helper with artist verification. */
 var ssCoverTracks={},ssCoverRows=[],ssCoverBusy=false,ssCoverTimer=0,ssCoverStartup=0,ssCoverRequest='',ssCoverMissing=new Map(),ssCoverBatch=new Map(),ssCoverReadyAt=0;
 var ssCoverAttempted=new Set(),ssMediaSeen=new Set(),ssMediaQueued=new Set(),ssMediaNext='artist',ssCoverTF=null;
-var ssCoverProbeRow=null;
+var ssCoverProbeRow=null,ssMediaReport=null,ssMediaReports=new WeakMap();
+// Track only the latest user action. No progress bookkeeping goes over the bridge.
+function ssMediaDone(report,kind,result){
+  if(!report||report!==ssMediaReport)return;
+  var group=report[kind];
+  group[result]=(group[result]||0)+1;
+  if(--report.pending)return;
+  ssMediaReport=null;
+  function summary(g,name){
+    var ready=(g.local||0)+(g.ready||0),total=ready+(g.error||0)+(g.invalid||0)+(g.review||0)+(g.missing||0)+(g.noImage||0);
+    var prefix=ready&&ready<total?name+' '+ready+'/'+total+'，部分':name;
+    if(g.error)return prefix+'查询失败';
+    if(g.invalid)return prefix+'缺少标签';
+    if(g.review)return prefix+'待核验';
+    if(g.missing)return prefix+'未找到';
+    if(g.noImage)return '歌手已核验，'+(g.noImage<total?'部分':'')+'暂无头像';
+    if(g.local&&!g.ready)return '已读取本地封面';
+    return name+'已就绪';
+  }
+  var message=summary(report.cover,'封面')+' · '+summary(report.artist,'歌手');
+  if(report.cover.error||report.artist.error)message+='，请稍后重试';
+  if(typeof ssShowToast==='function')ssShowToast(message,report.cover.error||report.artist.error?'error':'');
+}
+function ssRefreshArtViews(){
+  for(var key in artCache)if(artCache[key]===null)delete artCache[key];
+  thumbCache={};cArtCache={};coverPickCache={};plCardCache={};artCardCache={};plCoverCache={};mosaicCache={};warmed={};artWarmRepaint();
+}
 function ssLoadCovers(){try{var j=JSON.parse(utils.ReadTextFile(SS_ROOT+'covers.json',65001).replace(/^\uFEFF/,''));ssCoverTracks=j.version===1?j.tracks||{}:{};}catch(e){ssCoverTracks={};}}
 function ssCachedCover(h){
   var entry=ssCoverTracks[h.Path+'|'+h.SubSong];if(!entry||!entry.cover)return null;
@@ -27,7 +53,10 @@ function ssPumpMediaLookups(){
     if(++count===2)break;
   }
   ssMediaNext='artist';
-  ssCoverRequest=ssSend('metadata',{task:'covers',rows:batch,max_albums:2,time_budget:40,refresh_missing:refreshMissing});
+  var request=ssSend('metadata',{task:'covers',rows:batch,max_albums:2,time_budget:40,refresh_missing:refreshMissing},function(reply){
+    if(reply&&reply.ok===false&&request===ssCoverRequest)ssAcceptCovers({metadata:{covers:{id:request,ok:false,error:reply.error}}});
+  });
+  ssCoverRequest=request;
 }
 function ssCoverStep(){
   ssPumpMediaLookups();
@@ -40,36 +69,64 @@ function ssCoverStep(){
     return;
   }
   if(artInFlight>0||ssSelectOwner||ssDragging)return;
-  var item=ssCoverRows.shift(),h=item.handle;
+  var item=ssCoverRows.shift(),h=item.handle,report=item.report===ssMediaReport?item.report:null;
   ssMediaQueued.delete(item.key);ssMediaSeen.add(item.key);
   try{
-    var row=ssCoverRow(h);
-    ssQueueArtistAuto(row.album_artist,row.album,h,false);
-    var key=JSON.stringify(row.musicbrainz_albumid||row.musicbrainz_releasegroupid?[row.musicbrainz_albumid,row.musicbrainz_releasegroupid]:[row.album_artist.trim().toLowerCase(),row.album.trim().toLowerCase()]);
-    if(!row.musicbrainz_albumid&&!row.musicbrainz_releasegroupid&&(!row.album||!row.album_artist||row.album_artist==='?'))return;
-    if(ssCoverTracks[row.id]&&ssCoverTracks[row.id].cover&&!item.retry)return;
+    var row=ssCoverRow(h),artist=row.album_artist||row.artist;
+    var credits=ssCreditNames(artist);
+    if(!credits.length)credits=[artist];
+    for(var name of credits){
+      var manual=report&&!report.names.has(name),split=name!==artist;
+      if(manual)report.names.add(name);
+      var queued=ssQueueArtistAuto(name,row.album,split?null:h,!!manual,manual?report:null,split);
+      if(manual){
+        report.pending++;
+        if(!queued)ssMediaDone(report,'artist','invalid');
+      }
+    }
+    var key=JSON.stringify(row.musicbrainz_albumid||row.musicbrainz_releasegroupid?[row.musicbrainz_albumid,row.musicbrainz_releasegroupid]:[artist.trim().toLowerCase(),row.album.trim().toLowerCase()]);
+    if(!item.retry&&ssCoverTracks[row.id]&&ssMediaFileExists(ssCoverTracks[row.id].cover))return;
     ssCoverBusy=true;
     ssCoverProbeRow=row;
-    function done(has){
-      if(!has&&!row.has_artwork){
-        if(item.retry)ssCoverAttempted.delete(key);
-        if(!ssCoverMissing.size)ssCoverReadyAt=Date.now()+750;
-        if(!ssCoverMissing.has(key))ssCoverMissing.set(key,[]);
-        ssCoverMissing.get(key).push(row);
+    ssProbeArtwork(h,function(image){
+      ssCoverBusy=false;ssCoverProbeRow=null;
+      if(image||row.has_artwork){
+        if(report&&image&&typeof albKey==='function'&&artCache[albKey(h)]===null)ssRefreshArtViews();
+        ssMediaDone(report,'cover','local');return;
       }
-      ssCoverBusy=false;
-      ssCoverProbeRow=null;
-    }
-    try{utils.GetAlbumArtAsyncV2(0,h,0,false,false,false).then(function(r){done(!!(r&&r.image));},function(){done(false);});}catch(e){done(false);}
-  }catch(e){console.log('Smart Shuffle metadata: '+String(e));}
+      if(!row.musicbrainz_albumid&&!row.musicbrainz_releasegroupid&&(!row.album||!artist||artist==='?')){
+        ssMediaDone(report,'cover','invalid');return;
+      }
+      if(item.retry)ssCoverAttempted.delete(key);
+      if(!ssCoverMissing.size)ssCoverReadyAt=Date.now()+750;
+      if(!ssCoverMissing.has(key))ssCoverMissing.set(key,[]);
+      var group=ssCoverMissing.get(key);
+      if(report){
+        ssMediaReports.set(row,report);
+        group=group.filter(function(r){return r.id!==row.id;});
+        ssCoverMissing.delete(key);
+        ssCoverMissing=new Map([[key,group]].concat(Array.from(ssCoverMissing)));
+        ssCoverReadyAt=0;
+      }
+      group.push(row);
+    });
+  }catch(e){
+    ssCoverBusy=false;ssCoverProbeRow=null;
+    ssMediaDone(report,'cover','error');console.log('Smart Shuffle metadata: '+String(e));
+  }
 }
-function ssQueueMedia(handles,retry,first){
+function ssQueueMedia(handles,retry,first,report){
   if(!handles)return;
-  var added=[];
+  var added=[],promote=new Set();
   for(var i=0;i<handles.Count;i++){
     var h=handles[i],key=h.RawPath+'|'+h.SubSong;
-    if(!/^file:\/\//i.test(h.RawPath)||ssMediaQueued.has(key)||(!retry&&ssMediaSeen.has(key)))continue;
-    ssMediaQueued.add(key);added.push({handle:h,key:key,retry:retry});
+    if(!/^file:\/\//i.test(h.RawPath)||promote.has(key)||(!report&&ssMediaQueued.has(key))||(!retry&&ssMediaSeen.has(key)))continue;
+    if(report)promote.add(key);
+    ssMediaQueued.add(key);added.push({handle:h,key:key,retry:retry,report:report});
+  }
+  if(report){
+    report.pending=added.length;
+    ssCoverRows=ssCoverRows.filter(function(item){return !promote.has(item.key);});
   }
   ssCoverRows=first?added.concat(ssCoverRows):ssCoverRows.concat(added);
   if(added.length)ssStartMediaTimer();
@@ -94,8 +151,10 @@ function ssResolveMediaTracks(ids,menuHandles){
   return selected;
 }
 function ssRefreshMedia(handles){
-  for(var i=0;i<handles.Count;i++)ssArtistAutoSeen.delete(TF.artistName.EvalWithMetadb(handles[i]));
-  ssQueueMedia(handles,true,true);
+  var report=ssMediaReport={pending:0,names:new Set(),cover:{},artist:{}};
+  ssQueueMedia(handles,true,true,report);
+  if(!report.pending)ssMediaReport=null;
+  if(typeof ssShowToast==='function')ssShowToast(report.pending?'正在核对 '+report.pending+' 首歌的封面和歌手资料':'请选择本地歌曲',report.pending?'':'error');
 }
 function ssStartCovers(){
   ssLoadCovers();
@@ -104,22 +163,24 @@ function ssStartCovers(){
   },4000);
 }
 function ssAcceptCovers(state){
-  var task=state.metadata&&state.metadata.covers;if(!task||task.id!==ssCoverRequest||task.pending)return;
+  var task=state.metadata&&state.metadata.covers;if(!task||!ssCoverRequest||task.id!==ssCoverRequest||task.pending)return;
   ssCoverRequest='';
-  if(!task.ok){ssCoverBatch.clear();console.log('Smart Shuffle cover lookup: '+(task.error||'failed'));return;}
-  var rows=task.result.covers||[];
-  for(var row of rows){
-    if(row.status!=='deferred')continue;
-    var entry=ssCoverBatch.get(row.id);if(!entry)continue;
-    ssCoverAttempted.delete(entry.key);
-    if(!ssCoverMissing.has(entry.key))ssCoverMissing.set(entry.key,[]);
-    ssCoverMissing.get(entry.key).push(entry.row);
+  var rows=task.ok&&task.result&&task.result.covers||[],byId=new Map();
+  for(var result of rows)byId.set(result.id,result);
+  for(var entry of ssCoverBatch.values()){
+    var row=byId.get(entry.row.id)||{status:'error'};
+    if(row.status==='deferred'){
+      ssCoverAttempted.delete(entry.key);
+      if(!ssCoverMissing.has(entry.key))ssCoverMissing.set(entry.key,[]);
+      ssCoverMissing.get(entry.key).push(entry.row);
+      continue;
+    }
+    var status=row.cover?'ready':row.status==='existing'?'local':row.status==='ambiguous'?'review':
+      row.status==='missing'||row.status==='invalid'?row.status:'error';
+    ssMediaDone(ssMediaReports.get(entry.row),'cover',status||'error');
   }
   ssCoverBatch.clear();
-  if(!rows.some(function(row){return !!row.cover;}))return;
-  ssLoadCovers();
-  for(var key in artCache)if(artCache[key]===null)delete artCache[key];
-  thumbCache={};cArtCache={};coverPickCache={};plCardCache={};artCardCache={};plCoverCache={};mosaicCache={};warmed={};artWarmRepaint();
+  if(rows.some(function(row){return !!row.cover;})){ssLoadCovers();ssRefreshArtViews();}
 }
 function ssStopCovers(){
   if(ssCoverTimer)window.ClearInterval(ssCoverTimer);ssCoverTimer=0;

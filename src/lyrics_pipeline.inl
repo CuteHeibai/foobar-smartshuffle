@@ -175,6 +175,16 @@ void start_lyric_extra(const metadb_handle_ptr& h,bool next,bool ai){
         request["artist"]=credits;
         if(credits!=artist)request["primary_artist"]=artist;
         if(auto code=info.meta_get("ISRC",0))request["isrc"]=code;
+        // Local evidence for a public TTML index entry. Never send this tag
+        // as a query or use it alone to choose a recording.
+        if(info.meta_get_count_by_name("NETEASE_MUSIC_ID")==1){
+            if(auto raw=info.meta_get("NETEASE_MUSIC_ID",0)){
+                std::string number(raw);
+                if(!number.empty()&&number.size()<=11&&number.front()!='0'&&
+                   number.find_first_not_of("0123456789")==std::string::npos)
+                    request["netease_id"]=number;
+            }
+        }
         if(!next)lyricSearch={{"state","running"}};
         if(auto album=info.meta_get("ALBUM",0))request["album"]=album;
         // Local evidence for the analyzer only. It is stripped before network
@@ -182,14 +192,19 @@ void start_lyric_extra(const metadb_handle_ptr& h,bool next,bool ai){
         if(!next&&allow_alignment()){
             const auto& current=desktopLyrics->document();
             if(!searched_lyrics(current)&&current.source!="local_ai"){
-                json reference=json::array();
+                json reference=json::array(),starts=json::array();
+                const auto embeddedOffset=int64_t(current.lrc_offset_ms)-lyricsOffsetMs;
                 size_t bytes=0;
                 for(const auto& line:current.lines){
                     if(line.text.empty())continue;
                     if((bytes+=line.text.size())>20000||reference.size()>=512)break;
                     reference.push_back(line.text);
+                    if(current.synced)starts.push_back(line.start_ms-embeddedOffset);
                 }
-                if(reference.size()>=4)request["reference"]=std::move(reference);
+                if(reference.size()>=4){
+                    request["reference"]=std::move(reference);
+                    if(current.synced)request["reference_ms"]=std::move(starts);
+                }
             }
         }
         request["online"]=desktopLyricsConfig.online_lyrics;

@@ -20,8 +20,11 @@ function drawPlaylist(gr,r){
   drawPlCover(gr,lx,header.ay,art,coverRadius,p.i,p.name,header.source);
   var button=header.button,barY=header.barY,playSpace=header.actionX-lx;
   if(p.count>0){
-    HB_PLAYLIST_PLAY=ssDrawListActions(gr,header.actionX,barY,button,list.w-playSpace-Math.round(230*s),p.i,s);
-    playSpace=HB_PLAYLIST_PLAY.shuffle.x1-lx+Math.round(12*s);
+    var actionRoom=list.w-playSpace;
+    var sortReserve=Math.min(Math.round(238*s),Math.max(Math.round(145*s),Math.floor(actionRoom*.34)));
+    var available=Math.max(Math.min(actionRoom-Math.round(65*s),Math.round(110*s)),actionRoom-sortReserve);
+    HB_PLAYLIST_PLAY=ssDrawListActions(gr,header.actionX,barY,button,available,p.i,s);
+    playSpace=HB_PLAYLIST_PLAY.queue.x1-lx+Math.round(12*s);
   }
   var addNeed=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,'添加文件夹',FONT.plSub,Math.round(30*s)))+Math.round(40*s):Math.round(136*s);
   var addH=Math.round(32*s),addW=Math.max(Math.round(132*s),addNeed);

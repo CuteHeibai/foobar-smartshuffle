@@ -14,6 +14,8 @@
 | `src/desktop_lyrics.*`、`src/desktop_lyrics_parser.hpp` | 桌面歌词分层窗口、本地歌词匹配和 LRC 时间轴 |
 | `assets/fonts/` | Inter 字体、原始许可和来源校验值 |
 | `theme/verdant/` | 完整版 JSplitter 界面，视觉规范见 [界面设计规范](design.md) |
+| `web/` | 完整版可选的 React 与 TypeScript 界面、离线预览和构建脚本 |
+| `src/web_frontend.cpp`、`src/web_bridge.inl` | WebView2 生命周期、主线程请求、后台曲库快照和封面缩略图 |
 | `scripts/install.py` | 两版安装、备份、失败恢复 |
 | `scripts/package_public.py` | 公开安装包、许可、校验清单 |
 | `tests/` | 核心、主题、安装与宿主接口测试 |
@@ -26,12 +28,20 @@ Windows x64，Visual Studio 2022 的 C++ v143 工具集，Windows SDK 10.0.22621
 
 ```powershell
 .\scripts\fetch-deps.ps1
+Push-Location web
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+Pop-Location
 .\scripts\build.ps1 -TestsOnly
 .\scripts\build.ps1
 .\scripts\build-analyzer.ps1
 ```
 
 原生输出为 `build/foo_smartshuffle.dll`。分析运行时输出为 `build/analyzer/smartshuffle-analyzer/`。只改原生代码或主题时，可以复用未变动的分析运行时。
+
+新版界面使用 Node.js 22.18+ 构建。MSBuild 优先使用本机 NuGet 缓存的 WebView2 SDK 1.0.2957.106，缺少时可通过 `fetch-deps.ps1` 获取同版本到 `vendor/webview2`。组件静态链接加载器。只有用户从完整版「视图 → 体验新版播放器」打开界面时才创建 WebView2 控制器，运行时由系统提供。公开版随播放器启动新版界面。
+
+打包脚本从 `build/web/` 选取 `index.html` 和 `notices.txt`。修改前端或 `theme/verdant/core/tokens.js` 后须重建。单独打开 `build/web/SmartShuffle-preview.html` 可预览固定示例，它没有音频输出和宿主连接。WebView 数据目录位于 `profile/smartshuffle/webview2-cache`，安装备份忽略该目录。
 
 ## 调度与预览
 
@@ -54,6 +64,12 @@ Windows x64，Visual Studio 2022 的 C++ v143 工具集，Windows SDK 10.0.22621
 ### 待播与搜索结果
 
 `queue_add` 默认追加到手动待播队尾。状态带 `queue_insert_next: true` 时可以传入 `position: "next"`，将所选歌曲按传入顺序放在已有待播之前。两种操作均保留当前来源和正在播放的歌曲。原有 `play: true` 仍表示立刻插播，优先于位置参数。未声明能力的组件不显示新增入口。
+
+状态提供 `playlist_queue_modes` 时，歌单页头和右键菜单通过 `queue_add_playlists` 发送 `playlist_guids`。可选字段 `queue_order` 支持 `follow`（跟随当前模式）、`native`（歌单原序）和 `smart`（按当前偏好对本批智能排序）。`position` 支持 `tail` 和 `next`。省略两项时延续 v1 的原序追加行为。成功响应包含实际采用的方式、位置和条目数。智能排序使用后台工作线程，提交前校验歌单内容，保留重复曲目和已有手动队列，不切换来源、播放模式或重开轮次。
+
+状态提供 `queue_preference` 时，完整版随机偏好窗口的 `open` 和 `preview` 均传入 `include_queue: true`，不提供单独的范围开关。旧客户端未指定范围的新会话继续只调整来源。Engine 单独保存待播原始标识序列与排列索引，包含重复项、手动单曲和缓冲区，不把托管接续项当作点歌。待播非空时，`preview.tracks` 展示待播的前 8 项，`preview.queue_count` 给出参与重排的数量。待播为空时显示来源预览。应用前同时校验 token、来源、revision、预览前缀和待播顺序。播放推进或队列变化时丢弃失效的预览，重新计算后需再次确认。
+
+Engine 向宿主提交最多 256 个手动待播条目，后续条目按序补入。状态中的 `queue` 和 `queue_page` 均按完整队列返回，`queue_buffered` 是尚未交给宿主的条目数。使用 `queue_play` 点播手动待播项时，`index` 和 `track_id` 必须与当前队列一致。播放会取走指定位置的条目，并保留其余待播顺序。
 
 `play_match` 直接播放搜索结果时可切换到临时列表。主题用 RawPath 与子曲目标识曲目。存在可用的 `return_source` 时，`return_source` 命令的 `play: false` 允许当前曲继续播放，后续按原来源安排。顺序模式分别保留当前播放曲目与来源位置，状态快照和 `queue_page` 共用该位置。明确加入的重复曲目仍按用户选择播放。
 
@@ -145,13 +161,11 @@ Bridge v1 的 `lyrics_versions` 给出候选摘要，`lyrics_selected` 表示已
 .\scripts\package-public.ps1
 ```
 
-在 `dist/public-release/` 生成 `full`、`core` ZIP、原生组件包和 `SHA256SUMS.txt`。两个 ZIP 在根目录带 `edition.json`，安装后将类型记录到 `profile/smartshuffle/installation.json`，供更新选择使用。
+公开发行只生成完整版。先在 web 目录运行 `npm ci` 和 `npm run build`。准备 Inno Setup 7 及简体中文语言文件，在 `build/python313` 放置 Python 3.13 x64 运行时。可通过 `-Compiler` 指定 ISCC.exe 路径。
 
-字体在 `before_config_read` 阶段通过 `AddFontResourceExW(FR_PRIVATE)` 加载，使 GDI 与主题在初始化时可使用 Inter。字体文件位于个人配置的 `smartshuffle/fonts/`，单独组件包也提供组件内的备用字体目录。不写系统字体注册表。
+脚本从 `src/version.hpp` 读取版本，在 `dist/release-<版本>/` 生成中文 EXE、供播放器内更新的 full ZIP 和 SHA256SUMS.txt。版本号需同步到主题握手、测试和下载链接。先以草稿上传，核对文件名、大小、哈希和上传状态后公开。历史 core 安装继续按原类型识别更新，避免覆盖现有界面。
 
-`full` 安装主题、UI Wizard 及完整运行时，并将支持的字体配置迁移为微软雅黑 UI。`core` 只安装原生组件、运行时、项目窗口字体及类型标记。单独的组件包使用原生偏好窗口，分析运行时另装。
-
-版本号集中于 `src/version.hpp`；主题握手及测试期望需同步调整。包脚本读取原生版本，README 和发行说明写对应版本。发布使用草稿上传全部资源，确认两版上传完成后再公开，避免启动检查获取半成品。
+完整版安装 UI Wizard、主题及本地分析运行时。字体按进程加载，不写系统字体注册表。
 
 发行说明只保留用户能理解的改动。测试命令见 [测试说明](verification.md)；包含用户环境信息的执行报告留在本地 `build/`。
 

@@ -1,4 +1,5 @@
 #include <foobar2000/SDK/foobar2000.h>
+#include <mutex>
 #include "core.hpp"
 #include "scanner.hpp"
 #include "lyrics_host.hpp"
@@ -23,6 +24,8 @@
 #include "async_writer.hpp"
 #include "hotkeys.hpp"
 #include "autoplaylist_folder.hpp"
+#include "web_frontend.hpp"
+#include <pfc/base64.h>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -204,8 +207,19 @@ std::optional<fs::path> backup_dialog(bool exporting){
     return std::nullopt;
 }
 struct NewTrack {metadb_handle_ptr handle;std::string playlist;size_t index=~size_t(0);bool queued=false,historyReplay=false;play_control::t_track_command command=play_control::track_command_default;};
-struct Preview {uint64_t seed=0,revision=0;std::string token,source;ss::Point point;std::vector<std::string> order;size_t total=0;bool full=true;};
-struct ApplyResult {uint64_t revision=0;std::string source;ss::Point point;std::vector<std::string> order,expectedPrefix;};
+struct Preview {
+    uint64_t seed=0,revision=0;
+    std::string token,source;
+    ss::Point point;
+    std::vector<std::string> order;
+    size_t total=0;
+    bool full=true,includeQueue=false;
+    // Keep occurrence indices, not just track IDs. A user can queue a song twice.
+    std::vector<std::string> queueBefore;
+    std::vector<size_t> queueOrder;
+    json queueRows=json::array();
+};
+struct ApplyResult {std::string token;std::vector<std::string> order;};
 class Engine:public play_callback_impl_base,public playlist_callback_impl_base {
 public:
     fs::path root;
@@ -361,9 +375,10 @@ public:
     struct ReplyTarget {
         std::string id;
         fs::path replyFile; // Empty for the shared theme state.json channel.
+        uint64_t webSession=0, webId=0;
         bool operator==(const ReplyTarget&) const = default;
     };
-    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest,applyRequest,statsRequest;
+    std::optional<ReplyTarget> duplicateRequest,coverRequest,tagRequest,applyRequest,statsRequest,playlistQueueRequest;
     titleformat_object::ptr playCountScript;
     std::map<fs::path,json> readyReplies;
     struct SeekTarget {std::string id;double seconds;Clock::time_point expires;};
@@ -405,9 +420,44 @@ public:
     size_t native_position(const metadb_handle_list& list){
         const auto& id=resumeReady?lastTrack.at("id").get_ref<const std::string&>():
             (playingRequest&&nativeCursor.guid==source?nativeCursor.id:nowId);
+        if(!resumeReady){
+            size_t pi=~size_t(0),item=~size_t(0);
+            auto pm=playlist_manager_v5::get();
+            metadb_handle_ptr current;
+            if(pm->get_playing_item_location(&pi,&item)&&pi==index_of_source()&&item<list.get_count()&&
+               playback_control::get()->get_now_playing(current)&&current==list[item]&&
+               (!playingRequest||nativeCursor.guid!=source||nativeCursor.id==idof(current))){
+                nativeCursor={source,idof(current),item};
+                return item;
+            }
+        }
+        if(resumeReady&&lastTrack.value("playlist",std::string{})==source){
+            const auto saved=lastTrack.value("item",~size_t(0));
+            if(saved<list.get_count()&&idof(list[saved])==id)return saved;
+        }
         if(nativeCursor.guid==source&&nativeCursor.item<list.get_count()&&idof(list[nativeCursor.item])==id)return nativeCursor.item;
         for(size_t i=0;i<list.get_count();++i)if(idof(list[i])==id)return i;
         return ~size_t(0);
+    }
+    // The status snapshot and paged queue must agree, including duplicate playlist rows.
+    size_t native_queue_page(json& items,size_t offset,size_t limit){
+        const auto pm=playlist_manager::get();
+        const size_t pi=index_of_source();
+        if(pi>=pm->get_playlist_count())return 0;
+        metadb_handle_list list;pm->playlist_get_all_items(pi,list);
+        const size_t count=list.get_count();
+        if(!count)return 0;
+        const size_t at=native_position(list);
+        const auto order=pm->playback_order_get_active();
+        const size_t first=at>=count?0:(order==2?at:at+1);
+        const size_t total=order==2?1:(order==1?count:count-first);
+        for(size_t k=offset;k<total&&items.size()<limit;++k){
+            const size_t i=(first+k)%count;
+            auto row=track_json(idof(list[i]));
+            row["playlist"]=pi;row["item"]=i;
+            items.push_back(std::move(row));
+        }
+        return total;
     }
     void continue_native_source(){
         if(enabled||continuingSource.empty()||continuingSource!=source)return;
@@ -432,6 +482,9 @@ public:
     Clock::time_point historyDeadline;
     std::set<std::string> externalQueue,queuedStarts;
     bool appendingPlaylists=false;
+    // foobar2000 accepts 256 pending entries. Only the Engine owns the continuation.
+    static constexpr size_t queueWindow=256;
+    std::deque<metadb_handle_ptr> queueTail;
     std::vector<std::pair<std::string,bool>> queueSnapshot;
     bool queueFixScheduled=false;
     bool ended=false,statsCounted=false;
@@ -517,6 +570,7 @@ public:
         publish(true);
     }
     ~Engine(){
+        web.close();
         alive->store(false);
         globalHotkeys.shutdown();
         if(lyricsAbort)lyricsAbort->abort();
@@ -571,9 +625,18 @@ public:
             lastTrack=data.value("track",json(nullptr));
             resumeReady=lastTrack.is_object()&&lastTrack.contains("id")&&lastTrack["id"].is_string()&&!lastTrack["id"].get_ref<const std::string&>().empty();
             auto pm=playlist_manager::get();
+            const auto ids=data.value("queue",std::vector<std::string>{});
             if(!pm->queue_get_count()){
-                for(const auto& id:data.value("queue",std::vector<std::string>{}))
-                    pm->queue_add_item(session_handle(id));
+                for(const auto& id:ids){
+                    auto h=session_handle(id);
+                    if(pm->queue_get_count()<queueWindow)pm->queue_add_item(h);
+                    else queueTail.push_back(h);
+                }
+            }else if(ids.size()>queueWindow&&pm->queue_get_count()==queueWindow){
+                // Only reattach to the exact same prefix if the host restored it.
+                pfc::list_t<t_playback_queue_item> live;pm->queue_get_contents(live);
+                for(size_t i=0;i<queueWindow;++i)if(idof(live[i].m_handle)!=ids[i])return;
+                for(size_t i=queueWindow;i<ids.size();++i)queueTail.push_back(session_handle(ids[i]));
             }
         }catch(const std::exception& e){error=e.what();}
     }
@@ -583,6 +646,7 @@ public:
             pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
             std::vector<std::string> ids;bool bridgeUsed=false;
             for(auto& item:q)if(!owned_queue(item,bridgeUsed))ids.push_back(idof(item.m_handle));
+            for(auto& h:queueTail)ids.push_back(idof(h));
             writejson(root/L"playback-session.json",{{"track",lastTrack},{"queue",ids}});
         }catch(const std::exception& e){error=e.what();}
     }
@@ -748,7 +812,7 @@ public:
         const auto signals=(sigListening&&personalReady)?ss::track_listening_signals(personal.history()):std::map<std::string,ss::TrackListeningSignal>{};
         for(auto& t:tracks)inject_signals(t,sigListening&&personalReady?&signals:nullptr);
     }
-    ss::Track describe(metadb_handle_ptr h,const std::map<std::string,ss::TrackListeningSignal>* signals=nullptr,std::string* outFp=nullptr){
+    ss::Track describe(metadb_handle_ptr h,const std::map<std::string,ss::TrackListeningSignal>* signals=nullptr,std::string* outFp=nullptr,bool cachedOnly=false){
         ss::Track t;t.id=idof(h);file_info_impl info;
         if(h->get_info(info)){t.duration=info.get_length();auto get=[&](const char* k){auto p=info.meta_get(k,0);return p?std::string(p):std::string{};};t.title=get("TITLE");t.artist=get("ARTIST");t.genre=get("GENRE");}
         if(t.title.empty())t.title=narrow(local_path(h->get_path()).stem().wstring());
@@ -757,7 +821,15 @@ public:
             if(playCountScript.is_valid()){pfc::string8 count;h->format_title(nullptr,count,playCountScript,nullptr);t.play_count=std::max(0.0,std::stod(count.c_str()));}
         }catch(...){}
         t.play_count=std::max(t.play_count,lifetime[t.id]);lifetime[t.id]=t.play_count;
-        auto fp=fingerprint(h);if(cache.contains(fp)&&cache[fp].contains("features"))try{t.features=cache[fp]["features"].get<std::vector<double>>();}catch(...){}
+        std::string fp;
+        if(cachedOnly){
+            // Queue preparation uses only in-memory analysis. Do not stat an
+            // arbitrary playlist's files or start scans from the UI thread.
+            const auto& known=fp_cache();
+            auto hit=known.find(t.id);
+            if(hit!=known.end()&&!hit->second.isCue)fp=hit->second.fp;
+        }else fp=fingerprint(h);
+        if(cache.contains(fp)&&cache[fp].contains("features"))try{t.features=cache[fp]["features"].get<std::vector<double>>();}catch(...){}
         if(outFp)*outFp=std::move(fp);
         inject_signals(t,signals);
         return t;
@@ -873,6 +945,21 @@ public:
         }
         return {{"id",id},{"title",id},{"artist",""}};
     }
+    json buffered_track_json(const metadb_handle_ptr& h){
+        // The theme cannot resolve handles that are not in the SDK queue yet.
+        const auto id=idof(h);
+        if(track_by_id(id))return track_json(id);
+        std::string title,artist;
+        metadb_info_container::ptr cached;
+        if(h->get_info_ref(cached)){
+            const auto& info=cached->info();
+            if(auto value=info.meta_get("TITLE",0))title=value;
+            if(auto value=info.meta_get("ARTIST",0))artist=value;
+        }
+        if(title.empty())title=narrow(local_path(h->get_path()).stem().wstring());
+        if(title.empty())title="未知曲目";
+        return {{"id",id},{"title",title},{"artist",artist}};
+    }
     json list_json(const std::vector<std::string>& ids,size_t limit=SIZE_MAX){json a=json::array();for(size_t i=0;i<ids.size()&&i<limit;++i)a.push_back(track_json(ids[i]));return a;}
     json store_document() const {
         return {{"version",1},{"backup",backup_status()},{"enabled",enabled},{"shuffle_strategy",shuffleStrategy},
@@ -913,9 +1000,18 @@ public:
             return doc.dump(-1,' ',false,json::error_handler_t::replace);
         },true);
     }
+    json preview_json(){
+        if(!preview)return nullptr;
+        const auto& p=*preview;
+        const bool queued=p.includeQueue&&!p.queueBefore.empty();
+        return {{"token",p.token},{"revision",p.revision},{"point",p.point},
+            {"include_queue",p.includeQueue},{"queue_count",p.queueBefore.size()},
+            {"tracks",queued?p.queueRows:list_json(p.order,8)},
+            {"total",queued?p.queueBefore.size():(p.total?p.total:p.order.size())}};
+    }
     json dialog_state(){
         json j={{"component",SS_VERSION},{"revision",revision},{"preview_pending",previewDirty||previewWork.valid()},{"shuffle_strategy",shuffleStrategy},{"preference_signals",{{"favorites",sigFavorites},{"listening",sigListening}}},{"cooldown",ss::cooldown_size(tracks.size())},{"point",source.empty()?ss::Point{}:round().preference},{"update",updater->status()}};
-        j["preview"]=preview?json{{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)}}:json(nullptr);return j;
+        j["preview"]=preview_json();return j;
     }
     json bridge_snapshot() const {
         json j={{"version",1},{"request_id",lastRequest},{"response",response}};
@@ -964,33 +1060,25 @@ public:
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
         j["playlists"]=json::array();for(size_t i=0;i<pm->get_playlist_count();++i){pfc::string8 name;pm->playlist_get_name(i,name);j["playlists"].push_back({{"index",i},{"guid",guidstr(playlist_manager_v5::get()->playlist_get_guid(i))},{"name",name.c_str()},{"writable",playlist_writable(i)},{"reorderable",playlist_reorderable(i)},{"autoplaylist",autoplaylist_manager::get()->is_client_present(i)}});}
         bool bridgeUsed=false;for(auto& v:q)if(!owned_queue(v,bridgeUsed))j["queue"].push_back(track_json(idof(v.m_handle)));
+        for(auto& h:queueTail)j["queue"].push_back(buffered_track_json(h));
+        j["queue_buffered"]=queueTail.size();
         j["queue_insert_next"]=true;
-        j["native_next"]=json::array();size_t nativeNextTotal=0;
-        if(!enabled){
-            auto pi=index_of_source();size_t at=~size_t(0);if(pi<pm->get_playlist_count()){
-                metadb_handle_list list;pm->playlist_get_all_items(pi,list);
-                at=native_position(list);
-                auto append=[&](size_t i){
-                    ++nativeNextTotal;
-                    if(j["native_next"].size()<stateQueueLimit){
-                        auto row=track_json(idof(list[i]));row["playlist"]=pi;row["item"]=i;
-                        j["native_next"].push_back(std::move(row));
-                    }
-                };
-                for(size_t i=at==~size_t(0)?0:at+1;i<list.get_count();++i)append(i);
-                if(pm->playback_order_get_active()==1&&at!=~size_t(0))for(size_t i=0;i<=at;++i)append(i);
-            }
-        }
+        j["native_next"]=json::array();
+        const size_t nativeNextTotal=enabled?0:native_queue_page(j["native_next"],0,stateQueueLimit);
         j["native_next_count"]=nativeNextTotal;
         j["native_next_truncated"]=nativeNextTotal>stateQueueLimit;
         j["scan"]={{"paused",scanPaused},{"completed",scanCompleted},{"failed",scanFailed},{"total",tracks.size()},{"pending",scanner?scanner->pending():0},{"revision",scanRevision}};
         j["theme"]={{"version",themeVersion},{"window",themeWindow},{"ui_wizard",themeUIWizard},{"chrome_ready",themeChromeReady},{"appearance",themeAppearance},{"rendered_appearance",themeRenderedAppearance},{"layout",themeLayout}};
+        if(edition=="full")j["web_frontend"]={{"active",web.active()},{"visible",web.visible()},{"error",web.error()},
+            {"session",webSession},{"destination",webDestination},{"immersive",web.visible()&&webImmersive},{"reduce",webReduce}};
         if(!readerAction.is_null())j["theme"]["accessibility_action"]=readerAction;
         MONITORINFO display{sizeof(display)};
         if(GetMonitorInfoW(MonitorFromWindow(core_api::get_main_window(),MONITOR_DEFAULTTONEAREST),&display)){
             auto work=display.rcWork;
             j["display"]={{"work_left",work.left},{"work_top",work.top},{"work_width",work.right-work.left},{"work_height",work.bottom-work.top}};
         }
+        j["playlist_queue_modes"]=true;
+        j["queue_preference"]=true;
         j["native_order"]=pm->playback_order_get_active();j["order_name"]=pm->playback_order_get_name(pm->playback_order_get_active());j["orders"]=json::array();
         for(size_t i=0;i<pm->playback_order_get_count();++i)j["orders"].push_back({{"index",i},{"name",pm->playback_order_get_name(i)}});
         j["personal"]=personal.summary(nowId);j["personal"]["error"]=personalError;j["personal"]["history_enabled"]=personalHistory;j["listening_stats"]=edition=="full";
@@ -1031,8 +1119,7 @@ public:
         j["update"]=updater?updater->status():json::object();j["edition"]=edition;j["fonts"]={{"family","Inter"},{"private_resources",privateFontCount}};
         j["hover_focus"]={{"installed",hoverFocus.installed()},{"surface",hoverFocus.surface()},{"focused",hoverFocus.focused()},{"routed_wheel",hoverFocus.routed()}};
         j["lyrics_panel"]=lyrics?lyrics->status():json::object();
-        if(preview)j["preview"]={{"token",preview->token},{"revision",preview->revision},{"point",preview->point},{"tracks",list_json(preview->order,8)},{"total",preview->total?preview->total:preview->order.size()}};
-        else j["preview"]=nullptr;
+        j["preview"]=preview_json();
         return j;
     }
     void publish(bool sync=false){
@@ -1062,7 +1149,7 @@ public:
     }
     bool pending_reply(const ReplyTarget& target) const {
         // Theme tag saves have a v1 two-stage acknowledgement in tag_edit.
-        return statsRequest==target || duplicateRequest==target || coverRequest==target || applyRequest==target ||
+        return playlistQueueRequest==target || statsRequest==target || duplicateRequest==target || coverRequest==target || applyRequest==target ||
             (!target.replyFile.empty() && tagRequest==target);
     }
     void flush_command_replies(){
@@ -1144,7 +1231,7 @@ public:
         }
         flush_command_replies();
     }
-    void invalidate(){++revision;if(preview){preview->revision=revision;preview->source=source;preview->token.clear();previewDirty=true;}autoApply=false;changed=true;save();}
+    void invalidate(){++revision;if(preview){previewBatch.reset();preview->revision=revision;preview->source=source;preview->token.clear();previewDirty=true;}autoApply=false;changed=true;save();}
     bool owned_queue(const t_playback_queue_item& q,bool& bridgeUsed){
         if(internal(q.m_playlist))return true;
         if(!bridgeUsed&&nativeBridge&&q.m_handle==nativeBridge->m_handle&&q.m_playlist<playlist_manager::get()->get_playlist_count()&&guidstr(playlist_manager_v5::get()->playlist_get_guid(q.m_playlist))==nativeBridgeSource){bridgeUsed=true;return true;}
@@ -1220,12 +1307,20 @@ public:
         inside=false;changed=true;
     }
     void queue_changed(playback_queue_callback::t_change_origin origin){
+        ++webQueueRevision;
         if(appendingPlaylists)return; // Refresh once after the SDK's per-item notifications.
         auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
         std::vector<std::pair<std::string,bool>> next;
         bool own=false,user=false,bridgeUsed=false;
         for(auto& v:q){bool isOwn=owned_queue(v,bridgeUsed);next.emplace_back(idof(v.m_handle),isOwn);own|=isOwn;user|=!isOwn;}
+        if(!inside&&origin==playback_queue_callback::changed_user_removed&&!q.get_count())queueTail.clear();
         if(origin==playback_queue_callback::changed_playback_advance && !queueSnapshot.empty() && !queueSnapshot.front().second){queuedStarts.insert(queueSnapshot.front().first);}
+        // A priority edit can happen without changing the source revision. This
+        // callback also runs for changes entirely beyond the SDK queue window.
+        if(preview&&preview->includeQueue&&(user||!queueTail.empty()||
+                std::any_of(queueSnapshot.begin(),queueSnapshot.end(),[](const auto& item){return !item.second;}))){
+            preview->token.clear();previewDirty=true;autoApply=false;previewBatch.reset();
+        }
         queueSnapshot=std::move(next);
         if(own&&user&&!queueFixScheduled){queueFixScheduled=true;fb2k::inMainThread([this]{queueFixScheduled=false;if(!quitting){remove_owned_queue();changed=true;}});}
         changed=true;
@@ -1604,6 +1699,8 @@ public:
         refresh_track_signals();
         if(fresh||!preview){Preview p;p.seed=seed();p.revision=revision;p.source=source;p.point=round().preference;preview=p;}
         auto& p=*preview;if(p.revision!=revision||p.source!=source){p.revision=revision;p.source=source;}
+        p.includeQueue=request.value("include_queue",p.includeQueue);
+        previewBatch.reset();
         p.point.x=std::clamp(request.value("x",p.point.x),-1.0,1.0);p.point.y=std::clamp(request.value("y",p.point.y),-1.0,1.0);
         if(!std::isfinite(p.point.x)||!std::isfinite(p.point.y))throw std::runtime_error("无效的偏好位置");
         p.token.clear();previewDirty=true;changed=true;
@@ -1611,20 +1708,52 @@ public:
     void pump_preview(){
         if(previewWork.valid()&&previewWork.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             auto result=previewWork.get();
-            if(preview && !previewDirty && result.revision==revision && result.source==source && result.seed==preview->seed && result.point.x==preview->point.x && result.point.y==preview->point.y){
+            if(preview && !previewDirty && result.includeQueue==preview->includeQueue && result.revision==revision && result.source==source && result.seed==preview->seed && result.point.x==preview->point.x && result.point.y==preview->point.y){
                 preview=std::move(result);changed=true;
                 if(autoApply){autoApply=false;auto token=preview->token;dispatch({{"version",1},{"op","apply"},{"token",token}});}
             }
         }
         if(previewDirty && preview && !previewWork.valid()){
-            Preview p=*preview;p.token=std::to_string(p.seed)+":"+std::to_string(revision)+":"+std::to_string(seed());
+            std::vector<ss::Track> queued;
+            std::optional<ss::Track> queueAnchor;
+            if(preview->includeQueue){
+                if(!previewBatch){
+                    previewBatch=std::make_unique<PlaylistBatch>();
+                    auto& batch=*previewBatch;
+                    for(const auto& row:priority_items())batch.items.add_item(row.m_handle);
+                    if(batch.items.get_count()){
+                        if(sigListening&&personalReady)batch.signals=ss::track_listening_signals(personal.history());
+                        metadb_handle_ptr now;
+                        if(playback_control::get()->get_now_playing(now))batch.anchor=describe(now,&batch.signals,nullptr,true);
+                        batch.rows.reserve(batch.items.get_count());
+                    }
+                }
+                if(!prepare_batch_rows(*previewBatch))return;
+                queued=std::move(previewBatch->rows);
+                queueAnchor=std::move(previewBatch->anchor);
+                previewBatch.reset();
+            }
+            Preview p;
+            p.seed=preview->seed;p.source=source;p.revision=revision;p.point=preview->point;p.includeQueue=preview->includeQueue;
+            p.token=std::to_string(p.seed)+":"+std::to_string(revision)+":"+std::to_string(seed());
             const bool free=free_mode();
             auto candidates=free?tracks:remaining_tracks();std::optional<ss::Track> anchor;
             for(auto& t:tracks)if(t.id==nowId){anchor=t;break;}
             auto counts=recent_counts();auto cooldown=free?free_cooldown():std::vector<std::string>{};
             const auto lookahead=free?free_lookahead():size_t(0);
             previewDirty=false;
-            previewWork=std::async(std::launch::async,[p,free,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts),cooldown=std::move(cooldown),lookahead]()mutable{
+            previewWork=std::async(std::launch::async,[p=std::move(p),free,candidates=std::move(candidates),anchor=std::move(anchor),
+                    counts=std::move(counts),cooldown=std::move(cooldown),lookahead,queued=std::move(queued),queueAnchor=std::move(queueAnchor)]()mutable{
+                if(!queued.empty()){
+                    p.queueOrder=ss::playlist_queue_order(queued,p.point,p.seed,counts,queueAnchor?&*queueAnchor:nullptr);
+                    p.queueBefore.reserve(queued.size());
+                    for(const auto& row:queued)p.queueBefore.push_back(row.id);
+                    for(size_t i=0;i<std::min<size_t>(8,p.queueOrder.size());++i){
+                        const auto& t=queued.at(p.queueOrder[i]);
+                        p.queueRows.push_back({{"id",t.id},{"title",t.title},{"artist",t.artist},
+                            {"duration",t.duration},{"analyzed",!t.features.empty()}});
+                    }
+                }
                 if(free){
                     p.order=ss::order_free(candidates,p.point,p.seed,cooldown,counts,lookahead,anchor?&*anchor:nullptr);
                     p.total=p.order.size();
@@ -1639,20 +1768,47 @@ public:
             });
         }
     }
+    json commit_preview(const std::string& token,std::vector<std::string> order){
+        auto stale=[&]()->json{
+            return {{"ok",false},{"code","stale_preview"},{"message","歌单或待播已变化，请核对新预览后再应用"}};
+        };
+        if(!preview||previewDirty||previewWork.valid()||preview->token.empty()||preview->token!=token)return stale();
+        if(preview->revision!=revision||preview->source!=source||order.size()<preview->order.size()||
+                !std::equal(preview->order.begin(),preview->order.end(),order.begin())){
+            make_preview(json::object(),false);
+            return stale();
+        }
+        if(preview->includeQueue){
+            const auto current=priority_items();
+            const auto& expected=preview->queueBefore;
+            if(current.size()!=expected.size()||preview->queueOrder.size()!=expected.size()||
+                    !std::equal(current.begin(),current.end(),expected.begin(),[](const auto& row,const auto& id){
+                        return idof(row.m_handle)==id;
+                    })){
+                make_preview(json::object(),false);
+                return stale();
+            }
+            // Commit the exact permutation shown. The host queue is replaced
+            // before changing the source, so a rejected queue leaves it intact.
+            if(!current.empty()){
+                PriorityList reordered;
+                reordered.reserve(current.size());
+                for(auto index:preview->queueOrder)reordered.push_back(current.at(index));
+                set_priority(reordered);
+            }
+        }
+        round().preference=preview->point;
+        round().remaining=std::move(order);
+        preview.reset();previewDirty=false;
+        set_mode(true);
+        return {{"ok",true}};
+    }
     void poll_apply(){
         if(!applyWork.valid()||applyWork.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         json result={{"ok",true}};
         try{
             auto done=applyWork.get();
-            if(done.revision!=revision||done.source!=source){
-                make_preview({{"x",done.point.x},{"y",done.point.y}},false);
-                result={{"ok",false},{"code","stale_preview"},{"message","播放状态已变化，预览已刷新，请再次应用"}};
-            }else{
-                round().preference=done.point;
-                round().remaining=std::move(done.order);
-                preview.reset();previewDirty=false;
-                set_mode(true);
-            }
+            result=commit_preview(done.token,std::move(done.order));
         }catch(const std::exception& e){
             result={{"ok",false},{"error",e.what()},{"message",e.what()}};
         }
@@ -1756,7 +1912,7 @@ public:
                 for(size_t j=0;j<pm->get_playlist_count();++j){pfc::string8 other;pm->playlist_get_name(j,other);if(other!=Managed&&!temporary_source_name(other)){pm->set_active_playlist(j);break;}}
             }
             if(pm->remove_playlist(i)){
-                if(route){temporarySources.erase(guid);rounds.erase(guid);roundAudio.erase(guid);if(name==Radio){radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();}if(source==guid){source.clear();clear_tracks_state();preview.reset();previewDirty=false;}}
+                if(route){temporarySources.erase(guid);rounds.erase(guid);roundAudio.erase(guid);if(name==Radio){radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();}if(source==guid){source.clear();clear_tracks_state();previewBatch.reset();preview.reset();previewDirty=false;}}
                 changed=true;
             }
         }
@@ -1780,7 +1936,12 @@ public:
             auto id=idof(queue[i].m_handle);
             if(enabled?scheduled.count(id):handles.count(id)){overlaps.set(i,true);any=true;}
         }
-        if(any)pm->queue_remove_mask(overlaps);
+        std::erase_if(queueTail,[&](const auto& h){auto id=idof(h);return enabled?scheduled.count(id)>0:handles.count(id)>0;});
+        if(any){
+            pfc::vartoggle_t<bool> guard(inside,true);
+            pm->queue_remove_mask(overlaps);
+            refill_priority();
+        }
     }
 
     void start_preserving_queue(size_t target,size_t index=0){
@@ -1788,9 +1949,13 @@ public:
         pfc::list_t<t_playback_queue_item> queue;pm->queue_get_contents(queue);
         // Flush before the default action so it cannot start the old queue head
         // and then have that same entry restored as a future track.
-        if(queue.get_count())pm->queue_flush();
-        try{pm->playlist_execute_default_action(target,index);}
-        catch(...){restore_queue(queue);throw;}
+        std::deque<metadb_handle_ptr> savedTail;
+        savedTail.swap(queueTail);
+        try{
+            if(queue.get_count())pm->queue_flush();
+            pm->playlist_execute_default_action(target,index);
+        }catch(...){savedTail.swap(queueTail);restore_queue(queue);throw;}
+        savedTail.swap(queueTail);
         restore_queue(queue);
     }
     void restore_queue(pfc::list_t<t_playback_queue_item>& queue){
@@ -1925,7 +2090,7 @@ public:
         play_source_playlist(pi);
     }
 
-    auto library_sources(){
+    auto library_sources(bool includeAutomatic=false){
         // Only the SDK's bulk handle enumeration belongs on the main thread.
         std::vector<std::unique_ptr<metadb_handle_list>> lists;
         auto new_list=[&]() -> metadb_handle_list& {
@@ -1934,7 +2099,7 @@ public:
         library_manager::get()->get_all_items(new_list());
         auto pm=playlist_manager::get();
         for(size_t p=0;p<pm->get_playlist_count();++p){
-            if(!is_real_user_playlist(p)||autoplaylist_manager::get()->is_client_present(p))continue;
+            if(!is_real_user_playlist(p)||(!includeAutomatic&&autoplaylist_manager::get()->is_client_present(p)))continue;
             pm->playlist_get_all_items(p,new_list());
         }
         return lists;
@@ -1949,6 +2114,11 @@ public:
     void finish_deferred(std::optional<ReplyTarget>& owner,json result){
         auto target=std::move(owner.value());
         owner.reset();
+        if(target.webSession){
+            if(web.visible()&&target.webSession==webSession)web_reply(target.webId,result);
+            changed=true;
+            return;
+        }
         if(!target.replyFile.empty()){
             readyReplies.emplace(std::move(target.replyFile),std::move(result));
             flush_command_replies();
@@ -1957,6 +2127,175 @@ public:
             changed=true;
             publish();
         }
+    }
+    using PriorityList=std::vector<t_playback_queue_item>;
+    PriorityList priority_items(){
+        PriorityList user;
+        auto pm=playlist_manager::get();
+        pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
+        user.reserve(q.get_count()+queueTail.size());
+        bool bridge=false;
+        for(auto& v:q)if(!owned_queue(v,bridge))user.push_back(v);
+        for(auto& h:queueTail)user.push_back({h,~size_t(0),~size_t(0)});
+        return user;
+    }
+    void set_priority(const PriorityList& user,bool append=false){
+        const size_t front=std::min(queueWindow,user.size());
+        std::deque<metadb_handle_ptr> tail;
+        for(size_t i=front;i<user.size();++i)tail.push_back(user[i].m_handle);
+        auto pm=playlist_manager::get();
+        pfc::vartoggle_t<bool> guard(inside,true);
+        std::exception_ptr failure;
+        {
+            pfc::vartoggle_t<bool> qguard(appendingPlaylists,true);
+            remove_owned_queue();
+            pfc::list_t<t_playback_queue_item> old,head;pm->queue_get_contents(old);
+            for(size_t i=append?old.get_count():0;i<front;++i)head.add_item(user[i]);
+            try{
+                if(!append)pm->queue_flush();
+                restore_queue(head);
+                if(pm->queue_get_count()!=front)throw std::runtime_error("foobar2000 未接受全部歌曲");
+                queueTail.swap(tail);
+            }catch(...){
+                failure=std::current_exception();
+                if(!append){
+                    pm->queue_flush();restore_queue(old);
+                }else if(pm->queue_get_count()>old.get_count()){
+                    pm->queue_remove_mask(pfc::bit_array_range(old.get_count(),pm->queue_get_count()-old.get_count()));
+                }
+            }
+        }
+        queue_changed(playback_queue_callback::changed_user_added);
+        if(failure)std::rethrow_exception(failure);
+    }
+    void add_priority(const metadb_handle_list& items,bool next,const std::vector<size_t>* order=nullptr){
+        auto existing=priority_items();
+        PriorityList added;added.reserve(items.get_count());
+        for(size_t i=0;i<items.get_count();++i)
+            added.push_back({items[order?order->at(i):i],~size_t(0),~size_t(0)});
+        existing.insert(next?existing.begin():existing.end(),added.begin(),added.end());
+        set_priority(existing,!next);
+    }
+    void refill_priority(){
+        if(queueTail.empty())return;
+        auto pm=playlist_manager::get();
+        if(pm->queue_get_count()>=queueWindow)return;
+        // Do not reinsert the head or move any already queued manual pick.
+        {
+            pfc::vartoggle_t<bool> qguard(appendingPlaylists,true);
+            remove_owned_queue();
+            while(!queueTail.empty()&&pm->queue_get_count()<queueWindow){
+                auto before=pm->queue_get_count();
+                pm->queue_add_item(queueTail.front());
+                if(pm->queue_get_count()<=before)break;
+                queueTail.pop_front();
+            }
+        }
+        queue_changed(playback_queue_callback::changed_user_added);
+    }
+    struct PlaylistBatch {
+        metadb_handle_list items;
+        std::vector<std::string> guids;
+        bool next=false;
+        ss::Point point{};
+        std::optional<ss::Track> anchor;
+        std::map<std::string,ss::TrackListeningSignal> signals;
+        std::vector<ss::Track> rows;
+        std::future<std::vector<size_t>> work;
+    };
+    std::unique_ptr<PlaylistBatch> playlistBatch,previewBatch;
+    void collect_playlist_batch(PlaylistBatch& batch,const std::vector<std::string>& guids){
+        auto pm=playlist_manager::get();
+        std::set<size_t> seen;
+        for(const auto& guid:guids){
+            const auto index=edit_playlist_guid(guid);
+            if(!seen.insert(index).second)continue;
+            metadb_handle_list items;
+            pm->playlist_get_all_items(index,items);
+            batch.guids.push_back(guid);
+            batch.items.add_items(items);
+        }
+        if(!batch.items.get_count())throw std::runtime_error("所选歌单没有歌曲");
+    }
+    json commit_playlist_batch(PlaylistBatch& batch,const std::vector<size_t>* order){
+        const auto count=batch.items.get_count();
+        if(order){
+            PlaylistBatch current;
+            collect_playlist_batch(current,batch.guids);
+            if(order->size()!=count||current.items.get_count()!=count)
+                throw std::runtime_error("歌单已变化，请重新加入");
+            for(size_t i=0;i<count;++i)if(current.items[i]!=batch.items[i])
+                throw std::runtime_error("歌单已变化，请重新加入");
+        }
+        // Commit against the live queue, so picks played during sorting stay consumed.
+        auto before=priority_items();
+        const auto total=before.size()+count;
+        add_priority(batch.items,batch.next,order);
+        if(web.visible()){webUndo=std::move(before);webUndoAt=webQueueRevision;webLast={};}
+        return {{"ok",true},{"count",count},{"total",total},{"first",batch.next?1:total-count+1},
+                {"queue_order",order?"smart":"native"},{"position",batch.next?"next":"tail"}};
+    }
+    void start_playlist_batch(const json& req,ReplyTarget owner,json& reply){
+        if(playlistQueueRequest)throw std::runtime_error("上一批歌单仍在加入待播");
+        // The v1 command without fields retains its original FIFO semantics.
+        const auto mode=req.value("queue_order",std::string{"native"});
+        const auto position=req.value("position",std::string{"tail"});
+        if((mode!="native"&&mode!="follow"&&mode!="smart")||(position!="tail"&&position!="next"))
+            throw std::runtime_error("不支持的待播方式");
+        auto batch=std::make_unique<PlaylistBatch>();
+        batch->next=position=="next";
+        collect_playlist_batch(*batch,req.at("playlist_guids").get<std::vector<std::string>>());
+        if(!(mode=="smart"||(mode=="follow"&&enabled))){
+            reply=commit_playlist_batch(*batch,nullptr);
+            return;
+        }
+        if(!source.empty())batch->point=round().preference;
+        if(sigListening&&personalReady)batch->signals=ss::track_listening_signals(personal.history());
+        metadb_handle_ptr anchor;
+        playback_control::get()->get_now_playing(anchor);
+        if(!batch->next){
+            pfc::list_t<t_playback_queue_item> q;
+            playlist_manager::get()->queue_get_contents(q);
+            bool bridge=false;
+            for(auto& row:q)if(!owned_queue(row,bridge))anchor=row.m_handle;
+            if(!queueTail.empty())anchor=queueTail.back();
+        }
+        if(anchor.is_valid())batch->anchor=describe(anchor,&batch->signals,nullptr,true);
+        batch->rows.reserve(batch->items.get_count());
+        playlistBatch=std::move(batch);
+        playlistQueueRequest=std::move(owner);
+    }
+    bool prepare_batch_rows(PlaylistBatch& batch){
+        const auto until=Clock::now()+std::chrono::milliseconds(2);
+        while(batch.rows.size()<batch.items.get_count()){
+            auto h=batch.items[batch.rows.size()];
+            if(const auto* known=track_by_id(idof(h))){
+                batch.rows.push_back(*known);
+                inject_signals(batch.rows.back(),&batch.signals);
+            }else batch.rows.push_back(describe(h,&batch.signals,nullptr,true));
+            if(batch.rows.size()%16==0&&Clock::now()>=until)return false;
+        }
+        return true;
+    }
+    void poll_playlist_batch(){
+        if(!playlistQueueRequest)return;
+        auto& batch=*playlistBatch;
+        json reply;
+        try{
+            if(!batch.work.valid()){
+                if(!prepare_batch_rows(batch))return;
+                batch.work=std::async(std::launch::async,[rows=std::move(batch.rows),point=batch.point,
+                        anchor=std::move(batch.anchor),randomSeed=seed(),counts=recent_counts()]{
+                    return ss::playlist_queue_order(rows,point,randomSeed,counts,anchor?&*anchor:nullptr);
+                });
+                return;
+            }
+            if(batch.work.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            auto order=batch.work.get();
+            reply=commit_playlist_batch(batch,&order);
+        }catch(const std::exception& e){reply={{"ok",false},{"error",e.what()},{"message",e.what()}};}
+        playlistBatch.reset();
+        finish_deferred(playlistQueueRequest,std::move(reply));
     }
     void start_library_duplicates(ReplyTarget target){
         if(duplicateWork.valid())throw std::runtime_error("曲库体检正在进行");
@@ -2190,7 +2529,7 @@ public:
         radioSeedId.clear();radioSeedTitle.clear();radioSeedArtist.clear();
         smartCollectionId.clear();smartCollectionTitle.clear();
         pendingMode.reset();eofManaged=false;
-        preview.reset();previewDirty=false;autoApply=false;++revision;
+        previewBatch.reset();preview.reset();previewDirty=false;autoApply=false;++revision;
         scanner->pause(scanPaused);lastScan=Clock::now()-std::chrono::seconds(30);
         if(index_of_source()==~size_t(0))source.clear();
         if(source.empty())select_source(playlist_manager::get()->get_active_playlist());
@@ -2380,6 +2719,16 @@ public:
         explicit DialogGuard(bool& flag):busy(flag){busy=true;}
         ~DialogGuard(){busy=false;}
     };
+    void play_matched_list(const metadb_handle_list& list,size_t item,std::optional<double> seek,
+                           const fs::path& replyFile,json& response){
+        remember_return_source();
+        auto pm=playlist_manager::get();auto pi=pm->find_or_create_playlist("__verdant_np__");
+        pm->playlist_clear(pi);
+        pm->playlist_insert_items(pi,0,list,pfc::bit_array_false());
+        json play={{"version",1},{"op","play"},{"playlist",pi},{"item",item}};
+        if(seek)play["seek_seconds"]=*seek;
+        dispatch(play,replyFile,response);
+    }
     void dispatch(const json& req,const fs::path& replyFile,json& response){
         if(dispatchBusy)throw std::runtime_error("请先完成当前操作");
         const auto op=req.value("op",std::string("state"));response={{"ok",true}};
@@ -2390,7 +2739,7 @@ public:
             themeWindow = req.value("theme_window", uint64_t(0));
             themeUIWizard = req.value("ui_wizard", false);
             const auto panel = reinterpret_cast<HWND>(static_cast<uintptr_t>(themeWindow));
-            hoverFocus.set_surface(panel);
+            hoverFocus.set_surface(web.visible()?nullptr:panel);
             // A state handshake can reinitialize chrome for the same window.
             if (themeWindow != previousWindow || op == "state") darken_frame();
             reader.attach(panel);
@@ -2416,7 +2765,20 @@ public:
         if(req.contains("queue_limit")&&req["queue_limit"].is_number_unsigned()){
             stateQueueLimit=std::clamp(req["queue_limit"].get<size_t>(),size_t(1),size_t(500));
         }
-        if(op=="theme_appearance"){
+        if(op=="web_frontend"){
+            if(edition!="full")throw std::runtime_error("新版界面仅适用于完整版");
+            if(!req.at("enabled").get<bool>())web_close();
+            else if(!web.active()){
+                web.open(web_panel(),req.value("top",44),root);
+                webDestination.clear();
+                webImmersive=false;
+                ++webSession;
+                webReduce=req.value("reduce",false);
+                webWatch=std::make_unique<WebWatch>();
+                webLast={};
+            }
+        }
+        else if(op=="theme_appearance"){
             if(edition!="full")throw std::runtime_error("外观切换仅适用于完整主题版");
             auto mode=req.at("appearance").get<std::string>();
             if(mode!="light"&&mode!="dark")throw std::runtime_error("不支持的主题外观");
@@ -2439,23 +2801,25 @@ public:
             if(!preview||previewDirty||previewWork.valid()||preview->token.empty()||req.value("token",std::string{})!=preview->token){if(!preview)make_preview(req,true);response={{"ok",false},{"code","stale_preview"},{"message","预览已更新，请等待刷新后再次应用"}};changed=true;return;}
             if(preview->revision!=revision||preview->source!=source){auto p=preview->point;make_preview({{"x",p.x},{"y",p.y}},false);response={{"ok",false},{"code","stale_preview"},{"message","播放状态已变化，预览已刷新，请再次应用"}};return;}
             if(preview->full){
-                round().preference=preview->point;round().remaining=preview->order;preview.reset();previewDirty=false;set_mode(true);
+                response=commit_preview(preview->token,preview->order);
             }else{
-                auto p=*preview;
+                const auto token=preview->token;
+                const auto point=preview->point;
+                const auto randomSeed=preview->seed;
                 auto candidates=remaining_tracks();
                 std::optional<ss::Track> anchor;
                 if(const auto* t=track_by_id(nowId))anchor=*t;
                 auto counts=recent_counts();
                 applyRequest=ReplyTarget{req.value("id",std::string{}),replyFile};
-                applyWork=std::async(std::launch::async,[p,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts)]()mutable{
-                    ApplyResult r;r.revision=p.revision;r.source=p.source;r.point=p.point;r.expectedPrefix=p.order;
-                    r.order=ss::order(candidates,p.point,p.seed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
+                applyWork=std::async(std::launch::async,[token,point,randomSeed,candidates=std::move(candidates),anchor=std::move(anchor),counts=std::move(counts)]()mutable{
+                    ApplyResult r;r.token=token;
+                    r.order=ss::order(candidates,point,randomSeed,anchor?anchor->id:std::string{},counts,anchor?&*anchor:nullptr);
                     if(anchor&&r.order.size()>1&&r.order.front()==anchor->id)std::swap(r.order[0],r.order[1]);
                     return r;
                 });
             }
         }
-        else if(op=="cancel"){preview.reset();previewDirty=false;autoApply=false;}
+        else if(op=="cancel"){previewBatch.reset();preview.reset();previewDirty=false;autoApply=false;}
         else if(op=="preset"){make_preview(req,true);autoApply=true;}
         else if(op=="personal_config"){
             if(edition!="full")throw std::runtime_error("此功能仅适用于完整版");
@@ -2764,50 +3128,14 @@ public:
             if(!pm->playlist_remove_items(pi,mask))throw std::runtime_error("歌单拒绝移除歌曲");response["count"]=list.get_count();
         }
         else if(op=="queue_add"){
-            auto list=selected_handles(req);auto pm=playlist_manager::get();bool play=req.value("play",false);
+            auto list=selected_handles(req);bool play=req.value("play",false);
             const bool prepend=play||req.value("position",std::string{})=="next";
             if(play)pendingSeek.reset();
-            pfc::vartoggle_t<bool> guard(inside,true);
-            remove_owned_queue();
-            {
-                pfc::vartoggle_t<bool> qguard(appendingPlaylists,true);
-                pfc::list_t<t_playback_queue_item> old;
-                if(prepend){pm->queue_get_contents(old);pm->queue_flush();}
-                try{for(auto& h:list)pm->queue_add_item(h);}
-                catch(...){if(prepend){pm->queue_flush();restore_queue(old);}throw;}
-                if(prepend)restore_queue(old);
-            }
-            queue_changed(playback_queue_callback::changed_user_added);
+            add_priority(list,prepend);
             if(play)playback_control::get()->next();
         }
         else if(op=="queue_add_playlists"){
-            auto pm=playlist_manager::get();
-            const auto guids=req.at("playlist_guids").get<std::vector<std::string>>();
-            std::set<size_t> seen;
-            metadb_handle_list tracksToQueue;
-            for(const auto& guid:guids){
-                const auto index=edit_playlist_guid(guid);
-                if(!seen.insert(index).second)continue;
-                metadb_handle_list items;
-                pm->playlist_get_all_items(index,items);
-                tracksToQueue.add_items(items);
-            }
-            if(tracksToQueue.get_count()==0)throw std::runtime_error("所选歌单没有歌曲");
-            remove_owned_queue();
-            const auto before=pm->queue_get_count();
-            appendingPlaylists=true;
-            try{
-                for(const auto& track:tracksToQueue)pm->queue_add_item(track);
-                if(pm->queue_get_count()-before!=tracksToQueue.get_count())
-                    throw std::runtime_error("foobar2000 未接受全部歌曲，已保留原待播队列");
-            }catch(...){
-                appendingPlaylists=false;
-                pm->queue_remove_mask(pfc::bit_array_range(before,pm->queue_get_count()-before));
-                throw;
-            }
-            appendingPlaylists=false;
-            queue_changed(playback_queue_callback::changed_user_added);
-            response["count"]=tracksToQueue.get_count();
+            start_playlist_batch(req,{req.at("id").get<std::string>(),replyFile},response);
         }
         else if(op=="queue_page"){
             const auto scope=req.at("scope").get<std::string>();
@@ -2829,21 +3157,13 @@ public:
                     if(userIdx>=offset&&items.size()<limit)items.push_back(track_json(idof(v.m_handle)));
                     ++userIdx;
                 }
+                for(auto& h:queueTail){
+                    if(userIdx>=offset&&items.size()<limit)items.push_back(buffered_track_json(h));
+                    ++userIdx;
+                }
                 total=userIdx;
             }else if(scope=="native"){
-                auto pm=playlist_manager::get();auto pi=index_of_source();
-                if(pi<pm->get_playlist_count()){
-                    metadb_handle_list list;pm->playlist_get_all_items(pi,list);
-                    const size_t at=native_position(list);
-                    std::vector<size_t> seq;
-                    for(size_t i=(at==~size_t(0)?0:at+1);i<list.get_count();++i)seq.push_back(i);
-                    if(pm->playback_order_get_active()==1&&at!=~size_t(0))for(size_t i=0;i<=at;++i)seq.push_back(i);
-                    total=seq.size();
-                    for(size_t k=offset;k<total&&items.size()<limit;++k){
-                        auto row=track_json(idof(list[seq[k]]));row["playlist"]=pi;row["item"]=seq[k];
-                        items.push_back(std::move(row));
-                    }
-                }
+                total=native_queue_page(items,offset,limit);
             }else throw std::runtime_error("未知待播队列");
             response["queue_page"]={{"scope",scope},{"items",std::move(items)},{"total",total},
                 {"offset",offset},{"limit",limit},{"revision",revision},{"source",source}};
@@ -2856,28 +3176,28 @@ public:
                 if(!enabled||source.empty()||req.at("source").get<std::string>()!=source||!prefixMatch)throw std::runtime_error("待播队列已变化");
                 auto old=rem;for(size_t i=0;i<order.size();++i)round().remaining[i]=old[order[i]];invalidate();rebuild();
             }else if(scope=="priority"){
-                auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);std::vector<t_playback_queue_item> user;bool bridge=false;
-                for(auto& v:q)if(!owned_queue(v,bridge))user.push_back(v);if(user.size()!=expected.size())throw std::runtime_error("优先队列已变化");
+                auto user=priority_items();
+                if(user.size()!=expected.size())throw std::runtime_error("优先队列已变化");
                 for(size_t i=0;i<expected.size();++i)if(idof(user[i].m_handle)!=expected[i])throw std::runtime_error("优先队列已变化");
-                remove_owned_queue();pm->queue_flush();for(auto i:order){auto& v=user[i];if(v.m_playlist<pm->get_playlist_count()&&v.m_item<pm->playlist_get_item_count(v.m_playlist))pm->queue_add_item_playlist(v.m_playlist,v.m_item);else pm->queue_add_item(v.m_handle);}
+                PriorityList reordered;reordered.reserve(user.size());
+                for(auto i:order)reordered.push_back(user[i]);
+                set_priority(reordered);
             }else throw std::runtime_error("未知待播队列");
         }
-        else if(op=="queue_remove"){
-            const auto scope=req.at("scope").get<std::string>();
+        else if(op=="queue_remove"||op=="queue_play"){
+            const auto scope=op=="queue_play"?std::string("priority"):req.at("scope").get<std::string>();
             const auto trackId=req.at("track_id").get<std::string>();
             const auto index=req.at("index").get<size_t>();
             if(scope=="priority"){
-                auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
-                bool bridge=false;size_t userIdx=0,removeAt=~size_t(0);
-                for(size_t i=0;i<q.get_count();++i){
-                    if(owned_queue(q[i],bridge))continue;
-                    if(userIdx==index&&idof(q[i].m_handle)==trackId){removeAt=i;break;}
-                    ++userIdx;
-                }
-                if(removeAt==~size_t(0))throw std::runtime_error("优先待播曲目已变化");
-                pfc::bit_array_bittable mask(q.get_count());mask.set(removeAt,true);
-                pm->queue_remove_mask(mask);
-                if(enabled)rebuild();
+                auto user=priority_items();
+                if(index>=user.size()||idof(user[index].m_handle)!=trackId)
+                    throw std::runtime_error("优先待播曲目已变化");
+                auto selected=user[index];
+                user.erase(user.begin()+index);
+                if(op=="queue_play")user.insert(user.begin(),selected);
+                set_priority(user);
+                if(op=="queue_play"){pendingSeek.reset();playback_control::get()->next();}
+                else if(enabled)rebuild();
             }else if(scope=="remaining"){
                 if(!enabled||source.empty())throw std::runtime_error("当前未处于智能随机待播状态");
                 auto& rem=round().remaining;
@@ -2889,6 +3209,7 @@ public:
         else if(op=="queue_clear"){
             const auto scope=req.value("scope",std::string("priority"));
             if(scope!="priority")throw std::runtime_error("仅支持清空手动待播队列");
+            queueTail.clear();changed=true;
             auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> q;pm->queue_get_contents(q);
             pfc::bit_array_bittable mask(q.get_count());bool any=false,bridge=false;
             for(size_t i=0;i<q.get_count();++i){
@@ -3078,7 +3399,10 @@ public:
             metadb_handle_ptr h;pm->playlist_get_item_handle(h,pi,item);
             if(seek)pendingSeek=SeekTarget{idof(h),*seek,Clock::now()+std::chrono::seconds(15)};
             select_source(pi);
-            if(!enabled){remove_owned_queue();invalidate();start_preserving_queue(pi,item);return;}
+            if(!enabled){
+                remove_owned_queue();invalidate();start_preserving_queue(pi,item);
+                nativeCursor={source,idof(h),item};playingRequest=false;return;
+            }
             auto owned=pm->find_or_create_playlist(Managed);remove_owned_queue();pm->playlist_clear(owned);metadb_handle_list all;all.add_item(h);
             for(auto& id:round().remaining)if(id!=idof(h)&&handles.count(id))all.add_item(handles[id]);pm->playlist_insert_items(owned,0,all,pfc::bit_array_false());
             pm->playback_order_set_active(0);invalidate();managedRequested=true;start_preserving_queue(owned);
@@ -3152,9 +3476,7 @@ public:
             }
             metadb_handle_list list;
             for(auto& identity:sequence){auto cut=identity.rfind('|');if(cut==std::string::npos)throw std::runtime_error("搜索歌曲标识无效");metadb_handle_ptr handle;metadb::get()->handle_create(handle,make_playable_location(identity.substr(0,cut).c_str(),std::stoul(identity.substr(cut+1))));list.add_item(handle);}
-            remember_return_source();
-            auto pm=playlist_manager::get();auto pi=pm->find_or_create_playlist("__verdant_np__");pm->playlist_clear(pi);pm->playlist_insert_items(pi,0,list,pfc::bit_array_false());
-            json play={{"version",1},{"op","play"},{"playlist",pi},{"item",size_t(selected-sequence.begin())}};if(seek)play["seek_seconds"]=*seek;dispatch(play,replyFile,response);
+            play_matched_list(list,size_t(selected-sequence.begin()),seek,replyFile,response);
         }
         else if(op=="play_id"){
             auto id=req.at("track_id").get<std::string>();auto pm=playlist_manager::get();
@@ -3271,6 +3593,7 @@ public:
             recycle.apply(token);
             auto pm=playlist_manager::get();pfc::list_t<t_playback_queue_item> queue;pm->queue_get_contents(queue);pfc::bit_array_bittable remove(queue.get_count());
             for(size_t i=0;i<queue.get_count();++i)if(uri==queue[i].m_handle->get_path())remove.set(i,true);
+            std::erase_if(queueTail,[&](const auto& h){return uri==h->get_path();});
             pm->queue_remove_mask(remove);pfc::list_t<const char*> paths;paths.add_item(uri.c_str());file_operation_callback::g_on_files_deleted(paths);
             if(index_of_source()!=~size_t(0))refresh();invalidate();rebuild();response["recycled"]=true;
         }
@@ -3429,11 +3752,27 @@ public:
         }
         changed=true;
     }
+#include "web_bridge.inl"
     void tick(){
         if(dispatchBusy)return;
         pump_cover_edit();
         if(updater->poll()){changed=true;auto u=updater->status();if(!updateNotified&&u.value("automatic",true)&&u.value("available",false)){updateNotified=true;native_ss::open_updates();}}
-        for(auto& result:metadata->results()){auto task=result.value("task",std::string{});if(metadataState[task].value("id",std::string{})==result.value("id",std::string{})){metadataState[task]=std::move(result);changed=true;}}
+        for(auto& result:metadata->results()){
+            const auto task=result.value("task",std::string{});
+            if(task=="covers"&&result.value("ok",false)&&result.contains("result")){
+                const auto& payload=result.at("result");
+                if(payload.contains("covers"))for(const auto& row:payload.at("covers")){
+                    if(row.contains("cover")&&row.at("cover").is_string()){
+                        ++webArtRevision;
+                        webLast={};
+                        break;
+                    }
+                }
+            }
+            if(metadataState[task].value("id",std::string{})==result.value("id",std::string{})){
+                metadataState[task]=std::move(result);changed=true;
+            }
+        }
         if(quitting||inside)return;
         tick_desktop_lyrics();
         if(readerAction.is_null()&&reader.next(readerAction))changed=true;
@@ -3442,6 +3781,7 @@ public:
         auto pc=playback_control::get();auto pm=playlist_manager::get();
         if(accountingPlaying&&lastTrack.is_object()&&!pendingSeek&&pc->is_playing())lastTrack["seconds"]=pc->playback_get_position();
         if(pendingMode){auto mode=*pendingMode;pendingMode.reset();set_mode(false,mode);}
+        refill_priority();
         while(!events.empty()){auto e=events.front();events.pop_front();process_new(std::move(e));}
         if(pendingSeek){
             if(now>pendingSeek->expires)pendingSeek.reset();
@@ -3507,7 +3847,8 @@ public:
             }
         }}
         poll_theme_request(now);
-        pump_clients(now);pump_preview();poll_apply();poll_library_duplicates();poll_stats();
+        pump_clients(now);pump_preview();poll_apply();poll_library_duplicates();poll_stats();poll_playlist_batch();
+        if(web.active()||webWatch||webIndexWork.valid()||!webCovers.empty())web_tick(now);
         if(!transition_active())cleanup_temporary_playlists();
         save_personal();
         pump_store_save(now);
@@ -3598,7 +3939,7 @@ private:
                 return;
             }
             if(!engine)return;
-            if(i==0){if(engine->themeVersion.empty())native_ss::open_native_preference();else engine->dispatch({{"version",1},{"op","open"}});}
+            if(i==0){if(engine->themeVersion.empty())native_ss::open_native_preference();else engine->dispatch({{"version",1},{"op","open"},{"include_queue",true}});}
             else if(i==1||i==2)engine->dispatch({{"version",1},{"op","preset"},{"x",i==1?0:.75},{"y",0}});
             else if(i==3)engine->dispatch({{"version",1},{"op","restart"}});
             else if(i==4)engine->dispatch({{"version",1},{"op","scan_pause"}});

@@ -32,7 +32,9 @@ function ssTimedPrefix(line,time){
   var k=Math.floor(v),u=line.units[k];
   return u+(v-k)*((line.units[k+1]||u)-u);
 }
-function ssDrawTimedPart(gr,L,line,part,start,prefix,font,col,dim,x,y,w,h,align){
+function ssDrawTimedPart(gr,L,line,part,start,prefix,font,col,dim,x,y,w,h,align,opacity){
+  // Scale the composite only. The cached glyphs must survive the reveal at full intensity.
+  var alpha=opacity<1?Math.round(255*opacity):255;
   var draw=align==='l'?tL:tC;
   if(!part.length)return;
   function widthOf(value){
@@ -49,8 +51,8 @@ function ssDrawTimedPart(gr,L,line,part,start,prefix,font,col,dim,x,y,w,h,align)
     cache=L.fill={part:part,font:font,col:col,dim:dim,align:align,img:raster(col),waiting:raster(dim),
                   w:w,h:h,width:widthOf(part),edges:[0]};
   }
-  if(prefix>=start+part.length){gr.DrawImage(cache.img,x,y,w,h,0,0,w,h);return;}
-  if(prefix<=start){gr.DrawImage(cache.waiting,x,y,w,h,0,0,w,h);return;}
+  if(prefix>=start+part.length){gr.DrawImage(cache.img,x,y,w,h,0,0,w,h,0,alpha);return;}
+  if(prefix<=start){gr.DrawImage(cache.waiting,x,y,w,h,0,0,w,h,0,alpha);return;}
   var p=prefix-start,i=Math.floor(p),j=i+1;
   if(i>0&&part.charCodeAt(i)>=0xdc00&&part.charCodeAt(i)<=0xdfff)i--;
   if(j<part.length&&part.charCodeAt(j)>=0xdc00&&part.charCodeAt(j)<=0xdfff)j++;
@@ -61,8 +63,8 @@ function ssDrawTimedPart(gr,L,line,part,start,prefix,font,col,dim,x,y,w,h,align)
   var cut=Math.min(w,Math.round((align==='l'?0:(w-cache.width)/2)+edge(i)+(edge(j)-edge(i))*(p-i)/(j-i)));
   // Composite disjoint regions so glyph edges never accumulate a second layer of ink.
   cut=Math.max(0,cut);
-  if(cut>0)gr.DrawImage(cache.img,x,y,cut,h,0,0,cut,h);
-  if(cut<w)gr.DrawImage(cache.waiting,x+cut,y,w-cut,h,cut,0,w-cut,h);
+  if(cut>0)gr.DrawImage(cache.img,x,y,cut,h,0,0,cut,h,0,alpha);
+  if(cut<w)gr.DrawImage(cache.waiting,x+cut,y,w-cut,h,cut,0,w-cut,h,0,alpha);
 }
 function ssReleaseWordInk(L){
   if(!L||!L.fill)return;
@@ -125,8 +127,14 @@ function lyLayout(gr,maxW,font,translationFont){
     var paired=i>0&&lyrics.synced&&lyrics.lines[i].t===lyrics.lines[i-1].t;
     if(paired)acc-=gap;else groupStart=i;
     translated.push(!!(paired&&translationFont));
-    var wr=gr.EstimateLineWrap(lyrics.lines[i].text||'',paired&&translationFont?translationFont:font,maxW), parts=[];
-    for(var j=0;j<wr.length;j+=2) parts.push(wr[j]);
+    var text=lyrics.lines[i].text||'',face=paired&&translationFont?translationFont:font,parts=[];
+    // Measure the actual script runs. Let the host break borderline and multiline text.
+    if(text&&typeof ssMeasureText==='function'&&face.Size>0&&!/[\r\n\t]/.test(text)&&
+       ssMeasureText(gr,text,face)<=maxW-face.Size)parts.push(text);
+    else{
+      var wr=gr.EstimateLineWrap(text,face,maxW);
+      for(var j=0;j<wr.length;j+=2)parts.push(wr[j]);
+    }
     if(!parts.length) parts=[''];
     var bh=parts.length*(paired&&translationFont?smallH:subLh);
     subs.push(parts); top.push(acc); blockH.push(bh); cen.push(acc+bh/2); acc+=bh+gap;
@@ -140,7 +148,7 @@ function lyLayout(gr,maxW,font,translationFont){
   return lyLay;
 }
 // rolling synced lyrics (queue tab + fullscreen). align: 'c' centred / 'l' left
-function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translationFont,contextFont){
+function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translationFont,contextFont,opacity){
   if(!translationFont&&typeof FONT!=='undefined')translationFont=FONT.plSub;
   if(!contextFont&&font&&font.Size&&typeof ssFsFont==='function')contextFont=ssFsFont(font,.84);
   var viewMid=Math.round((top+bot)/2), previousLayout=lyLay, L=lyLayout(gr,w,font,translationFont), subLh=L.subLh, li,s;
@@ -177,6 +185,7 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
     var dimCol=contextCol===undefined?ssInk(baseAlpha):ssAlpha(contextCol,baseAlpha);
     var col=hi>=0.99?curCol:(hi<=0.01?dimCol:(typeof blend==='function'?ssAlpha(blend(dimCol,curCol,hi),Math.round(baseAlpha+(255-baseAlpha)*hi)):curCol));
     if(L.translated[li]&&idx===lyCur)col=ssAlpha(curCol,221);
+    if(opacity<1)col=ssAlpha(col,Math.round((col>>>24)*opacity));
     var lineFont=L.translated[li]?translationFont:font;
     // Wrap against the largest state once, so changing emphasis never shifts line breaks.
     if(contextFont&&!L.translated[li]&&hi<.99){
@@ -196,7 +205,7 @@ function drawRollingLyrics(gr,x,top,w,bot,font,curCol,align,contextCol,translati
       if(prefix!==null&&start>=0){
         // The ordinary current line can be almost opaque. Keep unsung words distinct.
         var waiting=typeof ssAlpha==='function'?ssAlpha(contextCol===undefined?curCol:contextCol,132):dimCol;
-        ssDrawTimedPart(gr,L,line,parts[s],start,prefix,lineFont,curCol,waiting,x,sy,w,subLh,align);
+        ssDrawTimedPart(gr,L,line,parts[s],start,prefix,lineFont,curCol,waiting,x,sy,w,subLh,align,opacity);
         continue;
       }
       if(align==='l') tL(gr,parts[s],lineFont,col,x,sy,w,subLh); else tC(gr,parts[s],lineFont,col,x,sy,w,subLh);

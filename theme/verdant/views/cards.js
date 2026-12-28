@@ -205,12 +205,64 @@ function ssListRowSurface(gr,list,y,h,playing,s,striped){
     ssFillContinuousRect(gr,list.rowLeft,y,list.personalRight-list.rowLeft,h,radius,radius,playing?COL.rowActive:COL.listStripe);
   }
 }
+function ssDrawPlaylistActions(gr,x,y,h,available,pl,s){
+  var font=FONT.action||FONT.pl,icon=Math.round(18*s),pad=Math.round(14*s),inner=Math.round(8*s);
+  var gap=Math.round(10*s),radius=typeof ssRad==='function'?ssRad('md',s):Math.round(8*s);
+  var split=Math.min(h,Math.max(32,Math.round(36*s))),space=Math.floor(available)-gap;
+  var meta=typeof ssState!=='undefined'&&ssState&&typeof ssPlaylistInfo==='function'?ssPlaylistInfo(pl):null,guid=meta&&meta.guid;
+  function measure(t){return Math.ceil((typeof ssMeasureText==='function'?ssMeasureText(gr,t,font,h):gr.CalcTextWidth(t,font))||t.length*16*s)+4;}
+  var primary='按顺序播放本歌单',secondary='加入待播队尾',showIcon=true;
+  function width(t){return 2*pad+measure(t)+(showIcon?icon+inner:0);}
+  if(width(primary)+width(secondary)+split>space){
+    primary='顺序播放';secondary='加入待播';pad=Math.round(10*s);inner=Math.round(6*s);
+  }
+  if(width(primary)+width(secondary)+split>space){showIcon=false;pad=Math.round(7*s);}
+  var labels=width(primary)+width(secondary)+split<=space;
+  var w=labels?width(primary):Math.max(1,Math.min(h,Math.floor(space/3)));
+  var q=labels?width(secondary):w;
+  split=Math.max(1,Math.min(split,space-w-q));
+  function box(left,size,mode,label){
+    return {x0:left,y0:y,x1:left+size,y1:y+h,pl:pl,guid:guid,library:false,mode:mode,label:label};
+  }
+  var play=box(x,w,'native',primary);
+  var arrow=play.options=box(play.x1,split,'playlistOptions','播放和加入待播方式');
+  arrow.menuX=x;
+  var queue=play.queue=box(arrow.x1+gap,q,'playlistQueue',secondary);
+  function hot(b){return hv(b.x0,b.y0,b.x1,b.y1);}
+  function fill(b,normal,over){
+    var amount=typeof ssBtnAnim==='function'?ssBtnAnim('list:'+b.mode,hot(b)?1:0,110,'main'):(hot(b)?1:0);
+    return typeof blend==='function'?blend(normal,over,Math.max(0,Math.min(1,amount))):(hot(b)?over:normal);
+  }
+  function content(b,name,fg){
+    var width=b.x1-b.x0;
+    if(!labels){drawIcon(gr,name,fg,b.x0,y,width,h,icon);return;}
+    if(showIcon)drawIcon(gr,name,fg,b.x0+pad,y,icon,h,icon);
+    var start=pad+(showIcon?icon+inner:0);
+    tC(gr,b.label,font,fg,b.x0+start,y,width-start-pad,h);
+  }
+  var accent=COL.accentFill||COL.green,over=COL.accentFillHover||COL.greenHover,ink=COL.onAccentFill||COL.onAccent;
+  var base=fill(play,accent,over),end=fill(arrow,accent,over);
+  ssFillContinuousRect(gr,x,y,w+split,h,radius,radius,base);
+  if(typeof gr.FillSolidRect==='function'){
+    ssFillContinuousRect(gr,arrow.x0,y,split,h,radius,radius,end);
+    gr.FillSolidRect(arrow.x0,y,Math.min(split,radius+1),h,end);
+    gr.FillSolidRect(arrow.x0,y+Math.round(h*.23),1,Math.round(h*.54),typeof ssAlpha==='function'?ssAlpha(ink,95):ink);
+  }
+  content(play,'play',ink);
+  var cx=Math.round((arrow.x0+arrow.x1)/2),cy=Math.round(y+h/2),d=Math.max(3,Math.round(5*s));
+  if(typeof gr.FillPolygon==='function')gr.FillPolygon(ink,0,[cx-d,cy-2,cx+d,cy-2,cx,cy+Math.ceil(d*.7)]);
+  ssFillContinuousRect(gr,queue.x0,y,q,h,radius,radius,fill(queue,COL.elev,COL.buttonHover));
+  if(typeof strokeRound==='function')strokeRound(gr,queue.x0,y,q,h,radius,1,COL.line);
+  content(queue,'queue',COL.text);
+  return play;
+}
 function ssDrawListActions(gr,x,y,h,available,pl,s){
+  if(pl>=0)return ssDrawPlaylistActions(gr,x,y,h,available,pl,s);
   var gap=Math.round(10*s),pad=Math.round(15*s),icon=Math.round(18*s);
   var actionFont=FONT.action||FONT.pl;
   function labelWidth(label){return typeof ssMeasureText==='function'?ssMeasureText(gr,label,actionFont,h):gr.CalcTextWidth(label,actionFont)||0;}
   var textW=Math.ceil(Math.max(64*s,labelWidth('顺序播放'),labelWidth('智能随机')))+4;
-  var nativeText=pl<0?'按顺序播放全部':'按顺序播放本歌单',smartText='智能随机播放';
+  var nativeText='按顺序播放全部',smartText='智能随机播放';
   var expanded=Math.ceil(Math.max(labelWidth(nativeText),labelWidth(smartText)))+4;
   if(available>=2*(2*pad+icon+gap+expanded)+gap)textW=Math.max(textW,expanded);
   else{nativeText='顺序播放';smartText='智能随机';}

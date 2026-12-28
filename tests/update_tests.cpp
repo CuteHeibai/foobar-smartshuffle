@@ -109,6 +109,46 @@ void check_stale_jobs(){
     fs::remove(linkedJob);
 }
 
+void check_download_recovery(json artifact){
+    namespace fs=std::filesystem;
+    using namespace native_ss;
+    using namespace std::chrono_literals;
+    const auto updates=fs::temp_directory_path()/(L"ss-update-retry-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    if(!fs::create_directory(updates))throw std::runtime_error("Cannot create update retry fixture");
+    struct Fixture{fs::path path;~Fixture(){std::error_code ec;fs::remove_all(path,ec);}} removeFixture{updates};
+    const auto old=updates/L"100-101", job=updates/L"102-103", other=updates/L"104-105";
+    fs::create_directory(old);fs::create_directory(job);fs::create_directory(other);
+    const auto part=old/L"package.zip.part", archive=job/L"package.zip";
+    artifact["size"]=3;artifact["sha256"]="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    auto progress=std::make_shared<UpdateProgress>();
+    std::ofstream(part)<<"abc";
+    HANDLE reader=CreateFileW(part.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    if(reader==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot hold test package open");
+    auto held=std::async(std::launch::async,[reader]{Sleep(180);CloseHandle(reader);});
+    finalize_update_file(part,old/L"package.zip",progress);
+    held.get();
+    check(fs::exists(old/L"package.zip"),"A short sharing violation during final rename recovers without a new download");
+    fs::rename(old/L"package.zip",part);
+    fs::create_directory(updates/L"outside");std::ofstream(updates/L"outside"/L"package.zip.part")<<"abc";
+    const auto junction=updates/L"300-301";create_directory_junction(junction,updates/L"outside");
+    std::ofstream(part)<<"abd";std::ofstream(other/L"package.zip.part")<<"ab";
+    check(!reuse_update_package(artifact,job,progress)&&!fs::exists(archive)&&!fs::exists(job/L"package.zip.part"),
+          "Corrupt, short, unrelated and linked prior files cannot become the new package");
+    fs::remove(junction);
+    std::ofstream(part)<<"abc";progress->cancel=true;
+    bool cancelled=false;try{reuse_update_package(artifact,job,progress);}catch(const std::runtime_error&){cancelled=true;}
+    check(cancelled&&!fs::exists(archive),"Cancelling a cache check never commits a package");
+    progress->cancel=false;
+    bool rejected=false;try{download_update_artifact(artifact,"core",job,progress);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected&&!fs::exists(archive),"Edition validation happens before any cache reuse");
+    check(reuse_update_package(artifact,job,progress)&&progress->bytes==3&&fs::is_regular_file(part)&&
+          update_file_hash(archive)==artifact["sha256"].get<std::string>()&&!fs::equivalent(part,archive),
+          "A complete partial file is copied and reverified against the current release without modifying the old job");
+    fs::remove(part);fs::remove(other/L"package.zip.part");
+    check(reuse_update_package(artifact,other,progress)&&fs::is_regular_file(other/L"package.zip"),
+          "Retry after an installer start failure can reuse a complete archive");
+}
+
 void check_check_cancellation(){
     using namespace native_ss;
     auto token=std::make_shared<CheckCancel>();
@@ -147,6 +187,7 @@ int main(int argc,char**){
   check(select_release(json::array({release("2.0.0"),release("1.9.9")}),"1.0.5","core")["version"]=="2.0.0","Unordered responses still select the highest complete release");
   check_release_edges();
   check_stale_jobs();
+  check_download_recovery(verified);
   check_check_cancellation();
   validate_update_artifact(verified,"full");
   for(auto key:{"sha256","url","size","asset"}){auto bad=verified;if(std::string(key)=="size")bad[key]=0;else bad[key]="invalid";bool rejected=false;try{validate_update_artifact(bad,"full");}catch(...){rejected=true;}check(rejected,"Unverified or mismatched update metadata is rejected before writing files");}

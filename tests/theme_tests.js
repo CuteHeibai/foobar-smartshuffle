@@ -66,6 +66,27 @@ test('draft drag immediately disables previous token; arrows use .05 and debounc
   h.c.ssSetDraft(5, -3); assert.equal(h.c.ssDraft.x, 1); assert.equal(h.c.ssDraft.y, -1);
   assert.equal(h.writes.length, 1); h.tick(); assert.equal(h.writes.at(-1).op, 'preview'); assert.equal(h.writes.at(-1).x, 1);
 });
+test('preference always includes the queue and rejects stale source-only previews', () => {
+  const h=harness(), c=h.c;
+  const echo=(include,x=0)=>({queue_preference:true,queue:[{id:'one'}],
+    preview:{token:include?'both':'source',include_queue:include,point:{x,y:0}}});
+  c.ssOpen();
+  assert.equal(h.writes.at(-1).include_queue,true);
+  h.ack(echo(true));assert.ok(c.ssReady());
+  c.ssSetDraft(.4,0);h.tick();assert.equal(h.writes.at(-1).include_queue,true);
+  h.ack(echo(false,.4));assert.equal(c.ssApply(),false);
+  h.ack(echo(true,.4));assert.ok(c.ssReady());
+  assert.equal(c.ssTogglePreviewQueue,undefined);
+});
+test('an external open with a source-only preview requests a queue preview before applying', () => {
+  const h=harness(), c=h.c;
+  h.ack({ui_open:1,queue_preference:true,queue:[{id:'one'}],
+    preview:{token:'old',include_queue:false,point:{x:.25,y:.3}}});
+  assert.equal(c.ssReady(),false);
+  assert.equal(h.writes.at(-1).op,'preview');
+  assert.equal(h.writes.at(-1).include_queue,true);
+  assert.equal(h.writes.at(-1).x,.25);
+});
 test('stale preview keeps dialog open and requires fresh apply', () => {
   const h = harness(); h.c.ssOpen(); h.ack({ preview: { token: 'a', point: { x: 0, y: 0 } } }); h.c.ssApply();
   h.ack({ response: { ok: false, code: 'stale_preview', message: 'updated' }, preview: { token: 'b', point: { x: 0, y: 0 } } });
@@ -187,7 +208,7 @@ test('modal geometry fits 900 by 600 at 125 and 150 percent with eight visible r
 test('startup sends one theme readiness handshake with native panel window', () => {
   const h = harness(); h.c.window.ID = 12345; h.c.ssStart(); h.c.ssStart();
   assert.equal(h.writes.length,1); assert.equal(h.writes[0].op,'state');
-  assert.equal(h.writes[0].theme_version,'1.0.32'); assert.equal(h.writes[0].theme_window,12345);
+  assert.equal(h.writes[0].theme_version,'1.0.33'); assert.equal(h.writes[0].theme_window,12345);
 });
 test('missing named child never opens a native window',()=>{
  const {c,writes}=harness();c.window.ID=9876;c.rightTab='lyrics';

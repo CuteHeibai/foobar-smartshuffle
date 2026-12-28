@@ -153,7 +153,7 @@ def _install(payload, target, with_eslyric=True, edition="full", restore_mode=No
     def snapshot_ignore(directory, names):
         excluded = {name for name in names if name in ('running', 'nobadshutdown', 'scan-sample.wav')}
         if Path(directory) == profile / 'smartshuffle':
-            excluded.update(('updates', 'runtime'))
+            excluded.update(('updates', 'runtime', 'webview2-cache'))
         return excluded
     shutil.copytree(profile, backup / "profile-snapshot", ignore=snapshot_ignore)
     copy(Path(__file__), backup / "install.py")

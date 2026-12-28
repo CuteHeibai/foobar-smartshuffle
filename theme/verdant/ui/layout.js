@@ -35,12 +35,25 @@ function ssDesktopWindowMinimum(initial){
 function ssWindowMinimum(){
   return ssCompactWindowRequested()?{width:260,height:72}:ssDesktopWindowMinimum();
 }
+var ssWebMiniSizing=false,ssWebMiniTimer=0;
 function ssApplyWindowMinimum(){
   var size=ssWindowMinimum();
   try{
     if(window.MinWidth!==size.width)window.MinWidth=size.width;
     if(window.MinHeight!==size.height)window.MinHeight=size.height;
   }catch(e){}
+  var mini=!!(typeof ssWebVisible==='function'&&ssWebVisible()&&ssCompactWindowRequested());
+  if(mini===ssWebMiniSizing)return;
+  ssWebMiniSizing=mini;
+  if(ssWebMiniTimer){window.ClearTimeout(ssWebMiniTimer);ssWebMiniTimer=0;}
+  if(!mini)return;
+  ssWebMiniTimer=window.SetTimeout(function(){
+    ssWebMiniTimer=0;
+    if(!ssCompactWindowRequested()||!UIWizard||UIWizard.WindowState!==0)return;
+    var scale=(Number(window.DPI)||96)/96;
+    if(window.Height>=ssDesktopWindowMinimum().height)
+      UIWizard.SetWindowSize(Math.round(380*scale),Math.round(104*scale));
+  },50);
 }
 function ssClampWindowSize(w,h){
   var minimum=ssWindowMinimum();

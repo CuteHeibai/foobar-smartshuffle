@@ -673,12 +673,9 @@ struct BasicAnalyticsAccumulator {
         return d;
     }
 
-    inline void add_event_for_day_hashed(int d, int64_t started, double raw_elapsed, const std::string* artist_ptr, uint64_t artist_hash) {
-        if (!valid || d < min_valid_day || d >= 90 || out.heatmap_90d[d].date.empty()) return;
-        if (!std::isfinite(raw_elapsed) || raw_elapsed <= 0.0) return;
-
+    inline int local_hour_for_day(int d, int64_t started) const {
         int hour = 0;
-        if (day_bounds[d + 1] - day_bounds[d] == 86400) {
+        if (d >= 0 && d < 90 && day_bounds[d + 1] - day_bounds[d] == 86400) {
             hour = static_cast<int>((started - day_bounds[d]) / 3600);
         } else {
             const std::time_t st = static_cast<std::time_t>(started);
@@ -687,7 +684,13 @@ struct BasicAnalyticsAccumulator {
         }
         if (hour < 0) hour = 0;
         if (hour > 23) hour = 23;
+        return hour;
+    }
 
+    inline void add_event_for_day_hashed(int d, int64_t started, double raw_elapsed, const std::string* artist_ptr, uint64_t artist_hash) {
+        if (!valid || d < min_valid_day || d >= 90 || out.heatmap_90d[d].date.empty()) return;
+        if (!std::isfinite(raw_elapsed) || raw_elapsed <= 0.0) return;
+        const int hour = local_hour_for_day(d, started);
         add_capped_seconds(out.heatmap_90d[d].seconds, raw_elapsed);
         ++out.heatmap_90d[d].tracks;
         add_capped_seconds(out.hourly_24[hour], raw_elapsed);

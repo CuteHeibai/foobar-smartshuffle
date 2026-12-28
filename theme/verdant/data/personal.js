@@ -110,6 +110,24 @@ function ssPersonalFetchFlags(){
   var ids=ssPersonalWantedIDs.filter(ssPersonalFlagStale);if(!ids.length)return;
   var id=ssSend('personal_flags',{tracks:ids});ssPersonalFlagFlight=id;ssPersonalRequests[id]={flags:true,revision:ssPersonalRevision,tracks:ids};
 }
+function ssPersonalReadFailed(r){
+  var request=ssPersonalRequests[r.id];
+  if(!request)return;
+  delete ssPersonalRequests[r.id];
+  if(request.flags){
+    if(ssPersonalFlagFlight!==r.id)return;
+    ssPersonalFlagFlight='';
+    // Unknown membership is not a negative answer. Keep the cache and query
+    // only the rows still visible after the cooldown, never on each repaint.
+    if(!ssPersonalFlagTimer&&ssPersonalEnabled())ssPersonalFlagTimer=window.SetTimeout(ssPersonalFetchFlags,5000);
+  }else if(ssPersonal.request===r.id){
+    ssPersonal.request='';ssPersonal.loading=false;
+    if(view===request.kind&&ssPersonal.kind===request.kind&&ssPersonal.offset===request.offset){
+      ssPersonal.error='读取超时，请点击重试';
+      if(typeof repaintMain==='function')repaintMain();
+    }
+  }
+}
 function ssPersonalPrefetchIndex(row){return (row.personal||row.smart)?row.idx:row.songs?row.ti:row.displayIndex;}
 function ssPersonalPrefetchRows(rows){
   if(!rows.length)return null;
@@ -174,14 +192,16 @@ function ssAcceptPersonal(done,s){
     }
   }
   var request=done&&ssPersonalRequests[done.id],reload=false;
+  if(request&&request.flags&&(response.ok===false||!Array.isArray(response.personal_flags))){
+    ssPersonalReadFailed(done);request=null;
+  }
   if(request){
     delete ssPersonalRequests[done.id];
     if(request.flags){
       if(ssPersonalFlagFlight===done.id)ssPersonalFlagFlight='';
       if(request.revision===ssPersonalRevision&&!restarted){
-        // A failed query is retried on the next revision, not every paint/mouse move.
         var returned=Object.create(null);
-        if(response.ok!==false)for(var f=0;f<(response.personal_flags||[]).length;f++){
+        for(var f=0;f<response.personal_flags.length;f++){
           var flag=response.personal_flags[f];if(flag&&flag.id)returned[flag.id]={favorite:!!flag.favorite,later:!!flag.later};
         }
         for(f=0;f<request.tracks.length;f++){

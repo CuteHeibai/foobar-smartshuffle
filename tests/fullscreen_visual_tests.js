@@ -81,6 +81,34 @@ test('immersive artwork aligns with white captions and leaves native lyrics unto
   assert.deepEqual(labels.map(l=>l.t),['Title','Artist']);
   assert.ok(labels.every(l=>l.x===x&&l.y>y+size&&l.w<=size&&l.col===8));
 });
+test('large stage shading builds on a small surface and keeps one full-size copy for partial paints',()=>{
+ const c=setup(),images=[],shades=[],calls=[];
+ Object.assign(c,{W:2560,H:1440,ssAlpha:v=>v,getArt:()=>({Resize:()=>({Dispose(){}})}),
+  gdi:{CreateImage(Width,Height){
+   const image={Width,Height,GetGraphics:()=>({SetSmoothingMode(){},SetInterpolationMode(){},
+    DrawImage(...args){calls.push(args);},FillGradRect(x,y,w,h){shades.push(w*h);}}),
+    ReleaseGraphics(){},Dispose(){this.disposed=true;}};
+   images.push(image);return image;
+  }}});
+ const bg=c.ssEnsureFsBlur(c.NP);
+ assert.ok(shades.length===2&&shades.every(area=>area<=640*640));
+ assert.equal(bg.Width,c.W);assert.equal(bg.Height,c.H);
+ assert.ok(calls.at(-1)[5]>0&&calls.at(-1)[6]>0,'keep sampling inside the temporary image');
+ const [,x,y,w,h]=calls.at(-1);
+ assert.ok(x<0&&y<0&&x+w>c.W&&y+h>c.H,'overscan the last sample at the right and bottom edges');
+ assert.equal(images.filter(i=>i.disposed).length,images.length-1);
+ assert.equal(c.ssEnsureFsBlur(c.NP),bg);
+});
+test('short bilingual lyrics skip line breaking, long and close-fitting lines still use the host',()=>{
+ const c=setup(),wrapped=[],font={Size:34},small={Size:22};
+ c.ssMeasureText=(g,text,f)=>text.length*f.Size;
+ const gr={CalcTextHeight:(s,f)=>f.Size,EstimateLineWrap:(text,f)=>{wrapped.push(text);return [text,123];}};
+ c.lyrics={synced:true,lines:[{t:1,text:'Word'},{t:1,text:'七个字的翻译行'},{t:2,text:'12345'},{t:3,text:'A longer line of words'}]};
+ const layout=c.lyLayout(gr,180,font,small);
+ assert.deepEqual(wrapped,['12345','A longer line of words']);
+ assert.equal(layout.subs[1][0],c.lyrics.lines[1].text);
+ assert.equal(c.lyLayout(gr,180,font,small),layout);
+});
 test('cached cover shading spans both themes and releases bitmaps on stop or exit',()=>{
   const c=setup(),images=[],gradients=[];
   Object.assign(c,{COL:{fsVeil:91},ssAlpha:(color,a)=>[color,a],coverVisualKey:art=>art.id,
@@ -92,8 +120,9 @@ test('cached cover shading spans both themes and releases bitmaps on stop or exi
     }}});
   c.SS_APPEARANCE='light';c.ssEnsureFsBlur({id:'A'});
   c.SS_APPEARANCE='dark';c.ssEnsureFsBlur({id:'A'});
-  assert.equal(images.length,1);assert.equal(gradients.length,2);
+  assert.equal(images.filter(i=>!i.disposed).length,1);assert.equal(gradients.length,2);
+  const first=c.ssFsBlurImg;
   assert.ok(gradients.every(a=>a[5][0]===91&&a[5][1]<a[6][1]));
-  c.ssEnsureFsBlur({id:'B'});assert.equal(images[0].disposed,true);
-  c.ssFsStopIdle();assert.equal(images[1].disposed,true);
+  c.ssEnsureFsBlur({id:'B'});assert.equal(first.disposed,true);
+  c.ssFsStopIdle();assert.ok(images.every(i=>i.disposed));
 });

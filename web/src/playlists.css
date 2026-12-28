@@ -1,0 +1,52 @@
+.fastLists{display:flex;align-items:center;justify-content:flex-start;gap:5px;flex-wrap:wrap;margin:10px 6px 3px}
+.fastLists button{font-size:clamp(12px,1.04vw,14px);height:34px;gap:5px;white-space:nowrap;padding:0 clamp(5px,.72vw,12px);border-radius:var(--md);color:var(--text2)}
+.fastLists .newList,.fastLists .moreLists[aria-expanded=true],.listDialog .blue{color:var(--accentText);background:color-mix(in srgb,var(--accentText) 9%,transparent)}
+.fastLists svg,.listDialog fieldset svg{width:16px;height:16px;flex:none}
+.heading .fastLists{margin:0 0 0 auto;flex:none}
+.heading:has(.selected) .fastLists{display:none}
+.menuCue{color:var(--textMuted);font-size:var(--fineSize);line-height:1.5;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1;min-width:0}
+.fastLists button.moreLists svg{display:block;width:14px;height:14px;transition:transform var(--fade) var(--easeOut)}
+.fastLists .moreLists[aria-expanded=true] svg{transform:rotate(180deg)}
+.queueEntryMenu.listPopup{width:min(258px,100vw - 16px)}
+.listPopup button span{min-width:0}
+.listPopup small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queueEntryMenu svg{flex:none}
+.queueEntryMenu .removeSong,.queueEntryMenu .removeSong svg{color:var(--destructive,#d94444)}
+.controlHint{position:fixed;z-index:20;pointer-events:none;max-width:min(320px,100vw - 16px);border-radius:var(--md);background:var(--popup);color:var(--text);font-size:var(--captionSize);padding:7px 11px;box-shadow:0 4px 18px var(--scrim),0 0 0 1px var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;animation:enter .12s var(--easeOut)}
+.fastLists .moreLists{gap:4px}
+.tileBox{position:relative;min-width:0}
+.tileBox>.playlistTile{width:100%}
+.tileBox>.icon{position:absolute;right:8px;top:8px;background:#16162070;backdrop-filter:blur(15px);color:white;border-radius:50%;width:30px;height:30px}
+.tileBox>.icon:hover{background:#161620ba}
+dialog.listDialog{width:min(390px,94vw);padding:0;max-height:90dvh;overflow-y:auto}
+.listDialog>div{padding:16px}
+.listDialog header{padding:0 0 7px 8px;gap:6px}
+.listDialog h2{font-size:19px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:0 auto 0 0}
+.listDialog fieldset{border:0;padding:0;margin:0;min-width:0}
+.listDialog p{font-size:var(--controlSize);margin:4px 9px 13px;color:var(--text2);overflow-wrap:anywhere}
+.listDialog hr{border:0;border-top:1px solid var(--line)}
+.listDialog fieldset button{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:10px;height:40px;font-size:var(--controlSize);padding:0 10px;border-radius:var(--md)}
+.listDialog fieldset button:hover:enabled,.fastLists button:hover:enabled{background:var(--rowHover)}
+.listDialog button:disabled,.fastLists button:disabled{opacity:.45;cursor:default}
+.listDialog small{margin-left:auto;color:var(--textMuted);white-space:nowrap}
+.listDialog i{width:19px;height:19px;border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-style:normal;border-radius:50%;flex:none}
+.listDialog [aria-pressed=true] i,.listDialog form button,.listDialog .listPair button:last-child{background:var(--accentText);color:var(--popup)}
+.listDialog .transferOptions{display:flex;gap:5px;background:var(--rowHover);border-radius:var(--md);padding:3px;margin:6px 0}
+.listDialog fieldset .transferOptions button{justify-content:center;gap:5px;padding:0 3px;height:34px}
+.listDialog .transferOptions [aria-pressed=true]{background:var(--popup);color:var(--accentText);box-shadow:0 1px 4px var(--line)}
+.commandSearch{position:sticky;top:-8px;z-index:1;padding:6px 0 10px;background:var(--popup)}
+.commandSearch input{display:block;width:100%;color:inherit;font:inherit;padding:8px 10px;background:var(--rowHover);border-radius:var(--md)}
+.toolDetail section h3{overflow-wrap:anywhere}
+.queueMenu .slotForm{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.queueMenu .slotForm label{white-space:nowrap;font-size:var(--controlSize)}
+.listDialog .listPicker{max-height:38vh;overflow-y:auto;margin:7px 0}
+.listPicker span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.listDialog form,.listPair{display:flex;gap:8px;margin:12px 0 4px}
+.listDialog form input{background:var(--rowHover);border:1px solid var(--line);border-radius:var(--md);color:inherit;font:inherit;padding:0 10px;min-width:0;flex:1}
+.listDialog fieldset form button{width:auto;padding:0 18px}
+.listDialog fieldset .listPair button{justify-content:center;background-color:var(--rowHover)}
+.listDialog fieldset .listPair button:last-child{background-color:var(--accentText)}
+.listDialog form button:hover:enabled,.listDialog .listPair button:last-child:hover:enabled{background:var(--accentText);filter:brightness(.94)}
+.listDialog [role=alert],.listDialog .destructive{color:#df4848}
+@media(max-width:1020px){.fastLists button{padding-inline:5px}.fastLists button:not(.newList,.moreLists) svg{display:none}}
+@media(max-width:680px){.heading .fastLists button{padding-inline:3px}.heading .fastLists button:not(.moreLists) svg{display:none}}

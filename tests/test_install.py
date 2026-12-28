@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -99,9 +100,13 @@ class FullInstallRestoreTests(unittest.TestCase):
         write(self.payload / 'update-helper/update_apply.py', b'new helper')
         cached = self.profile / 'smartshuffle/updates/job/package.zip'
         write(cached, b'downloaded update')
+        web_cache = self.profile / 'smartshuffle/webview2-cache/Default/Cache/data_1'
+        write(web_cache, b'local webview cache')
         backup = install(self.payload, self.root, with_eslyric=False)
         self.assertEqual(helper.read_bytes(), b'new helper')
         self.assertFalse((backup / 'profile-snapshot/smartshuffle/updates').exists())
+        self.assertFalse((backup / 'profile-snapshot/smartshuffle/webview2-cache').exists())
+        self.assertEqual(web_cache.read_bytes(), b'local webview cache')
         self.assertEqual(cached.read_bytes(), b'downloaded update')
         restore(backup)
         self.assertEqual(helper.read_bytes(), b'old helper')
@@ -218,16 +223,58 @@ class PublicInstallerTests(unittest.TestCase):
             write(repo / name / 'fixture.txt', b'fixture')
         for name in ['AGENTS.md', 'foo_smartshuffle.vcxproj', 'fixture.vcxproj', 'README.md', '.gitignore']:
             write(repo / name, b'fixture')
+        for name in ['index.html', 'notices.txt', 'SmartShuffle-preview.html']:
+            write(repo / 'build/web' / name, name.encode())
+        for name in ['LICENSE.txt', 'NOTICE.txt']:
+            write(repo / 'licenses/WebView2' / name, b'loader notice')
+        for name in ['src/main.tsx', 'node_modules/module/index.js', 'package-lock.json',
+                     'package.json', 'tsconfig.json', 'build.mjs', 'sleeves.png']:
+            write(repo / 'web' / name, b'fixture')
         for name in ['package.ps1', 'switch-mode.ps1', 'switch_mode.py', 'profile_style.py', 'install.py', 'update_apply.py', 'update-and-restart.ps1']:
             shutil.copy2(source / 'scripts' / name, repo / 'scripts' / name)
         for name in ['build/foo_smartshuffle.dll', 'build/eslyric/foo_uie_eslyric.dll', 'build/analyzer/smartshuffle-analyzer/smartshuffle-analyzer.exe', 'vendor/verdant-foobar2000-theme-master/components/foo_ui_columns/foo_ui_columns.dll', 'vendor/verdant-foobar2000-theme-master/components/foo_ui_wizard/foo_ui_wizard.dll', 'vendor/verdant-foobar2000-theme-master/dist-config/foo_ui_columns.dll.cfg']:
             write(repo / name, b'never execute fixture')
         result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(repo / 'scripts/package.ps1')], capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        payload_web = repo / 'dist/payload/theme/verdant/web'
+        self.assertEqual({f.name for f in payload_web.iterdir()}, {'index.html', 'notices.txt'})
+        self.assertFalse((repo / 'dist/foobar-smartshuffle-local/web/node_modules').exists())
+        with zipfile.ZipFile(repo / 'dist/foo_smartshuffle.fb2k-component') as core:
+            self.assertIn('WebView2/LICENSE.txt', core.namelist())
+            self.assertFalse(any(n.endswith('.html') for n in core.namelist()))
+        self.assertTrue((repo / 'dist/foobar-smartshuffle-local/licenses/WebView2/NOTICE.txt').is_file())
         for name in ['switch-mode.ps1', 'switch_mode.py', 'profile_style.py']:
             self.assertTrue((repo / 'dist/payload/control' / name).is_file())
             self.assertEqual((repo / 'dist/payload/control' / name).read_bytes(), (source / 'scripts' / name).read_bytes())
             self.assertTrue((repo / 'dist/foobar-smartshuffle-local/payload/control' / name).is_file())
+
+    def test_public_package_limits_web_files_to_full_and_keeps_loader_license(self):
+        import package_public as package
+        repo = self.base / 'package-source'
+        out = repo / 'dist/public-release'
+        for name in ['build/foo_smartshuffle.dll', 'build/analyzer/smartshuffle-analyzer/smartshuffle-analyzer.exe',
+                     'vendor/verdant-foobar2000-theme-master/components/foo_ui_wizard/LICENSE.txt',
+                     'build/web/index.html', 'build/web/notices.txt', 'build/web/SmartShuffle-preview.html',
+                     'theme/verdant/main.js', 'theme/columns-ui-layout.cfg', 'assets/fonts/LICENSE.txt',
+                     'licenses/WebView2/LICENSE.txt', 'docs/verification.md', 'LICENSE', 'README.md',
+                     'AGENTS.md', 'THIRD-PARTY-NOTICES.md', 'python/LICENSE.txt']:
+            write(repo / name, b'fixture')
+        for script in ['install.ps1', 'install.py', 'switch_mode.py', 'profile_style.py', 'install-public.ps1',
+                       'switch-mode.ps1', 'update_apply.py', 'update-and-restart.ps1']:
+            write(repo / 'scripts' / script, b'fixture')
+        with patch.object(package,'ROOT',repo), patch.object(package,'OUTPUT',out), \
+                patch.object(package.metadata,'distributions',return_value=[]), \
+                patch.object(sys,'base_prefix',str(repo/'python')), patch('builtins.print'):
+            package.main()
+        archives = list(out.glob('*.zip')) + list(out.glob('*.fb2k-component'))
+        self.assertEqual([p.name for p in archives], [f'foobar-smartshuffle-full-{package.VERSION}.zip'])
+        self.assertEqual(json.loads((out / archives[0].stem / 'edition.json').read_text())['edition'], 'full')
+        for archive in archives:
+            with zipfile.ZipFile(archive) as bundle:
+                names = bundle.namelist()
+                self.assertTrue(any(n.endswith('licenses/WebView2/LICENSE.txt') for n in names))
+                self.assertEqual(any(n.endswith('web/index.html') for n in names), '-full-' in archive.name)
+                self.assertFalse(any('preview.html' in n or 'node_modules' in n for n in names))
 
 
 if __name__ == "__main__":

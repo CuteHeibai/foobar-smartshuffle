@@ -19,6 +19,7 @@ function ssLoadArtists(){
   try{ssArtists=JSON.parse(utils.ReadTextFile(SS_ROOT+'artists.json',65001).replace(/^\uFEFF/,''));}catch(e){ssArtists={};}
   ssArtistImages={};artCardCache={};artCardN=0;
   artistList=null;artistTracksMap=null;artistCandCache={};
+  if(typeof ssAlbumCatalog!=='undefined'){ssAlbumCatalog=null;ssOpenCatalog=null;}
   if(typeof searchQ2!=='undefined'&&searchQ2){
     var hits=new Set(searchTrks.map(function(t){return t.artist;}));
     searchArts=getArtistList().filter(function(a){return hits.has(a.name)||a.name.toLowerCase().indexOf(searchQ2)>=0;}).slice(0,24);
@@ -47,12 +48,19 @@ function ssDrawArtistAvatar(gr,x,y,size,name){
   }
 }
 var ssArtistAutoRequest='',ssArtistAutoQueue=new Map(),ssArtistAutoSeen=new Map(),ssArtistIDFormat=null,ssAlbumArtistIDFormat=null;
-function ssQueueArtistAuto(name,album,handle,refresh){
+var ssArtistAutoActive=null;
+function ssMediaFileExists(path){
+  if(!path)return false;
+  try{return typeof utils.IsFile!=='function'||utils.IsFile(path);}
+  catch(e){return false;}
+}
+function ssQueueArtistAuto(name,album,handle,refresh,report,requireCredit){
   if(!name||name==='?'||name==='未知歌手'||!name.trim())return;
   var record=ssArtistRecord(name);
-  if(!refresh&&record&&record.portrait)return;
+  if(!refresh&&record&&ssMediaFileExists(record.portrait))return;
   var seen=ssArtistAutoSeen.get(name),job=ssArtistAutoQueue.get(name);
-  if(!job)job={albums:seen?seen.albums.slice():[],mbids:seen?seen.mbids.slice():[],refresh:false,readyAt:Date.now()+450};
+  if(!job)job={albums:seen?seen.albums.slice():[],mbids:seen?seen.mbids.slice():[],refresh:false,readyAt:Date.now()+450,requireCredit:!!requireCredit};
+  if(!requireCredit)job.requireCredit=false;
   var albumsBefore=job.albums.length,idsBefore=job.mbids.length;
   if(album&&album!=='未知专辑'&&job.albums.length<3&&job.albums.indexOf(album)<0)job.albums.push(album);
   if(handle){
@@ -64,24 +72,38 @@ function ssQueueArtistAuto(name,album,handle,refresh){
   }
   if(seen&&!refresh&&albumsBefore===job.albums.length&&idsBefore===job.mbids.length)return;
   if(refresh){job.refresh=true;job.readyAt=0;}
-  ssArtistAutoQueue.set(name,job);
-  ssStartMediaTimer();
+  if(report){
+    job.report=report;
+    ssArtistAutoQueue.delete(name);
+    ssArtistAutoQueue=new Map([[name,job]].concat(Array.from(ssArtistAutoQueue)));
+  }else ssArtistAutoQueue.set(name,job);
+  ssStartMediaTimer();return true;
 }
 function ssPumpArtistAuto(){
   for(var pair of ssArtistAutoQueue){
     var name=pair[0],job=pair[1],record=ssArtistRecord(name);
     if(job.readyAt>Date.now())continue;
     ssArtistAutoQueue.delete(name);
-    if(!job.refresh&&record&&record.portrait)continue;
-    ssArtistAutoSeen.set(name,job);
-    ssArtistAutoRequest=ssSend('metadata',{task:'artist_auto',name:name,albums:job.albums,mbids:job.mbids});
+    if(!job.refresh&&record&&ssMediaFileExists(record.portrait))continue;
+    ssArtistAutoSeen.set(name,{albums:job.albums,mbids:job.mbids});
+    ssArtistAutoActive={name:name,job:job};
+    var args={task:'artist_auto',name:name,albums:job.albums,mbids:job.mbids};
+    if(job.requireCredit)args.require_credit=true;
+    var request=ssSend('metadata',args,function(reply){
+      if(reply&&reply.ok===false&&request===ssArtistAutoRequest)ssAcceptDiscovery({metadata:{artist_auto:{id:request,ok:false,error:reply.error}}});
+    });
+    ssArtistAutoRequest=request;
     return true;
   }
   return false;
 }
 function ssArtistLookup(name,x,y){
   ssArtistRaw=name;ssArtistAction='artist_lookup';
-  ssArtistRequest=ssSend('metadata',{task:'artist_lookup',name:name});
+  var request=ssSend('metadata',{task:'artist_lookup',name:name},function(reply){
+    if(reply&&reply.ok===false&&request===ssArtistRequest)
+      ssAcceptDiscovery({metadata:{artist_lookup:{id:request,ok:false,error:reply.error}}});
+  });
+  ssArtistRequest=request;
   ssShowPopup([{label:'正在联网核验歌手身份…',disabled:true}],x,y);
   ssPopup.discovery=ssArtistRequest;
 }
@@ -131,10 +153,15 @@ function ssScheduleSearch(query){
 }
 function ssAcceptDiscovery(state){
   var tasks=state.metadata||{},search=tasks.search,automatic=tasks.artist_auto;
-  if(automatic&&automatic.id===ssArtistAutoRequest&&!automatic.pending){
-    ssArtistAutoRequest='';
-    if(automatic.ok&&automatic.result.artist)ssLoadArtists();
-    else if(!automatic.ok)console.log('Smart Shuffle artist lookup: '+(automatic.error||'failed'));
+  if(automatic&&ssArtistAutoRequest&&automatic.id===ssArtistAutoRequest&&!automatic.pending){
+    var active=ssArtistAutoActive,record=automatic.ok&&automatic.result&&automatic.result.artist;
+    ssArtistAutoRequest='';ssArtistAutoActive=null;
+    if(record){ssLoadArtists();repaintMain();}
+    if(active){
+      if(!automatic.ok)ssArtistAutoSeen.delete(active.name);
+      var status=!automatic.ok?'error':!record?'review':record.portrait?'ready':record.portrait_error?'error':'noImage';
+      ssMediaDone(active.job.report,'artist',status);
+    }
   }
   if(search&&ssSearchRequest&&search.id===ssSearchRequest&&!search.pending){
     ssEndSearch();
@@ -155,13 +182,19 @@ function ssAcceptDiscovery(state){
     var request=ssArtistRequest;ssArtistRequest='';
     if(!ssPopup||ssPopup.discovery!==request)return;
     var x=ssPopup.x,y=ssPopup.y,raw=ssArtistRaw;
-    if(!artist.ok){ssShowPopup([{label:'核验失败，可稍后重试',disabled:true},{label:artist.error||'网络不可用',disabled:true},{label:'重试',run:function(){ssArtistLookup(raw,x,y);}}],x,y);return;}
+    if(!artist.ok){
+      var reason=/503|429/.test(artist.error)?'资料服务繁忙，请稍后重试':/timed? ?out|超时/i.test(artist.error)?'查询超时，请稍后重试':'歌手核验失败，请检查网络或稍后重试';
+      ssShowPopup([{label:reason,disabled:true},{label:'重试',run:function(){ssArtistLookup(raw,x,y);}}],x,y);return;
+    }
     if(ssArtistAction==='artist_lookup'){
       var items=(artist.result.candidates||[]).map(function(c){return {label:c.name+' · '+(c.country||c.type||'')+(c.description?' · '+c.description:''),run:function(){
         ssArtistAction='artist_confirm';ssArtistRequest=ssSend('metadata',{task:'artist_confirm',name:raw,mbid:c.mbid});
         ssShowPopup([{label:'正在保存歌手资料及独立头像…',disabled:true}],x,y);ssPopup.discovery=ssArtistRequest;
       }};});
       ssShowPopup([{label:'请选择正确的歌手身份',disabled:true}].concat(items.length?items:[{label:'没有找到可核验资料',disabled:true}]),x,y);
-    }else{ssLoadArtists();ssClosePopup();}
+    }else{
+      ssLoadArtists();ssClosePopup();repaintMain();
+      if(typeof ssShowToast==='function')ssShowToast(artist.result.artist&&artist.result.artist.portrait?'歌手资料和头像已更新':'歌手已核验，暂无头像');
+    }
   }
 }

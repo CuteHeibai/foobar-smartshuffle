@@ -198,15 +198,17 @@ function drawPreference(gr,staticOnly){
   var sigHint=ssPreferenceSignalHint();
   var subHint=strat==='free'?(ssPreferenceLabel()+'  ·  冷却 '+cd+' 首平滑回归  ·  '+sigHint):(ssPreferenceLabel()+'  ·  整轮全覆盖  ·  '+sigHint);
   if(m.withPreview)subHint=ssQueueSourceSummary().label+'  ·  预览 '+subHint;
+  var qCount=ssState&&ssState.queue_preference&&ssState.queue?ssState.queue.length:0;
   tL(gr,m.compact&&!m.withPreview?noticeForCompact():subHint,FONT.meta,COL.text2,x+Math.round(24*s),y+Math.round(56*s),w-Math.round(48*s),Math.round(26*s));
   var px=x+Math.round(24*s),pw=m.left-Math.round(12*s), available=Math.max(0,m.areaH-Math.round(34*s)), tracks=(ssState&&ssState.preview&&ssState.preview.tracks)||[];
   var minRowH=Math.ceil(24*UISCALE*s),capacity=Math.min(8,Math.floor(available/minRowH));
   var rowH=Math.floor(available/Math.max(1,capacity));
   var count=m.withPreview?Math.min(tracks.length,capacity):0,hasSource=!!(ssState&&ssState.source);
   var pending=!!(ssState&&ssState.preview_pending);
-  var notice=tracks&&tracks.length?'预览首曲 · '+(tracks[0].title||'未命名'):pending?'正在生成预览…':hasSource?'暂无可预览的歌曲':'播放歌单后即可生成预览';
+  var scopeTitle=qCount?'待播顺序预览':'播放顺序预览';
+  var notice=tracks&&tracks.length?(qCount?'待播首曲 · ':'预览首曲 · ')+(tracks[0].title||'未命名'):pending?'正在生成预览…':hasSource?'暂无可预览的歌曲':'播放歌单后即可生成预览';
   if(m.withPreview){
-    tL(gr,count?'播放顺序预览 · 前 '+count+' 首':'播放顺序预览',FONT.sect,COL.text,px,m.top,pw,Math.round(28*s));
+    tL(gr,scopeTitle+(count?' · 前 '+count+' 首':''),FONT.sect,COL.text,px,m.top,pw,Math.round(28*s));
     if(count){
       ssFillContinuousRect(gr,px,m.top+Math.round(34*s),pw,count*rowH,rMd,rMd,COL.elev);
       strokeRound(gr,px,m.top+Math.round(34*s),pw,count*rowH,rMd,1,COL.line);
@@ -242,7 +244,10 @@ function drawPreference(gr,staticOnly){
   ssButton(gr,m.rightX,fy,btnW,bh,'均衡','balanced',!ssApplyId,false);
   ssButton(gr,m.rightX+btnW+gap,fy,btnW,bh,'常听优先','familiar',!ssApplyId,false);
   ssButton(gr,m.rightX+(btnW+gap)*2,fy,btnW,bh,'少听探索','explore',!ssApplyId,false);
-  var ready=ssReady(), waiting=ssApplyId?'正在应用…':ready?'应用后才改变后续顺序':ssDragging?'松开后更新预览':count||ssState&&ssState.preview_pending?'正在更新预览…':'请先播放有歌曲的歌单';
+  var ready=ssReady(),waiting=qCount?'应用后重排 '+qCount+' 项待播':'应用后才改变后续顺序';
+  if(ssApplyId)waiting='正在应用…';
+  else if(ssDragging)waiting='松开后更新预览';
+  else if(!ready)waiting=tracks.length||pending||hasSource||qCount?'正在更新预览…':'请先播放有歌曲的歌单';
   var error=ssError||ssMessage||(ssState&&ssState.error)||'';
   var cancelW=Math.round(108*s),applyW=Math.round(118*s),actH=Math.round(38*s);
   tL(gr,error||waiting,FONT.plSub,error?COL.error:COL.text2,x+Math.round(24*s),fy+Math.round(44*s),Math.max(40,w-cancelW-applyW-Math.round(72*s)),Math.round(28*s));
@@ -292,7 +297,7 @@ function ssQueueSongCounts(priority,following){
   for(var id of followingIds)if(!manualIds.has(id))total++;
   var automatic=followingIds.size;
   if(trunc&&exactAuto>automatic){total+=(exactAuto-automatic);automatic=exactAuto;}
-  ssQueueCountCache={priority:priority,following:following,exactAuto:exactAuto,manual:manualIds.size,automatic:automatic,total:total};
+  ssQueueCountCache={priority:priority,following:following,exactAuto:exactAuto,manual:priority.length,repeated:priority.length!==manualIds.size,automatic:automatic,total:total};
   return ssQueueCountCache;
 }
 var HB_QUEUE_HDR=[];
@@ -432,7 +437,7 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
         gr.FillSolidRect(x,sectionY,width,1,COL.line);
         var secAction=section.scope==='priority'?{act:'clear-priority',text:'清空',label:'清空手动待播队列'}:
           (section.scope==='remaining'&&pbShuffle&&source!=='__smartshuffle_radio__'?{act:'reshuffle',text:'换一批',label:'重排待播队列'}:null);
-        var countText=section.songs+' 首';
+        var countText=section.songs+(section.scope==='priority'&&counts.repeated?' 项':' 首');
         var countW=typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,countText,FONT.qArtist))+Math.round(8*s):Math.round(44*s);
         var actBtnW=secAction?(typeof ssMeasureText==='function'?Math.ceil(ssMeasureText(gr,secAction.text,FONT.plSub))+Math.round(14*s):Math.round(48*s)):0;
         var rightReserve=countW+(actBtnW?actBtnW+Math.round(6*s):0);
@@ -466,9 +471,11 @@ function ssDrawNativeQueue(gr,r,x,qy,bottom){
           var rmW=Math.max(26,Math.round(28*s));
           hb.remove={x0:hb.more.x0-rmW-2,y0:actionY,x1:hb.more.x0-2,y1:actionY+act};
         }
+        hb.titleWidth=(hb.remove||hb.more).x0-x-Math.round(6*ssDensity);
+        hb.titleFont=FONT.rowTitle;
         HB_Q.push(hb);
         ssDrawCachedRow(gr,'queue:'+section.scope+':'+i+':'+tr.id+':'+meta.t+':'+meta.a+(repeat?':repeat':next?':next':''),r.x,rowY,r.w,rh,function(gr){
-          ssDrawQueueTrackLabels(gr,meta.t,meta.a,x,rowY,(hb.remove||hb.more).x0-x-Math.round(6*ssDensity),rh,metrics,repeat?'循环重播':next);
+          ssDrawQueueTrackLabels(gr,meta.t,meta.a,x,rowY,hb.titleWidth,rh,metrics,repeat?'循环重播':next);
           ssDrawQueueAction(gr,hb.more);
         });
       }

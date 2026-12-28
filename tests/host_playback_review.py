@@ -6,7 +6,10 @@ import time
 import uuid
 from pathlib import Path
 
-from mutagen.id3 import TALB, TIT2, TPE1
+from io import BytesIO
+
+from mutagen.id3 import APIC, TALB, TIT2, TPE1
+from PIL import Image, ImageChops
 from mutagen.wave import WAVE
 
 from host_desktop_lyrics import Host, ROOT, isolated_player, make_wav, private_desktop, stage, write_json
@@ -20,6 +23,11 @@ def main():
     out.mkdir(parents=True)
     print(out, flush=True)
     files = []
+    # A known non-black gradient exercises actual masked art and the blurred stage, not just a placeholder.
+    art=BytesIO()
+    pattern=Image.new("RGB",(256,256))
+    pattern.putdata([(48+x//2,68+y//3,212-(x+y)//4) for y in range(256) for x in range(256)])
+    pattern.save(art,format="PNG")
     for name in ["First movement", "Second movement", "Third movement", "AIZO", "Amore",
                  "A very long title for the playback bar 轻轻越过山谷 · 终章与返场曲目 Long title at the end of the night"]:
         p = out / (name + ".wav")
@@ -31,6 +39,8 @@ def main():
         wav.tags.add(TIT2(encoding=3, text=title))
         wav.tags.add(TPE1(encoding=3, text="Fixture ensemble"))
         wav.tags.add(TALB(encoding=3, text="Concert" if len(files)<3 else "Recordings"))
+        if len(files)>=3:
+            wav.tags.add(APIC(encoding=3,mime="image/png",type=3,desc="Cover",data=art.getvalue()))
         wav.save()
         p.with_suffix(".lrc").write_text("".join(f"[00:{i:02d}.00]Line {i} across the water\n[00:{i:02d}.00]测试歌词第 {i} 行\n" for i in range(0, 60, 3)), encoding="utf-8-sig")
         files.append("file://" + str(p))
@@ -67,6 +77,56 @@ def main():
                 log.append([action, r])
                 return r
             raise TimeoutError(action)
+
+        def motion(name):
+            if name in ("albums","stats"):
+                panel("prepareTrace", name=name)
+                time.sleep(.34)
+            if name not in ("enter","exit"):
+                panel("trace", name=name)
+                time.sleep(1.8 if name=="marquee" else .54)
+            result=panel("flushTrace")
+            frames=result["frames"]
+            print("TRACE",name,len(frames),[f["ms"] for f in frames],flush=True)
+            check(frames and result["settled"],name+" recorded host paints and settled")
+            if not frames:
+                return
+            clear=True
+            for frame in frames:
+                with Image.open(out/(frame["name"]+".png")) as image:
+                    lit=image.convert("L")
+                    clear &= lit.resize((1,lit.height)).getextrema()[0]>4
+                    if name=="marquee":
+                        clear &= lit.getextrema()[0]>3
+            check(clear,name+" no blank bands in captured frames")
+            if name in ("enter","exit"):
+                check(frames[-1]["full"]==(name=="enter") and (frames[-1]["w"]>base["w"] if name=="enter"
+                      else abs(frames[-1]["w"]-base["w"])<24),name+" actual window size and mode")
+            elif name=="marquee":
+                check(len({f["offset"] for f in frames if f["offset"] is not None})>=4,"title moves on the host clock")
+            elif name in ("stats","albums"):
+                check(any(0<f["fade"]<1 for f in frames) and not any(f["oldLayer"] for f in frames),
+                      name+" real fade without outgoing bitmap")
+                def main_pixels(frame):
+                    with Image.open(out/(frame["name"]+".png")) as image:
+                        return image.crop(result["main"]).convert("RGB")
+                end=main_pixels(frames[-1])
+                peak=max(high for f in frames for _,high in ImageChops.difference(main_pixels(f),end).getextrema())
+                check(peak<=46,f"{name} all live frames within tint range (peak {peak})")
+            elif name=="reduced":
+                check(result["stage"]=="default" and all(f["t"]==1 for f in frames),"reduced motion skips cover movement")
+            else:
+                target="lyrics" if name=="reverse" else name
+                check(any(0<f["t"]<1 for f in frames) and result["stage"]==target and frames[-1]["t"]==1,
+                      name+" observed moving cover and destination")
+                positions=[f["box"]["x"] for f in frames]
+                directions=[b>a for a,b in zip(positions,positions[1:]) if b!=a]
+                turns=sum(a!=b for a,b in zip(directions,directions[1:]))
+                check(directions and turns==int(name=="reverse") and all(f["art"] for f in frames),
+                      name+" continuous motion with expected direction changes and artwork")
+                if name=="reverse":
+                    check(0<result.get("at",0)<1 and all(result["before"][k]==result["after"][k] for k in ("x","y","size")),
+                          "reverse continues at current cover position")
 
         def snap(name):
             time.sleep(.3)
@@ -272,7 +332,6 @@ def main():
             check(frames["albums"]>=2,"album transition uses populated catalog")
             check(frames["gap"]>=0 and frames["seek"]>=65,"compact transport hit targets and rail")
             check(frames["still"],"reduced motion navigation")
-            from PIL import Image, ImageChops
             for name in ("title-1","title-2","title-3","title-merged","entry-0","entry-1","entry-2"):
                 with Image.open(out/(name+".png")) as image:
                     im=image.convert("RGB")
@@ -291,6 +350,11 @@ def main():
                 time.sleep(.55)
                 dims=panel("window",width=w)
                 check(dims["first"]==b and dims["text"]>=160 and dims["clear"],"long priority title and separate remove/menu "+str(w))
+                if w==720:
+                    time.sleep(.68)
+                    peek=panel("peek")
+                    check(peek["complete"] and peek["cleared"],"full queue title on dwell, clears at menu")
+                panel("openStats",width=w)
                 time.sleep(.45)
                 ready=panel("loadedStats",width=w)
                 check(ready["loaded"] and ready["rows"]>0,"real stats state "+str(w))
@@ -299,17 +363,37 @@ def main():
                     check(max(high for low,high in change.getextrema())<=46,"populated overview transition "+str(w))
                 check(abs(dims["w"]-w)<24 and abs(dims["h"]-height)<32 and dims["q"]>=270 and dims["seek"]>=65,
                       "actual window "+str(dims))
+                if w==1265:
+                    motion("stats")
+                for days,following in ([(30,7),(7,90),(90,None)] if w==1265 else [(30,None)]):
+                    for _ in range(25):
+                        time.sleep(.12)
+                        period=panel("statsPeriod",width=w,next=following)
+                        if period["ready"]:
+                            break
+                    check(period["ready"] and period["dates"]==period["filter"] and period["days"]==period["cells"]==days
+                          and abs(period["hours"]-period["seconds"])<.01,"overview period "+str(days)+" days at "+str(w))
+            motion("albums")
+            motion("marquee")
             h.fixture("clear_queue")
             base=panel("actual")
             time.sleep(.7)
+            motion("enter")
             full=panel("actualFull")
             check(full["full"] and full["w"]>base["w"] and full["h"]>base["h"],"isolated window enters fullscreen")
+            with Image.open(out/"stage-background.png") as bg:
+                bottom=bg.crop((0,bg.height-1,bg.width,bg.height)).convert("RGB")
+                check(bg.size==(full["w"],full["h"]) and bg.convert("RGBA").getchannel("A").getextrema()==(255,255)
+                      and bottom.convert("L").getextrema()[0]>4,"full-size opaque background including the last pixel row")
+            for name in ("default","lyrics","reverse","reduced"):
+                motion(name)
             check(panel("lyricStall")["retry"],"simulated lyric stall exposes retry")
             time.sleep(.65)
             restored=panel("lyricsBack")
             check(restored["ready"] and not restored["retry"],"fullscreen retry fetches offline document and removes hitbox")
             panel("leaveFull")
             time.sleep(.7)
+            motion("exit")
             panel("mini")
             h.bridge.wait(lambda s:s["mini_player"]["enabled"],timeout=6)
             time.sleep(.7)

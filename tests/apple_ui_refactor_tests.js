@@ -22,7 +22,7 @@ function context(){
     gdi:{Font:(Name,Size,Style)=>({Name,Size,Style:Style||0,Height:Math.ceil(Size*1.3)}),CreateImage:(Width,Height)=>({Width,Height,GetGraphics:()=>graphics(),ReleaseGraphics(){},Dispose(){},ApplyMask(){}}),LoadSVG:()=>null},
     plman:{ActivePlaylist:0,PlaylistCount:0},
     UIWizard:null,
-    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.32',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.32'}}},
+    ssState:{enabled:true,personal:{enabled:false,history_enabled:true},listening_stats:true,update:{current:'1.0.33',edition:'full',available:true,automatic:true,checking:false,phase:'',release:{version:'1.0.33'}}},
     ssSend:(op,payload)=>{sent.push({op,payload});return sent.length;},
     ssSetAppearance:mode=>{sent.push({op:'theme_appearance',payload:{mode}});},
     repaintAll(){},repaintMain(){},applyCaption(){},applyKeyMode(){},
@@ -39,6 +39,28 @@ function context(){
   load('core/corners.js');
   return {c,load,sent};
 }
+
+test('player shortcuts open all real settings tabs without updating software or changing audio',()=>{
+  const {c,load,sent}=context();
+  load('ui/chrome.js');
+  load('views/settings.js');
+  load('ui/menus.js');
+  let scans=0;
+  c.ssScanDuplicates=()=>scans++;
+  c.ssState.version=1;
+  const player=fs.readFileSync(path.join(__dirname,'../web/src/Tools.tsx'),'utf8');
+  const tabs=[...player.matchAll(/\['settings:([a-z_]+)'/g)].map(m=>m[1]);
+  assert.deepEqual(tabs.slice().sort(),Array.from(c.SS_SETTINGS_TABS,t=>t.id).sort());
+  tabs.forEach((id,i)=>{
+    const info={session:i+1,destination:'settings:'+id,active:false};
+    c.ssWebReceivePanel(info);
+    assert.equal(c.view,'settings');
+    assert.equal(c.ssSettingsTab,id);
+    c.ssWebReceivePanel(info);
+  });
+  assert.equal(scans,1);
+  assert.deepEqual(sent.map(m=>m.op),['dsp_state']);
+});
 
 test('redesigned macOS Settings page is named 设置 with category tabs and dispatches bridge v1 ops',()=>{
   const {c,load,sent}=context();
@@ -169,6 +191,30 @@ test('in-theme Track Info sheet caches metadata once and provides native propert
   assert.equal(c.ssTrackInfoClick((nativeBtn.x0+nativeBtn.x1)/2,(nativeBtn.y0+nativeBtn.y1)/2),true);
   assert.equal(nativeOpened,1);
   assert.equal(c.ssTrackInfo,null);
+});
+
+test('WebView title keeps only the three window controls and gives the former link area back to dragging',()=>{
+  for(const scale of [1,1.25,1.5,2]){
+    const {c,load}=context();
+    c.UISCALE=scale;
+    load('ui/chrome.js');
+    let caption;
+    c.UIWizard={SetCaptionAreaSize:(...args)=>caption=args};
+    c.drawTitleBar(graphics());
+    c.ssState.web_frontend={visible:true};
+    c.ssWebTitle(graphics());
+    assert.equal(c.HB_TOP_ACTIONS.length,0);
+    assert.equal(c.HB_MENU.length,0);
+    assert.deepEqual(Array.from(c.HB_CAP,b=>b.act),['close','minimize','maximize']);
+    const end=c.HB_CAP.at(-1).x1;
+    assert.equal(c.MENU_END,end);
+    assert.deepEqual(caption,[end,0,c.W-end,Math.round(32*scale)]);
+    for(const b of c.HB_CAP) assert.ok(b.y0>=0 && b.y1<=caption[3] && Math.abs(b.y0+b.y1-caption[3])<=1);
+    c.ssState.web_frontend.visible=false;
+    c.drawTitleBar(graphics());
+    assert.equal(caption[3],c.TBH);
+    assert.equal(c.HB_MENU.length,6);
+  }
 });
 
 test('streamlined title bar exposes top-right appearance toggle and settings gear without breaking menu bar',()=>{
@@ -389,6 +435,29 @@ test('Mac traffic-light symbols match circle parity across DPI scales and cold-s
   s.ssPersonalNow('favorites');
   assert.equal(sent.at(-1).op,'personal_set');
   assert.deepEqual(Array.from(sent.at(-1).tracks),['file://song.flac|0']);
+});
+
+test('startup cover safely resolves a saved occurrence while its playlist is loading or shorter',()=>{
+  const h=context(),s=h.c, target={RawPath:'file://song.flac',SubSong:2};
+  let available=0,lookup=0;
+  const handles=new Proxy({get Count(){return available;}},{get(list,key){
+    if(key==='Count')return list.Count;
+    if(!/^\d+$/.test(key)||Number(key)>=available)throw Error('Index is out of bounds');
+    return {RawPath:target.RawPath,SubSong:1};
+  }});
+  Object.assign(s,{NP:null,plman:{PlaylistCount:1},ssState:{playlists:[{guid:'saved',index:0}]},
+    ssCatalogHandle:()=>{lookup++;return target;},getItems:()=>handles,ssTrackID:t=>t.RawPath+'|'+t.SubSong});
+  h.load('views/bar.js');
+  for(const item of [5,0,-1,undefined,1.5]){
+    s.ssFooterResumeHandle=null;
+    assert.equal(s.ssFooterCoverHandle({id:'file://song.flac|2',playlist:'saved',item}),target);
+  }
+  available=1;
+  s.ssFooterResumeHandle=null;
+  assert.equal(s.ssFooterCoverHandle({id:'file://song.flac|2',playlist:'saved',item:0}),target);
+  assert.equal(lookup,6);
+  assert.equal(s.ssFooterCoverHandle({id:'file://song.flac|1',playlist:'saved',item:0}).SubSong,1);
+  assert.equal(lookup,6);
 });
 
 test('shuffle strategy toggle works in both Settings Playback tab and 2D Preference modal',()=>{

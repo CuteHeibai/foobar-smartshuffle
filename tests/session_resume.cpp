@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -62,6 +63,8 @@ struct Fixture {
     std::string source,error,shuffleStrategy,returnSource,returnSourceName;
     bool enabled=false,resumeReady=false,managedRequested=false;
     json lastTrack;
+    static constexpr size_t queueWindow=2; // small substitute for the SDK's bounded queue
+    std::deque<metadb_handle_ptr> queueTail;
     std::map<std::string,ss::Round> rounds;
     struct SeekTarget {std::string id;double seconds;Clock::time_point expires;};
     std::optional<SeekTarget> pendingSeek;
@@ -81,6 +84,8 @@ int main(int argc,char** argv){
         f.lastTrack={{"id",std::string(target)},{"playlist","regular"},{"item",2},{"seconds",12.25}};
         pm.queue_add_item(other);
         pm.queue_add_item(target);
+        f.queueTail.push_back(other);
+        f.queueTail.push_back(target);
         f.save_session();
         writejson("store.json",{{"enabled",f.enabled},{"source",source},{"rounds",f.rounds}});
         return !f.error.empty();
@@ -95,6 +100,7 @@ int main(int argc,char** argv){
        pm.index!=(source=="library"?1:2) || pm.rows.at(pm.playing).at(pm.index)!=target ||
        !f.pendingSeek || f.pendingSeek->id!=target || f.pendingSeek->seconds!=12.25 ||
        pm.queue.size()!=2 || pm.queue[0].m_handle!=other || pm.queue[1].m_handle!=target ||
+       f.queueTail.size()!=2 || f.queueTail[0]!=other || f.queueTail[1]!=target ||
        json(f.rounds)!=readjson("store.json").at("rounds"))return 4;
     std::cout<<mode<<" "<<source<<" restart passed\n";
 }

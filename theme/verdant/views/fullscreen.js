@@ -99,12 +99,27 @@ function exitFullscreen(){
   if(view==='stats')ssStatsStart();
   applyKeyMode();repaintAll();
 }
+// One rounded pixel rectangle drives painting, text clearance and interrupted moves.
+function ssFsCoverFrame(bot){
+  var split=fsView==='lyrics'&&NP&&ssFsSplitGeometry(W,H,bot);
+  if(!split&&fsView!=='default')return null;
+  var s=ssFsScale(W,H),m=split||ssFsDefaultGeometry(W,bot,s,ssFsCoverScale(W,H));
+  var from=ssFsTransFrom||m,t=ssFsTransFrom?Math.max(0,Math.min(1,ssFsTransT)):1;
+  var x=Math.round(from.x+(m.x-from.x)*t),y=Math.round(from.y+(m.y-from.y)*t);
+  var size=Math.max(1,Math.round(from.size+(m.size-from.size)*t));
+  // Wait for the caption and lyric viewport even on short stages.
+  var statusBottom=m.y-Math.round(29*s)+Math.round(22*s);
+  var below=(m.textY-y-size)/(m.textY-m.y-m.size);
+  var beside=split?(split.panel.x-x-size)/(split.panel.x-m.x-m.size):(y-statusBottom)/(m.y-statusBottom);
+  var reveal=Math.max(0,Math.min(1,(t-.58)/.41,below,beside));
+  return {x:x,y:y,size:size,target:m.size,scale:split?s*1.4:s,reveal:reveal};
+}
 function setFsView(v){
   var from=null;
   if(typeof NP!=='undefined'&&NP&&v!==fsView&&
      ((v==='lyrics'&&fsView==='default')||(v==='default'&&fsView==='lyrics'))){
     var bot=ssFsStageBottom(W,H),split=ssFsSplitGeometry(W,H,bot);
-    if(split)from=fsView==='lyrics'?split:ssFsDefaultGeometry(W,bot,ssFsScale(W,H),ssFsCoverScale(W,H));
+    if(split&&!(typeof ssInstrumentalStage==='function'&&ssInstrumentalStage()))from=ssFsCoverFrame(bot);
   }
   if(v!==fsView)ssStopFsTransition();
   if(fsView==='stats')ssStatsStop();
@@ -322,7 +337,12 @@ function ssFsDefaultGeometry(width,bot,s,coverScale){
   var textW=Math.max(1,width-Math.round(Math.max(48*s,width*.16)));
   return {x:Math.round((width-size)/2),y:y,size:size,textX:Math.round((width-textW)/2),textY:y+size+gap,textW:textW};
 }
-function drawFsDefault(gr,bot){
+function ssFsTextInk(opacity,alpha){
+  var a=alpha===undefined?255:alpha;
+  if(opacity<1)a=Math.round(a*opacity);
+  return a===255?COL.fsInk:ssAlpha(COL.fsInk,a);
+}
+function drawFsDefault(gr,bot,opacity){
   var s=ssFsScale(W,H);
   var resume=typeof ssResumeTrack==='function'?ssResumeTrack():null;
   var album=!NP&&!resume&&W>=530&&bot>=278?ssHomeAlbumSelection(getAlbumCatalog().albums)[0]:null;
@@ -331,7 +351,7 @@ function drawFsDefault(gr,bot){
     var m=ssFsDefaultGeometry(W,bot,s,ssFsCoverScale(W,H));
     var status=NP?(fb.IsPaused?'已暂停':'正在播放'):resume?('上次播放 · '+fmtTime(resume.seconds)):'推荐专辑';
     if(typeof fsView!=='undefined'&&fsView==='lyrics'&&typeof ssInstrumentalStage==='function'&&ssInstrumentalStage())status='纯音乐';
-    var ink=NP?COL.fsInk:COL.text,secondary=NP?COL.fsInk:COL.text2;
+    var ink=NP?ssFsTextInk(opacity):COL.text,secondary=NP?ink:COL.text2;
     tCE(gr,status,ssFsFont(FONT.fsSrc,s),secondary,m.textX,m.y-Math.round(29*s),m.textW,Math.round(22*s));
     var title=NP?(npTitleStr||'尚未播放'):resume?(resume.title||'尚未播放'):album.album;
     var artist=NP?npArtistStr:resume?(resume.artist||''):ssArtistName(album.artist),src=NP?npPlaylistSrc():null;
@@ -382,24 +402,24 @@ function ssFsLyricsRect(w,h,bot){
   var s=ssFsScale(w,h),x=Math.round(140*s),y=Math.max(158,Math.round(165*s));
   return w>2*x&&bot>y?{x:x,y:y,w:w-2*x,h:bot-y}:null;
 }
-function drawFsLyrics(gr,bot){
+function drawFsLyrics(gr,bot,opacity){
   if(typeof ssInstrumentalStage==='function'&&ssInstrumentalStage()){drawFsDefault(gr,bot);return;}
   var m=ssFsSplitGeometry(W,H,bot),s=ssFsScale(W,H);
   if(m&&NP){
     var personal=typeof ssPersonalEnabled==='function'&&ssPersonalEnabled();
     var textW=m.size-(personal?Math.round(52*s):0);
     if(!ssFsTransFrom)drawRounded(gr,m.x,m.y,m.size,ssRad('lg',s*1.4),NP,'np');
-    tL(gr,npTitleStr||'尚未播放',ssFsFont(FONT.fsTitle,s*1.24),COL.fsInk,m.x,m.textY,textW,Math.round(44*s));
-    tL(gr,npArtistStr,ssFsFont(FONT.fsArtist,s*1.23),ssAlpha(COL.fsInk,222),m.x,m.textY+Math.round(44*s),textW,Math.round(31*s));
-    if(personal&&!ssFsControlsHidden()){
+    tL(gr,npTitleStr||'尚未播放',ssFsFont(FONT.fsTitle,s*1.24),ssFsTextInk(opacity),m.x,m.textY,textW,Math.round(44*s));
+    tL(gr,npArtistStr,ssFsFont(FONT.fsArtist,s*1.23),ssFsTextInk(opacity,222),m.x,m.textY+Math.round(44*s),textW,Math.round(31*s));
+    if(personal&&!(opacity<1)&&!ssFsControlsHidden()){
       var liked=ssState&&ssState.personal&&ssState.personal.now_favorite;
       ssFsIcon(gr,'favorite',liked?'heartFilled':'heart',m.x+m.size-20*s,m.textY+36*s,40*s,30*s);
     }
   }else fsMiniNP(gr);
   var r=ssFsLyricsRect(W,H,bot);
-  if(r)drawFsLyricsStage(gr,r);
+  if(r)drawFsLyricsStage(gr,r,opacity);
 }
-function drawFsLyricsStage(gr,r){
+function drawFsLyricsStage(gr,r,opacity){
   // Partial lyric repaints reuse the rest of the fullscreen controls.
   if(typeof HB_FS!=='undefined')for(var b=HB_FS.length-1;b>=0;b--)
     if(HB_FS[b].act==='retry-lyrics')HB_FS.splice(b,1);
@@ -412,7 +432,7 @@ function drawFsLyricsStage(gr,r){
     var notice=typeof ssState!=='undefined'&&ssState&&ssState.lyrics_policy==='hide'?'已隐藏本曲歌词':'未找到歌词';
     if(waiting)notice='正在查找歌词…';
     else if(issue)notice=issue+(canRetry?' · 点击重新读取':' · 后台仍在查找');
-    tC(gr,notice,FONT.sect2,COL.fsInk,r.x,r.y,r.w,r.h);
+    tC(gr,notice,FONT.sect2,ssFsTextInk(opacity),r.x,r.y,r.w,r.h);
     if(canRetry){
       var half=Math.min(r.w/2,190);
       HB_FS.push({act:'retry-lyrics',x0:r.x+r.w/2-half,x1:r.x+r.w/2+half,y0:r.y+r.h/2-24,y1:r.y+r.h/2+24});
@@ -428,9 +448,9 @@ function drawFsLyricsStage(gr,r){
     var fit=Math.min(1,Math.max(.72,r.h/(9.6*lineHeight)));
     active=ssFsFont(active,fit);
     drawRollingLyrics(gr,r.x,r.y,r.w,r.y+r.h,active,COL.fsInk,wide?'l':'c',COL.fsInk,
-      ssFsFont(active,.68),ssFsFont(active,.83));
+      ssFsFont(active,.68),ssFsFont(active,.83),opacity);
   }
-  else drawStaticLyrics(gr,r.x,r.w,r.y+Math.round(15*s),r.y+r.h,font,0.4,COL.fsInk);
+  else drawStaticLyrics(gr,r.x,r.w,r.y+Math.round(15*s),r.y+r.h,font,0.4,ssFsTextInk(opacity));
 }
 function vizAlpha(c,a){ return RGBA((c>>16)&255,(c>>8)&255,c&255,a); }
 /* One colour ramp, shared by every style: the shared accent, brightening toward white as a band gets
@@ -591,27 +611,45 @@ function ssEnsureFsBlur(coverHandle){
   var key=W+'|'+H+'|'+artId;
   if(ssFsBlurImg&&ssFsBlurKey===key)return ssFsBlurImg;
   ssDropFsBlur();
-  var tiny=null, img=null;
+  // A 12-pixel source carries very little detail. Shade it at a bounded size, then
+  // expand once with a one-pixel inset. Partial paints still use exact 1:1 copies.
+  var tiny=null,img=null,shaded=null;
+  var scale=Math.min(1,640/Math.max(W,H)),bw=Math.max(4,Math.round(W*scale)),bh=Math.max(4,Math.round(H*scale));
   try{
     tiny=art.Resize(14,14,1);
-    img=gdi.CreateImage(W,H);
+    img=gdi.CreateImage(bw,bh);
     var bg=img.GetGraphics();
     try{
+      // Bicubic samples can carry fractional transparency even with the inset.
+      if(typeof bg.FillSolidRect==='function')bg.FillSolidRect(0,0,bw,bh,COL.fsBase);
       bg.SetSmoothingMode(2);
       if(typeof bg.SetInterpolationMode==='function')bg.SetInterpolationMode(7);
       // Crop 1px inward from 14x14 so bicubic never samples outside bitmap borders.
-      bg.DrawImage(tiny,0,0,W,H,1,1,12,12,0,255);
+      bg.DrawImage(tiny,0,0,bw,bh,1,1,12,12,0,255);
       // Keep colour around the cover, with deeper shade behind lyrics and transport.
       if(typeof bg.FillGradRect==='function'){
-        bg.FillGradRect(0,0,W,H,0,ssAlpha(COL.fsVeil,115),ssAlpha(COL.fsVeil,211));
-        bg.FillGradRect(0,0,W,H,90,ssAlpha(COL.fsVeil,50),ssAlpha(COL.fsVeil,122));
-      }else bg.FillSolidRect(0,0,W,H,ssAlpha(COL.fsVeil,165));
+        bg.FillGradRect(0,0,bw,bh,0,ssAlpha(COL.fsVeil,115),ssAlpha(COL.fsVeil,211));
+        bg.FillGradRect(0,0,bw,bh,90,ssAlpha(COL.fsVeil,50),ssAlpha(COL.fsVeil,122));
+      }else bg.FillSolidRect(0,0,bw,bh,ssAlpha(COL.fsVeil,165));
     }finally{img.ReleaseGraphics(bg);}
+    if(scale<1){
+      shaded=img;
+      img=gdi.CreateImage(W,H);
+      var full=img.GetGraphics();
+      try{
+        // Nearest sampling can leave the final half-texel transparent on this host.
+        // Overscan by one source pixel so the cached background is opaque edge to edge.
+        var pad=Math.ceil(Math.max(W/(bw-2),H/(bh-2)));
+        if(typeof full.SetInterpolationMode==='function')full.SetInterpolationMode(5);
+        full.DrawImage(shaded,-pad,-pad,W+2*pad,H+2*pad,1,1,bw-2,bh-2,0,255);
+      }finally{img.ReleaseGraphics(full);}
+    }
     ssFsBlurImg=img;ssFsBlurKey=key;
   }catch(e){
-    if(img&&typeof img.Dispose==='function')try{img.Dispose();}catch(e2){}
+    if(img&&img!==shaded&&typeof img.Dispose==='function')try{img.Dispose();}catch(e2){}
     ssDropFsBlur();
   }finally{
+    if(shaded&&typeof shaded.Dispose==='function')try{shaded.Dispose();}catch(e4){}
     if(tiny&&typeof tiny.Dispose==='function')try{tiny.Dispose();}catch(e3){}
   }
   return ssFsBlurImg;
@@ -630,8 +668,7 @@ function drawFsModeSwitcher(gr){
   if(NP){
     var scale=ssFsScale(W,H),cy=31*scale,pad=36*scale,named=W>=1060*scale,step=(named?122:54)*scale;
     if(ssFsIcon(gr,'fullscreen','chevronDown',pad,cy,44*scale,39*scale,false,null,named?52*scale:0)||named){
-      var mini=fsView==='viz'||(fsView==='lyrics'&&!ssFsSplitGeometry(W,H,ssFsStageBottom(W,H)));
-      tL(gr,named?'返回':'退出全屏',ssFsFont(FONT.fsSrc,scale),COL.fsInk,62*scale,(mini&&!named?46:19)*scale,100*scale,24*scale);
+      tL(gr,named?'返回':'退出全屏',ssFsFont(FONT.fsSrc,scale),COL.fsInk,62*scale,19*scale,100*scale,24*scale);
     }
     var modes=[['default','album','正在播放'],['lyrics','lyric','歌词'],['viz','equalizer','频谱']];
     for(var j=0;j<modes.length;j++){
@@ -759,25 +796,25 @@ function ssDrawFullscreenScene(gr){
   if(ssFsUseBlurBg())ssEnsureFsBlur(bgCover);
   else if(ssFsBlurImg)ssDropFsBlur();
   ssPaintFsBg(gr,0,0,W,H);
-  if(fsView==='lyrics')drawFsLyrics(gr,bot);
-  else if(fsView==='viz')drawFsViz(gr);
-  else if(fsView==='stats')drawFsStats(gr,bot);
-  else featured=drawFsDefault(gr,bot);
+  var frame=ssFsTransFrom&&ssFsCoverFrame(bot);
+  if(ssFsTransFrom&&(!frame||!bgCover||(fsView==='lyrics'&&typeof ssInstrumentalStage==='function'&&ssInstrumentalStage()))){
+    ssStopFsTransition();frame=null;
+  }
+  // Fade the ink itself. Blending an extra blurred background is expensive even for a small crop.
+  var opacity=frame?frame.reveal:1;
+  if(opacity>0){
+    if(fsView==='lyrics')drawFsLyrics(gr,bot,opacity);
+    else if(fsView==='viz')drawFsViz(gr);
+    else if(fsView==='stats')drawFsStats(gr,bot);
+    else featured=drawFsDefault(gr,bot,opacity);
+  }
+  if(frame){
+    var radius=typeof ssRad==='function'?ssRad('lg',frame.scale):Math.round(12*frame.scale);
+    if(typeof drawRounded==='function')drawRounded(gr,frame.x,frame.y,frame.size,radius,bgCover,NP?'np':resume.title,frame.target);
+    else if(typeof ssDrawIdleRecord==='function')ssDrawIdleRecord(gr,frame.x,frame.y,frame.size);
+  }
   if(!ssFsControlsHidden()){
     drawFsModeSwitcher(gr);
     drawFsBar(gr,featured);
-  }
-  var split=fsView==='lyrics'&&NP&&ssFsSplitGeometry(W,H,bot);
-  if(ssFsTransFrom&&ssFsTransT<1&&(fsView==='default'||split)){
-    var t=Math.max(0,Math.min(1,ssFsTransT));
-    var s=ssFsScale(W,H),m=split||ssFsDefaultGeometry(W,bot,s,ssFsCoverScale(W,H));
-    var fx=ssFsTransFrom.x,fy=ssFsTransFrom.y,fsz=ssFsTransFrom.size;
-    var ix=Math.round(fx+(m.x-fx)*t),iy=Math.round(fy+(m.y-fy)*t),isz=Math.max(1,Math.round(fsz+(m.size-fsz)*t));
-    // Keep the same mask and source raster as the final frame, scale only the destination.
-    var radiusScale=split?s*1.4:s;
-    var ir=typeof ssRad==='function'?ssRad('lg',radiusScale):Math.round(12*radiusScale);
-    var seed=NP?'np':resume?resume.title:'np';
-    if(typeof drawRounded==='function'&&bgCover)drawRounded(gr,ix,iy,isz,ir,bgCover,seed,m.size);
-    else if(typeof ssDrawIdleRecord==='function')ssDrawIdleRecord(gr,ix,iy,isz);
   }
 }

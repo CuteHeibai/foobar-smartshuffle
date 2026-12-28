@@ -401,6 +401,31 @@ std::size_t cooldown_size(std::size_t total) {
     return std::min<std::size_t>(120, 25 + (total - 50) * 3 / 10);
 }
 
+std::vector<std::size_t> playlist_queue_order(const std::vector<Track>& tracks, Point preference,
+        uint64_t seed, const std::map<std::string,int>& recent, const Track* anchor) {
+    // Use the same weighted engine as a source round, without consuming that round.
+    auto ranked = order(tracks, preference, seed, anchor ? anchor->id : std::string{}, recent, anchor);
+    if (anchor && ranked.size() > 1 && ranked.front() == anchor->id)
+        std::swap(ranked[0], ranked[1]);
+    std::unordered_map<std::string, std::vector<std::size_t>> positions;
+    for (std::size_t i = 0; i < tracks.size(); ++i) positions[tracks[i].id].push_back(i);
+    std::vector<std::size_t> result;
+    result.reserve(tracks.size());
+    // Keep occurrence order within each ID. A second copy never takes the
+    // place of an unplayed identity in the first pass.
+    std::vector<const std::vector<std::size_t>*> active;
+    for (const auto& id : ranked) active.push_back(&positions.at(id));
+    for (std::size_t pass = 0; !active.empty(); ++pass) {
+        std::size_t count = 0;
+        for (const auto* rows : active) {
+            result.push_back((*rows)[pass]);
+            if (rows->size() > pass + 1) active[count++] = rows;
+        }
+        active.resize(count);
+    }
+    return result;
+}
+
 std::vector<std::string> order_free(const std::vector<Track>& tracks, Point p, uint64_t seed,
                                     const std::vector<std::string>& cooldown, const std::map<std::string, int>& recent,
                                     std::size_t count, const Track* anchor) {

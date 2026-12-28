@@ -10,5 +10,24 @@
   <ItemGroup><ClCompile Include="src\core.cpp" /><ClCompile Include="src\native.cpp" /><ClCompile Include="src\desktop_lyrics.cpp" /><ClCompile Include="src\native_dialogs.cpp" /><ClCompile Include="src\scanner.cpp" /><ClCompile Include="src\lyrics_host.cpp" /><ClCompile Include="src\menu_bridge.cpp" /><ClCompile Include="src\settings.cpp" /><ClCompile Include="src\recycle.cpp" /></ItemGroup>
   <ItemGroup><ClInclude Include="src\async_writer.hpp" /><ClInclude Include="src\desktop_lyrics.hpp" /><ClInclude Include="src\desktop_lyrics_parser.hpp" /><ClInclude Include="src\hotkeys.hpp" /><ClInclude Include="src\autoplaylist_folder.hpp" /></ItemGroup>
   <ItemGroup><ProjectReference Include="$(SdkRoot)\pfc\pfc.vcxproj"><SetConfiguration>Configuration=Release FB2K</SetConfiguration><AdditionalProperties>Configuration=Release FB2K</AdditionalProperties><Project>{ebfffb4e-261d-44d3-b89c-957b31a0bf9c}</Project></ProjectReference><ProjectReference Include="$(SdkRoot)\foobar2000\SDK\foobar2000_SDK.vcxproj"><Project>{e8091321-d79d-4575-86ef-064ea1a4a20d}</Project></ProjectReference><ProjectReference Include="$(SdkRoot)\foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj"><Project>{71ad2674-065b-48f5-b8b0-e1f9d3892081}</Project></ProjectReference></ItemGroup>
+  <PropertyGroup>
+    <WebView2Sdk Condition="'$(WebView2Sdk)'==''">$(UserProfile)\.nuget\packages\microsoft.web.webview2\1.0.2957.106\build\native</WebView2Sdk>
+    <WebView2Sdk Condition="!Exists('$(WebView2Sdk)\include\WebView2.h')">$(SdkRoot)\webview2\build\native</WebView2Sdk>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WebFrontendTests)'=='true'">
+    <OutDir>$(MSBuildProjectDirectory)\build\web-test\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\build\web-test-obj\</IntDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ClCompile Include="src\web_frontend.cpp">
+      <PreprocessorDefinitions Condition="'$(WebFrontendTests)'=='true'">SS_WEB_TEST;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="src\web_frontend.hpp" />
+    <ClInclude Include="src\web_bridge.inl" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <ClCompile><AdditionalIncludeDirectories>$(WebView2Sdk)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <Link><AdditionalDependencies>$(WebView2Sdk)\x64\WebView2LoaderStatic.lib;shlwapi.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

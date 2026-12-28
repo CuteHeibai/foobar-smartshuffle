@@ -18,6 +18,8 @@ function ssPaintInteractions(gr,sceneUpdated){
   if(sceneUpdated&&(hover||ssHoverPainted)&&typeof hoverSig==='function'&&typeof hoverKey!=='undefined')
     hoverKey=hoverSig(mx,my);
   if(hover)current.push(hover);
+  var peek=typeof ssQueueTitlePeek==='function'?ssQueueTitlePeek(gr,hover):null;
+  if(peek)current.push(peek);
   ssMeterDirty=false;
   var all=ssInteractionPainted.concat(current,ssInteractionDamage),rects=[];ssInteractionDamage=[];
   // The host can clear the union even when the previous row and the new
@@ -44,6 +46,7 @@ function ssPaintInteractions(gr,sceneUpdated){
   if(ssMeterCell&&(sceneUpdated===true||rects.some(ssTouchesMeter)||(sceneUpdated&&sceneUpdated.some(ssTouchesMeter))))ssDrawMeter(gr);
   if(typeof ssPaintHotControls==='function')ssPaintHotControls(gr);
   if(typeof ssDrawSelection==='function')ssDrawSelection(gr);
+  if(peek)ssDrawQueuePeek(gr,peek);
   ssInteractionPainted=current;
 }
 // The list exports only its visible playing occurrence. The base raster leaves
@@ -131,7 +134,7 @@ function ssHoverRow(){
       var panel=j?R.queue:R.main;
       var y0=Math.max(r.y0,panel.y),y1=Math.min(r.y1,panel.y+panel.h);
       if(y1>y0)return {x:Math.max(r.x0,panel.x),y:y0,w:Math.min(r.x1,panel.x+panel.w)-Math.max(r.x0,panel.x),h:y1-y0,
-        rowBase:r.rowBase,favoriteAction:r.favoriteAction,pgx0:r.pgx0,pgx1:r.pgx1,playVisible:r.playVisible,queue:j===1,quietActions:r.playOnHover&&!r.playVisible,more:(j===1||r.playOnHover&&!r.playVisible)&&r.more&&r.more.y0>=y0&&r.more.y1<=y1?r.more:null,remove:j===1&&r.remove&&r.remove.y0>=y0&&r.remove.y1<=y1?r.remove:null,
+        queueItem:j===1?r:null,rowBase:r.rowBase,favoriteAction:r.favoriteAction,pgx0:r.pgx0,pgx1:r.pgx1,playVisible:r.playVisible,queue:j===1,quietActions:r.playOnHover&&!r.playVisible,more:(j===1||r.playOnHover&&!r.playVisible)&&r.more&&r.more.y0>=y0&&r.more.y1<=y1?r.more:null,remove:j===1&&r.remove&&r.remove.y0>=y0&&r.remove.y1<=y1?r.remove:null,
         rowY:r.rowY===undefined?r.y0:r.rowY,rowH:r.rowH===undefined?r.y1-r.y0:r.rowH};
     }
   }
@@ -142,6 +145,7 @@ function ssRequestRowHover(){
   ssHoverFrame=window.SetTimeout(function(){
     ssHoverFrame=0;if(!ssSceneImage)return;
     ssHoverDirty=true;var rows=[ssHoverPainted,ssHoverRow()];
+    if(typeof ssQueuePeekState!=='undefined'&&ssQueuePeekState&&ssQueuePeekState.ready)rows.push(ssQueuePeekState.box);
     for(var i=0;i<rows.length;i++){var r=rows[i];if(r){r=ssPixelRect(r);ssQueueInteractionDamage(r);window.RepaintRect(r.x,r.y,r.w,r.h,false);}}
   },8);
 }

@@ -114,6 +114,11 @@ test('replaying overlapping album tracks counts identities once across both queu
  }
 });
 
+test('manual queue counts repeated entries while total distinct tracks stay stable',()=>{
+ const {c,load}=context();load('views/preference.js');c.pbShuffle=true;c.ssState={};
+ const counts=c.ssQueueSongCounts([{id:'a|0'},{id:'a|0'},{id:'a|1'}],[{id:'a|0'},{id:'c|0'}]);
+ assert.equal(counts.manual,3);assert.equal(counts.total,3);assert.ok(counts.repeated);
+});
 test('queue actions outside a clipped row ignore the pointer',()=>{
  const {c}=context();
  const hidden={x0:170,y0:204,x1:195,y1:224};
@@ -178,6 +183,35 @@ test('long queue titles wrap before routing actions and retain the artist and ne
  assert.ok(lines[3].x>lines[2].x&&lines[3].y===lines[2].y);
  assert.ok(lines.every(line=>line.x+line.w<=315&&line.y>=80&&line.y+line.h<=80+height));
 });
+test('Latin text fits its own face without triggering a CJK fallback probe for each new size',()=>{
+ const {c}=context(),g=graphics(),samples=[];
+ g.CalcTextHeight=(sample,font)=>{samples.push([sample,font.Name]);return font.Size*1.25;};
+ const runs=c.ssMeasuredRuns(g,'A very long title 终章',c.FONT.fsTitle,42);
+ assert.ok(runs.length>=2);
+ assert.ok(samples.some(([sample,name])=>/Segoe UI/.test(name)&&sample==='Ag'));
+ assert.ok(samples.some(([sample,name])=>!/Segoe UI/.test(name)&&sample.includes('国')));
+ const count=samples.length;
+ c.ssMeasuredRuns(g,'Another title 终章',c.FONT.fsTitle,42);
+ c.lineH(g,{...c.FONT.fsTitle});assert.equal(samples.length,count);
+});
+test('clipped queue titles reveal on dwell without shifting rows and expire over actions or scroll',()=>{
+ const {c,load,flush}=context();load('views/cards.js');load('views/queue.js');
+ const gr=graphics(),title='Second movement · 交响组曲 现场录音 第三乐章 · Night train (2026 concert performance)';
+ const row={x0:446,x1:702,y0:212,y1:286,title,track_id:'a',titleWidth:174,titleFont:c.FONT.rowTitle,more:{x0:667}};
+ c.R={queue:{x:436,y:42,w:284,h:410}};c.mx=512;c.my=251;
+ const hover={queueItem:row};
+ assert.equal(c.ssQueueTitlePeek(gr,hover),null);
+ flush();
+ const hint=c.ssQueueTitlePeek(gr,hover);
+ assert.ok(hint&&hint.x>=436&&hint.x+hint.w<=720&&hint.y>=42&&hint.y+hint.h<=452);
+ assert.ok(hint.y>=row.y1||hint.y+hint.h<=row.y0);
+ assert.equal(hint.lines.join('').replace(/ /g,''),title.replace(/ /g,''));
+ row.y0+=10;row.y1+=10;
+ assert.equal(c.ssQueueTitlePeek(gr,hover),null);
+ c.mx=676;flush();assert.equal(c.ssQueueTitlePeek(gr,hover),null);
+ c.mx=510;row.title='短标题';c.ssQueueTitlePeek(gr,hover);flush();
+ assert.equal(c.ssQueueTitlePeek(gr,hover),null);
+});
 test('playlist header groups metadata and actions beside the cover and rows reveal play and more on hover',()=>{
  const {c,load}=context();load('data/playback.js');load('views/cards.js');load('views/playlist.js');
  c.M.cpad=24;c.M.artSz=160;c.M.headH=260;c.M.rowH=56;c.ssDensity=1;c.ROW_GATE_MS=0;
@@ -207,8 +241,9 @@ test('playlist header groups metadata and actions beside the cover and rows reve
   assert.ok(row.more.x1<=row.x1&&row.more.x0>=row.x0);
  }
  assert.ok(!icons.some(i=>i.name==='more'),'idle list hides more actions');
- assert.ok(play.shuffle&&play.shuffle.x0>play.x1&&play.shuffle.x1<sort.x0);
- assert.ok(labels.some(l=>l.s==='按顺序播放本歌单')&&labels.some(l=>l.s==='智能随机播放'));
+ assert.ok(play.options&&play.options.x0>=play.x1&&play.options.x1-play.options.x0>=32);
+ assert.ok(play.queue&&play.queue.x0>play.options.x1&&play.queue.x1<sort.x0);
+ assert.ok(labels.some(l=>l.s==='按顺序播放本歌单')&&labels.some(l=>l.s==='加入待播队尾'));
  const before=c.HB_TR[0].rowY,expandedCover=cover.size;
  c.M.rowH=360;c.firstRow=c.firstRowT=64;
  c.drawPlaylist(g,{x:0,y:0,w:1440,h:900});

@@ -188,6 +188,11 @@ def search_artist(title,artist):
     # Some legitimate song titles repeat a motif separated by colons. Keep
     # drive names, URI schemes, alternate data streams and paths out of queries.
     normalized=outside_cv(title)
+    # Conventional East Asian subtitles often have no space after the colon.
+    # Do not exempt a drive, URI scheme or another colon inside the subtitle.
+    normalized=re.sub(r"(?<=[\u3400-\u9fffぁ-ヿ가-힣)])[:](?=[\u3400-\u9fffぁ-ヿ가-힣])","：",normalized)
+    if normalized.count(":")>1 and not re.fullmatch(r"([^\W\d_]{2,16}):\1:",normalized):
+        return None
     if ":" in normalized:
         prefix,_,rest=normalized.partition(":")
         if (len(prefix)<2 or prefix in {"file","ftp","https","http","data","mailto","ssh","smb","spotify"}
@@ -264,6 +269,63 @@ def public_index(path):
     return _read_public_index(path,(info.st_ino,info.st_mtime_ns,info.st_size))
 
 
+def local_netease_id(req):
+    value=req.get("netease_id")
+    return value if isinstance(value,str) and re.fullmatch("[1-9][0-9]{0,10}",value) else ""
+
+
+def amll_entries(index,target,req):
+    """Look up possible aliases locally. The caller still verifies every release."""
+    titles=public_index(index)[0]
+    direct=titles.get(target[0],())
+    if not (local_netease_id(req) or recording(req.get("isrc"))) or version_note(target[0]):
+        return direct
+    original,translated=bilingual_parts(req["title"])
+    album=norm(req.get("album"))
+    keys=[norm(translated)] if original else []
+    if album.startswith(target[0]+"("):
+        keys.append(album)
+    if not keys:
+        return direct
+    # Album/translation can find a candidate, never establish identity.
+    possible={e[0]:e for key in keys for e in titles.get(key,())}
+    possible.update((e[0],e) for e in direct)
+    return possible.values()
+
+
+def simplified_han(value):
+    """Use the host's script mapping only for a second, credited title."""
+    if os.name!="nt" or not re.fullmatch(r"[\u3400-\u9fff]{2,128}",value):
+        return value
+    import ctypes
+    buf=ctypes.create_unicode_buffer(len(value)+1)
+    try:
+        # LCMAP_SIMPLIFIED_CHINESE, applied in memory only.
+        if ctypes.windll.kernel32.LCMapStringEx("zh-CN",0x02000000,value,-1,buf,len(buf),None,None,0):
+            return buf.value
+    except (AttributeError,OSError,ValueError):
+        pass
+    return value
+
+
+def credited_title(req,target,meta,names):
+    """Called only after an ID and the complete artist list agree."""
+    labels={norm(t) for t in names if isinstance(t,str)}
+    left,right=bilingual_parts(req["title"])
+    if left and {norm(left),norm(right)}.issubset(labels):
+        return True
+    album=norm(req.get("album"))
+    if not album or album not in map(norm,meta.get("album",[])) or version_note(target[0]):
+        return False
+    if left and norm(right) in labels:
+        local=simplified_han(norm(left))
+        return any(simplified_han(t)==local for t in labels)
+    # Some singles put a descriptive project credit in the album and
+    # catalog title. Do not remove arbitrary parentheticals or mix names.
+    return bool(album in labels and not version_note(album) and
+                re.fullmatch(re.escape(target[0])+r"\([\u3400-\u9fff《》·]{1,32}(?:同人曲|原创曲|主题曲|印象曲)\)",album))
+
+
 def fetch_amll(root,req):
     index=root/"amll-index.jsonl"
     if not index.exists() or time.time()-index.stat().st_mtime>86400:
@@ -280,27 +342,32 @@ def fetch_amll(root,req):
     tentative=[]
     target=credits(req['title'],req['artist'])
     isrc=recording(req.get('isrc'))
+    local_id=local_netease_id(req)
+    identified=[]
     def defer():
         if req.get("_defer") is not None:
             req["_defer"].append(True)
-    for _,meta,name in public_index(index)[0].get(target[0],()):
+    for _,meta,name in amll_entries(index,target,req):
         try:
-            if not re.fullmatch(r'[\w-]{1,100}\.ttml',name,re.ASCII):
+            if not re.fullmatch(r'[\w,-]{1,100}\.ttml',name,re.ASCII):
                 continue
             codes={recording(c) for c in meta.get('isrc',[])}-{""}
             if isrc and codes and isrc not in codes:
                 continue
-            same=bool(isrc and isrc in codes)
+            ids=meta.get("ncmMusicId",[])
+            ids=[str(x) for x in ids] if isinstance(ids,list) else []
+            same=bool(isrc and isrc in codes or local_id and local_id in ids)
             cast="&".join(meta["artists"])
-            matches=any(credits(t,cast)==target for t in meta["musicName"])
+            names=meta["musicName"][:32]
+            matches=any(credits(t,cast)==target for t in names)
+            if same and not matches and artists(cast)==target[1]:
+                matches=credited_title(req,target,meta,names)
             extra=(not matches and not version_note(target[0])
                    and any(norm(t)==target[0] for t in meta["musicName"])
                    and set(target[1]) < set(artists(cast)) and len(artists(cast))<=len(target[1])+2)
             if not matches and not extra:
                 continue
             album=norm(req.get('album'))
-            ids=meta.get("ncmMusicId",[])
-            ids=[str(x) for x in ids] if isinstance(ids,list) else []
             qq_ids=meta.get("qqMusicId",[])
             qq_ids=[str(x) for x in qq_ids] if isinstance(qq_ids,list) else []
             if extra:
@@ -328,15 +395,19 @@ def fetch_amll(root,req):
                     else:
                         defer()
                     continue
-            found.append((name,ids,qq_ids,False))
+            if same:
+                identified.append((name,ids,qq_ids,False))
+            else:
+                found.append((name,ids,qq_ids,False))
         except (KeyError,TypeError,ValueError,AttributeError):
             continue
     results=[]
-    candidates=tentative+found
-    for name,ids,qq_ids,verify in reversed(candidates[-2:]):
+    candidates={item[0]:item for item in tentative+found+identified}
+    for candidate in list(candidates.values())[-2:][::-1]:
+        name,ids,qq_ids,verify=candidate
         try:
             raw=get_bytes("raw-lyrics/"+name,LIMIT)
-            results.append((raw,name,ids,qq_ids,True) if verify else (raw,name,ids,qq_ids))
+            results.append((raw,name,ids,qq_ids,verify,candidate in identified))
         except Exception:
             continue
     if candidates and not results:
@@ -696,14 +767,24 @@ def synced_copy(data,duration):
     return "\n".join(out)
 
 
-def bilingual_title(title):
-    """A second title printed in a different script, not a version in parentheses."""
+def bilingual_parts(title):
+    """Two whole titles in different scripts. Do not strip arrangement labels."""
     if not isinstance(title,str) or len(title)>256 or version_note(title):
-        return ""
-    match=re.fullmatch(r"([\u3400-\u9fffぁ-ヿ가-힣]{2,})\s+(?:[-–—]\s*)?([A-Za-z][A-Za-z0-9'’.,!? -]{2,})",title.strip())
-    if match and len(match[2].split())>=2:
-        return match[2].strip()
-    return ""
+        return "",""
+    match=re.fullmatch(r"([\u3400-\u9fffぁ-ヿ가-힣][\u3400-\u9fffぁ-ヿ가-힣·・，、,！？!?]{1,})"
+                       r"(?:\s*[(（]|\s+(?:[-–—]\s*)?)([A-Za-zÀ-ÖØ-öø-ÿĀ-ž][A-Za-zÀ-ÖØ-öø-ÿĀ-ž0-9'’.,!? -]{2,})"
+                       r"([)）]?)",title.strip())
+    if not match or bool(match[3])!=bool(re.search(r"[(（]",title)):
+        return "",""
+    right=match[2].strip()
+    if (re.search(r"\b(?:radio|extended|original|mix|dub|ost|feat|ft|reprise|vocal|mono|stereo)\b",right,re.I)
+            or match[3] and len(right.split())<2 or right.endswith("-") or sum(ch.isalpha() for ch in right)<3):
+        return "",""
+    return match[1],right
+
+
+def bilingual_title(title):
+    return bilingual_parts(title)[1]
 
 
 def catalog_aliases(row):
@@ -723,7 +804,12 @@ def same_alias(req,name,cast,album_match,delta,row=None,performers=None):
         return False
     title,expected=credits(req["title"],req["artist"])
     actual,people=credits(name,cast)
-    if title!=actual and actual!=norm(bilingual_title(req["title"])) and title not in catalog_aliases(row or {}):
+    # A bilingual tag can also be catalogued under the complete original title.
+    # Do not combine a shortened title with an artist alias or a partial cast.
+    original,translated=bilingual_parts(req["title"])
+    if original and actual==norm(original) and actual==norm(name):
+        return expected==people
+    if title!=actual and actual!=norm(translated) and title not in catalog_aliases(row or {}):
         return False
     if expected==people:
         return True
@@ -966,6 +1052,12 @@ def conflicting_recording(req,item):
                                 if isinstance(item.get(k),str) and (code:=recording(item[k]))))
 
 
+def individual_onsets(text):
+    units=[0,0]
+    timing_profile(text,units)
+    return units[0]/max(1,units[1])
+
+
 def sufficient_words(text,duration):
     """Stop looking for another release when timing already spans the recording."""
     units=[0,0]
@@ -1075,7 +1167,9 @@ def pressing_length(req,row,rows,delta):
 
 
 def partial_cast(req,name,cast,delta):
-    if delta>.25 or version_note(name) or norm(name)!=norm(req["title"]):
+    def aligned(value):
+        return re.sub(r"\s*([()])\s*",r"\1",norm(value).replace("〜","~"))
+    if delta>.25 or version_note(name) or aligned(name)!=aligned(req["title"]):
         return False
     people=set(artists(req["artist"]))
     other=set(artists(cast))
@@ -1163,7 +1257,8 @@ def platform_lookup(req,source):
             exact=credits(name,cast)==credits(req["title"],req["artist"])
             role=catalog and not exact and role_link(req,name,cast,same,delta)
             punctuation=not qq and not exact and punctuation_match(req,name,cast,row.get("album",{}).get("name"),delta)
-            corroborate=not qq and not exact and same and partial_cast(req,name,cast,delta)
+            same_disc=bool(album and album_key(album)==album_key(row.get("album",{}).get("name")))
+            corroborate=not qq and not exact and same_disc and partial_cast(req,name,cast,delta)
             if corroborate and not req.get("_reference"):
                 if req.get("_defer") is not None:
                     req["_defer"].append(True)
@@ -1174,7 +1269,7 @@ def platform_lookup(req,source):
             if not (concert or role or exact or punctuation or corroborate or wave):
                 if not (same_edition(req,name,cast,row.get("album",{}).get("name"),delta) or
                         same_typography(req,name,cast,same,delta) or
-                        same_alias(req,name,cast,same,delta,row,performers) or
+                        same_alias(req,name,cast,same_disc,delta,row,performers) or
                         ((not qq or catalog) and same_cover(req,name,cast,same,delta))):
                     continue
             code=recording(req.get("isrc"))
@@ -1206,23 +1301,32 @@ def platform_lookup(req,source):
                 releases[row["id"]]=norm(row.get("album",{}).get("name"))
         except (TypeError,KeyError,AttributeError,OverflowError):
             continue
-    if not matches and not known and not catalog and not req.get("_retry_query"):
-        # Narrow the keywords once, while retaining all original credits for validation.
+    retry=None
+    if not known and not catalog and not req.get("_retry_query"):
+        # Only keywords change. Keep all original credits and the edition for validation.
         primary=CREDIT_SEPARATOR.split(req["artist"],maxsplit=1)[0].strip()
         guest=GUEST_SUFFIX.fullmatch(req["title"])
         title=guest[1].strip() if guest else bilingual_title(req["title"]) or req["title"]
-        retry=title+" "+primary
-        if primary and title and retry!=query:
-            return platform_lookup(dict(req,_retry_query=retry),source)
+        term=title+" "+primary
+        if primary and title and term!=query and search_artist(title,primary):
+            retry=term
+            if not matches:
+                return platform_lookup(dict(req,_retry_query=retry),source)
     status="mismatch" if rows or known else "none"
     options=[]
     verified=""
     # Keep the best verified copy through a later network failure. A short
     # preview is not evidence that the other matching releases are redundant.
-    ranked=list(dict.fromkeys(item[-1] for item in sorted(matches)))
+    # A tag can promote only an ID already returned and validated above.
+    # It is never forwarded as a search term or used to fabricate a result.
+    local_id="" if qq else local_netease_id(req)
+    ordered=sorted(matches,key=lambda m:(str(m[-1])!=local_id,m))
+    ranked=list(dict.fromkeys(item[-1] for item in ordered))
     # Keep the closest verified copy first. Reserve one of the existing
     # requests for a different release before revisiting duplicate editions.
-    budget=2 if qq else 3
+    tried=set(req.get("_tried_ids",()))
+    ranked=[i for i in ranked if i not in tried]
+    budget=(2 if qq else 3)-len(tried)
     if len(ranked)>budget:
         seen={releases.get(i) for i in ranked[:budget-1]}
         for pos in range(budget,len(ranked)):
@@ -1235,14 +1339,18 @@ def platform_lookup(req,source):
     # Search other pressings only after a first, unambiguous transcript
     # is available. Their timing must agree on multiple unique lines.
     if ranked:
-        ranked.extend(sorted(related-set(ranked)))
+        ranked.extend(sorted(related-set(ranked)-tried))
+    evidence=req.get("_reference")
+    agreement={}
     for ident in ranked[:budget]:
         if ident in related and not options:
             continue
+        tried.add(ident)
         try:
             data=platform_request(source+"_lyrics",{"songID" if qq else "id":ident})
         except (PlatformError,OSError,ValueError):
             if options:
+                retry=None
                 break
             raise
         if (not isinstance(data,dict) or conflicting_recording(req,data) or
@@ -1271,8 +1379,15 @@ def platform_lookup(req,source):
             texts=[d.get("lyric") for d in (data.get("yrc"),data.get("klyric")) if isinstance(d,dict)]
             synced=synced_copy(data,req["duration"])
         verified=verified or str(ident)
-        count,text=max((prepared_yrc(item,req["duration"],synced) for item in texts),
-                       key=lambda result:result[0],default=(0,""))
+        # Some releases carry both syllable-level YRC and older karaoke
+        # timings. A row-count tie must not prefer groups over actual words.
+        copies=[prepared_yrc(item,req["duration"],synced) for item in texts]
+        count,text=max(copies,default=(0,""),key=lambda item:item[0])
+        if count and len(copies)>1:
+            text=max((v for n,v in copies if n==count),key=individual_onsets)
+        if personnel_only(text or synced):
+            status="no_word"
+            continue
         if ident in check_text:
             left=req["_reference"]
             right=text_evidence(timing_profile(text if count else synced)[3])
@@ -1290,20 +1405,82 @@ def platform_lookup(req,source):
         if count or synced:
             options.append(dict(id=str(ident),source=source,quality=3 if count else 2,
                                 lyrics=text if count else synced))
-        if count and sufficient_words(text,req["duration"]):
+        if evidence and (count or synced):
+            agreement[str(ident)]=compare_text(evidence,text_evidence(timing_profile(text if count else synced)[3]))
+        if count and agreement.get(str(ident),0)>=0 and sufficient_words(text,req["duration"]):
             break
+    # A precise first query can return only a line-timed single. Try the
+    # alternate title on the same request budget, without downloading it twice.
+    if (retry and not qq and options and len(tried)<3 and bilingual_title(req["title"])
+            and not any(o["quality"]>=3 for o in options)):
+        try:
+            state,body,other_id=platform_lookup(dict(req,_retry_query=retry,_tried_ids=tried),source)
+        except (PlatformError,OSError,ValueError,KeyError,TypeError):
+            pass
+        else:
+            if state=="word" and any(same_recording_clock(body,v["lyrics"]) for v in options):
+                options.append(dict(id=other_id,source=source,quality=3,lyrics=body))
     if options:
         ranks=version_ranks(options)
-        best=max(options,key=lambda v:ranks[v["id"]])
+        best=max(options,key=lambda v:(agreement.get(v["id"],0)>=0,ranks[v["id"]]))
         return ("word" if best["quality"]==3 else "line"),best["lyrics"],best["id"]
     if verified:
         return "no_word","",verified
     return status,"",""
 
 
-def ends_at_last_word(text,length,duration):
+def local_vocal_clock(text,lines,starts,identified):
+    """Compare ordered vocal onsets, counting each repeat once per occurrence."""
+    if (not isinstance(lines,list) or not isinstance(starts,list) or not 4<=len(lines)<=512 or
+            len(lines)!=len(starts) or any(type(t) is not int or not 0<=t<MAX_MS for t in starts)
+            or any(a>=b for a,b in zip(starts,starts[1:]))):
+        return False
+
+    def key(s):
+        return "".join(c for c in norm(s) if c.isalnum()) if isinstance(s,str) and not _PRODUCTION.match(s) else ""
+
+    local=[(ms,k) for ms,line in zip(starts,lines) if (k:=key(line))]
+    if len(local)<4:
+        return False
+    seen=set()
+    matched=[]
+    candidate=at=exact=0
+    for row in text.splitlines()[:1024]:
+        m=re.fullmatch(r"\[(\d{1,4}:\d{2}\.\d{3})\](.*)",row)
+        if not m:
+            continue
+        ms=millis(m[1])
+        if ms in seen:
+            continue
+        seen.add(ms)
+        k=key(re.sub(r"<\d+:\d+\.\d+>","",m[2]).strip())
+        if not k:
+            continue
+        candidate+=1
+        while at<len(local) and local[at][0]<ms-600:
+            at+=1
+        for i in range(at,len(local)):
+            t,other=local[i]
+            if t>ms+600:
+                break
+            if k==other:
+                exact+=1
+            elif not (identified and len(k)==len(other) and len(k)>=16 and
+                      sum(a!=b for a,b in zip(k,other))==1):
+                continue
+            matched.append((ms,abs(t-ms),k))
+            at=i+1
+            break
+    n=len(matched)
+    return (n>=4 and n*4>=3*max(candidate,len(local)) and exact*4>=3*n and
+            matched[-1][0]-matched[0][0]>=10000 and len({m[2] for m in matched})>=2 and
+            sum(len(m[2]) for m in matched)>=28 and sorted(m[1] for m in matched)[n//2]<=350)
+
+
+def ends_at_last_word(text,length,duration,corroborated=False):
     # Some TTML files declare the end of the lyrics rather than the audio.
-    if not 3<duration-length<=min(40,duration*.20):
+    limit=min(120,duration*.45) if corroborated else min(40,duration*.20)
+    if not 3<duration-length<=limit:
         return False
     stamps=re.findall(r"<(\d+:\d+\.\d+)>",text)
     return bool(stamps) and max(map(millis,stamps))==round(1000*length)
@@ -1387,9 +1564,13 @@ def suggested_qq(folder,req):
     lead=norm(primary).replace(" (","(")
     if actors and lead not in cast and "(" in lead:
         lead=lead.partition("(")[0]
-    terms=[req["title"]] if compilation else [primary]
+    title_only=compilation or req.get("_title_only")
+    terms=[req["title"]] if title_only else [primary]
     if not compilation and not version_note(title) and not _ROLE_FEAT.fullmatch(norm(req["title"])):
-        terms.append(req["title"])
+        alternate=bilingual_title(req["title"])
+        terms.append(alternate if title_only and alternate else req["title"])
+    labels={title}|{norm(part) for part in bilingual_parts(req["title"]) if part}
+    tried=set()
     for term in dict.fromkeys(terms):
         if not 2<=len(term)<=128 or re.search(r'[/\\:@\x00-\x1f]',norm(term)):
             continue
@@ -1401,7 +1582,7 @@ def suggested_qq(folder,req):
                 if lead and artists(label)==[lead]:
                     singers.add(mid)
                 continue
-            if norm(label)!=title:
+            if norm(label) not in labels:
                 continue
             names=set(artists(byline))
             if (names==cast or (compilation and actors and actors<=names) or
@@ -1409,14 +1590,20 @@ def suggested_qq(folder,req):
                 exact.append(mid)
         rows=[]
         if exact:
-            for mid in list(dict.fromkeys(exact))[:2]:
-                rows.extend(catalog.fetch("qq_detail",{"song_mid":mid}))
-        elif len(singers)==1 and not compilation:
+            for mid in dict.fromkeys(exact):
+                if mid not in tried and len(tried)<2:
+                    tried.add(mid)
+                    rows.extend(catalog.fetch("qq_detail",{"song_mid":mid}))
+        elif len(singers)==1 and not title_only and term==primary:
             rows=catalog.artist_tracks(singers.pop(),lead,artists)
         if rows:
-            return platform_lookup(dict(req,_qq_catalog_id=None,_qq_rows=rows,_suggested=True),"qq")
-        if exact or singers:
-            return None
+            found=platform_lookup(dict(req,_qq_catalog_id=None,_qq_rows=rows,_suggested=True),"qq")
+            if found[0] not in ("mismatch","none"):
+                return found
+        # A valid artist's first page need not include this track. A title
+        # hint can still identify the release; never look up that singer twice.
+        if len(tried)>=2:
+            break
     return None
 
 
@@ -1474,8 +1661,25 @@ def provider_result(name,job,folder,req):
 # dialogue is not an excuse to drop an entire line from the evidence.
 _PRODUCTION = re.compile(
     r"^\s*(?:(?:[词詞曲]|作[词詞曲]|[编編]曲|翻[译譯]|制作[人]?|[製制]作人|混音[师師]?|"
-    r"演唱|[合和]唱|[人和]声|原声吉他|[木电]吉他|架子鼓|乐队|(?:人声|乐器)?录音[师棚]|母带制作|出品)(?: +[A-Za-z][a-zA-Z &/-]{0,40})?"
+    r"演唱|[合和]唱(?:指挥)?|[人和]声|原声吉他|[木电]吉他|架子鼓|乐队|指挥|工程师|(?:人声|乐器)?录音[师棚]|母带(?:制作)?|出品|"
+    r"(?:语言|[\u3400-\u9fff]{1,4}语)顾问|木管乐器|铜管乐器|[\u3400-\u9fff]{1,8}(?:风笛|琴)(?= +[A-Za-z]))"
+    r"(?: *[A-Za-z][a-zA-Z &/-]{0,40})?"
     r"|lyrics?|lyricist|music|composer|arranger|producer|recording studio|mixed by|mastered by)\s*[:：]",re.I)
+
+
+def personnel_only(text):
+    """Reject a timed credits roll, not an instrumental by inference."""
+    if not text or ":" not in text and "：" not in text:
+        return False
+    credits=0
+    for line in text.splitlines():
+        content=re.sub(r"^\[[^\]]*\]|\(\d+,\d+,\d+\)|<\d+:\d+(?:\.\d+)?>","",line).strip()
+        if not content:
+            continue
+        if not _PRODUCTION.match(content):
+            return False
+        credits+=1
+    return credits>=2
 
 
 def edition_clock(text):
@@ -1715,7 +1919,7 @@ def version_ranks(versions,reference=None):
         own=compare_text(evidence[key],local)
         support=any(other["source"]!=v["source"] and compare_text(evidence[key],evidence[other["id"]])>0
                     for other in versions)
-        trusted=own>=0 or support
+        trusted=(own>=0 or support) and not (not lines and personnel_only(v["lyrics"]))
         individual,total=units[key]
         fine=(individual*100//total if rows and total else 0)
         exact=bool(local and evidence[key]==local)
@@ -1764,15 +1968,44 @@ def refine_timing(out,others,ranks):
         out.update(lyrics=text,timing_sources=used)
 
 
+def credit_link(folder,req,key):
+    # Reordered multi-value tags can identify the same cache, but never
+    # share a choice or a track between files, subsongs, recordings or albums.
+    people=artists(req.get("artist",""))
+    if len(people)<2 or not req.get("track_id"):
+        return None
+    signature=[key[0],people,*key[2:],recording(req.get("isrc")),local_netease_id(req)]
+    return folder/"credits-v1"/(hashlib.sha256(json.dumps(signature).encode()).hexdigest()+".ref")
+
+
+def cached_version(key,value):
+    # Corruption in one provider result must not hide an intact manual choice.
+    return (isinstance(value,dict) and value.get("id")==key and bool(key)
+            and type(value.get("quality")) is int and 1<=value["quality"]<=4
+            and isinstance(value.get("source"),str) and isinstance(value.get("version"),str)
+            and isinstance(value.get("lyrics"),str) and 0<len(value["lyrics"])<=LIMIT
+            and "\0" not in value["lyrics"])
+
+
 def lookup(root,req):
     req=dict(req)
     reference=req.pop("reference",None)
+    reference_ms=req.pop("reference_ms",None)
     folder=root/"lyric-cache-v1"
     key=[norm(req.get(k)) for k in ('title','artist','album')]
     key.append(round(req['duration']*1000))
     key.append(req.get("track_id",""))
     path=folder/(hashlib.sha256(json.dumps(key).encode()).hexdigest()+".json")
     choice=req.get("choice","")
+    link=credit_link(folder,req,key)
+    if not choice and link and not path.exists():
+        try:
+            if link.stat().st_size==64:
+                name=link.read_text(encoding="ascii")
+                if re.fullmatch("[a-f0-9]{64}",name) and (folder/(name+".json")).is_file():
+                    path=folder/(name+".json")
+        except (OSError,ValueError):
+            pass
     # Earlier builds keyed multi-value ARTIST tags by their first value.
     if choice and not path.exists() and req.get("primary_artist"):
         legacy=key.copy()
@@ -1783,10 +2016,10 @@ def lookup(root,req):
     versions={}
     try:
         if path.stat().st_size<=4*LIMIT:
-            versions=json.loads(path.read_bytes())
-            if not isinstance(versions,dict):
-                versions={}
-    except (ValueError,OSError):
+            data=json.loads(path.read_bytes())
+            if isinstance(data,dict):
+                versions={k:v for k,v in data.items() if cached_version(k,v)}
+    except (ValueError,OSError,RecursionError):
         pass
     cached=bool(versions)
     refresh=req.get("refresh",False)
@@ -1827,6 +2060,19 @@ def lookup(root,req):
         except OSError:
             pass
     retry=path.with_suffix(".retry")
+    # A tag added since the last unsuccessful prefetch is new evidence. Retry
+    # once, keeping ordinary offline reads and manually pinned copies untouched.
+    identity=path.with_suffix(".identity")
+    ids=(local_netease_id(req),recording(req.get("isrc")))
+    stamp_id=None
+    if req.get("online") and not choice and any(ids):
+        stamp_id=hashlib.sha256(json.dumps(ids).encode()).digest()
+        if not refresh and ((cached and not has_dense_timing(versions.values())) or
+                            (not cached and retry.is_file())):
+            try:
+                refresh=identity.stat().st_size!=len(stamp_id) or identity.read_bytes()!=stamp_id
+            except OSError:
+                refresh=True
     if platforms and req.get("online") and not cached and not choice and not refresh:
         # A failed prefetch should not immediately repeat all failed requests
         # when the same recording starts. Manual refresh always bypasses this.
@@ -1850,7 +2096,7 @@ def lookup(root,req):
     best={}
     refreshed=set()
     def add(text,source,quality,version):
-        if not text.strip() or len(text.encode())>LIMIT or "\0" in text:
+        if not text.strip() or len(text.encode())>LIMIT or "\0" in text or personnel_only(text):
             return
         times=re.findall(r"[\[<](\d+):(\d+)",text)
         if any(int(m)*60+int(s)>req['duration']+3 for m,s in times):
@@ -1938,13 +2184,23 @@ def lookup(root,req):
             try:
                 entries=am.result()
                 report["amll"]="mismatch" if entries else "none"
+                parsed=[]
+                disputed=False
                 for raw,name,*links in entries:
                     try:
                         text,length=ttml(raw)
                     except (ValueError,ET.ParseError,TypeError,KeyError,OverflowError):
-                        if "amll" not in best:
-                            report["amll"]="invalid"
+                        report["amll"]="invalid"
                         continue
+                    identified=len(links)>3 and links[3]
+                    # The same catalog ID may have incompatible timelines.
+                    # An overrun in either copy vetoes an ID-only outro
+                    # inference for both, independent of their retrieval order.
+                    if identified and length>req["duration"]+3:
+                        disputed|=any(millis(t)>(req["duration"]+3)*1000
+                                      for t in re.findall(r"<(\d+:\d+\.\d+)>",text))
+                    parsed.append((name,links,text,length,identified))
+                for name,links,text,length,identified in parsed:
                     # A second pressing can end its TTML at the last sung
                     # syllable. Compare only here, never in a network request.
                     proof=False
@@ -1954,17 +2210,25 @@ def lookup(root,req):
                     if len(links)>2 and links[2] and (not proof or not length):
                         continue
                     if length and abs(length-req["duration"])>3:
-                        if not ends_at_last_word(text,length,req["duration"]):
+                        # A long instrumental coda needs an identified recording
+                        # AND independent timed lyrics. Never infer a word clock.
+                        anchored=local_vocal_clock(text,reference,reference_ms,identified)
+                        if not ends_at_last_word(text,length,req["duration"],identified and anchored):
+                            if identified and not reference_ms and ends_at_last_word(text,length,req["duration"],True):
+                                deferred.append(True)
                             continue
-                        for name_key,ids in zip(("netease","qq"),links):
-                            try:
-                                state,_,ident=providers[name_key].result()
-                            except Exception:
-                                continue
-                            if state in ("no_word","line","word") and ident and ident in ids:
-                                break
-                        else:
-                            if not proof:
+                        proof=proof or anchored
+                        if disputed and not proof:
+                            continue
+                        if not identified and not proof:
+                            for name_key,ids in zip(("netease","qq"),links):
+                                try:
+                                    state,_,ident=providers[name_key].result()
+                                except Exception:
+                                    continue
+                                if state in ("no_word","line","word") and ident and ident in ids:
+                                    break
+                            else:
                                 if not evidence:
                                     deferred.append(True)
                                 continue
@@ -1990,8 +2254,11 @@ def lookup(root,req):
                             query.get("_check_times") and not instrumental and not query.get("_qq_catalog_id") and
                             not (deferred and not evidence) and
                             any(len(edition_clock(p))>=(3 if req["duration"]<45 else 5) for p in peers) and
-                            not has_dense_timing(versions.values()) and not artist_anchor(folder,query)):
+                            not has_dense_timing(versions.values())):
                         try:
+                            # Even a confirmed artist page may omit older releases.
+                            if artist_anchor(folder,query):
+                                query=dict(query,_title_only=True)
                             suggestion=suggested_qq(folder,query)
                             if suggestion and suggestion[1]:
                                 report[name],text,version=suggestion
@@ -2005,6 +2272,11 @@ def lookup(root,req):
                     report[name]="invalid"
                 except Exception:
                     report[name]="error"
+        if stamp_id:
+            try:
+                save(identity,stamp_id)
+            except OSError:
+                pass
         if platforms and not versions and not instrumental and not choice and report:
             try:
                 save(retry,json.dumps(report).encode())
@@ -2027,6 +2299,8 @@ def lookup(root,req):
                 try:
                     save(path,encoded)
                     cached=True
+                    if link and not choice:
+                        save(link,path.stem.encode("ascii"))
                     # The next track has no local transcript yet. Revisit a
                     # deferred edition once if even one word was grouped.
                     if deferred and not evidence and not any(
@@ -2064,6 +2338,9 @@ def lookup(root,req):
                 (equivalent_clocks(winner["lyrics"],other["lyrics"]) or confirmed_tie(winner,other,ranked,ranks))):
             return False
         return {winner["source"],other["source"]}!={"qq","netease"}
+    if not choice and all(personnel_only(v["lyrics"]) for v in ranked):
+        report.update({v["source"]:"no_word" for v in ranked})
+        return out
     if not choice and (instrumental or not ranks[winner["id"]].trusted or any(ambiguous(v) for v in ranked[1:])):
         report["reason"]="conflict"
         return out

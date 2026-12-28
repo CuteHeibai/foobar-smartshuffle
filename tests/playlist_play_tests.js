@@ -141,4 +141,36 @@ test('play_pause calls fb.PlayOrPause directly when playing or paused across bar
  assert.equal(directCalls,3,'fullscreen Space calls fb.PlayOrPause directly');
  assert.equal(h.writes.length,0);
 });
+test('queue button and triangle keep their own playlist and never send a mode or play command',()=>{
+ const h=harness(),c=h.c;
+ h.load('views/cards.js');h.load('ui/selection.js');h.load('data/selection_host.js');h.load('data/playlist_edit.js');
+ const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+ vm.runInContext(app.slice(app.indexOf('function ssActivateHeaderPlay('),app.indexOf('function ssRowPlayAt(')),c);
+ const info={index:1,guid:'original',name:'B'};
+ Object.assign(c,{ssState:{playlist_queue_modes:true,enabled:true,playlists:[info]},HB_ARTIST_PLAY:null,HB_SONGS_PLAY:null,
+   ssShowPopup(items){c.items=items;},ssSetRightPane(){},ssShowToast(){},view:'playlist'});
+ const a=c.HB_PLAYLIST_PLAY=c.ssDrawListActions(h.gr,5,10,38,440,1,1);
+ for(const b of [a,a.options,a.queue])assert.equal(c.ssHeaderPlayAt((b.x0+b.x1)/2,25),b);
+ c.ssActivateHeaderPlay(a.options);assert.equal(h.writes.length,0);
+ assert.ok(c.items.some(i=>/智能随机播放/.test(i.label)));
+ for(const [position,order] of [['next','smart'],['next','native'],['tail','native'],['tail','smart']]){
+   const item=c.items.find(i=>i.position===position&&i.queueOrder===order);
+   assert.ok(item);item.run();const r=h.writes.at(-1);assert.equal(r.op,'queue_add_playlists');
+   assert.deepEqual(r.playlist_guids,['original']);assert.equal(r.position,position);assert.equal(r.queue_order,order);c.ssFlight=null;
+ }
+ c.ssActivateHeaderPlay(a.queue);assert.equal(h.writes.at(-1).queue_order,'follow');
+ assert.equal(h.writes.at(-1).position,'tail');assert.equal(h.writes.length,5);
+ c.ssFlight=null;info.guid='replacement';c.ssActivateHeaderPlay(a.queue);assert.equal(h.writes.length,5);
+ c.items.find(i=>i.position==='next').run();assert.equal(h.writes.length,5);
+});
+test('buffered queue actions use the complete index and track identity, never a partial SDK list',()=>{
+  const {c,writes}=harness();
+  c.ssState={playlist_queue_modes:true,queue_buffered:14,queue:Array.from({length:270},(_,i)=>({id:'song|'+i}))};
+  c.plman.GetPlaybackQueueContents=()=>{throw Error('must not depend on SDK prefix');};
+  assert.ok(c.ssRemoveQueueRow({scope:'priority',track_id:'song|268',queueIndex:268}));
+  assert.equal(writes[0].op,'queue_remove');assert.equal(writes[0].index,268);assert.equal(writes[0].track_id,'song|268');
+  c.ssFlight=null;c.playQueueItem(269);
+  assert.equal(writes[1].op,'queue_play');assert.equal(writes[1].index,269);assert.equal(writes[1].track_id,'song|269');
+  assert.equal(c.ssRemoveQueueRow({scope:'priority',track_id:'old',queueIndex:268}),false);
+});
 console.log(passed+' playlist playback checks passed');

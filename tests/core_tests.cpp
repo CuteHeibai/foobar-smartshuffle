@@ -26,6 +26,26 @@ void empty_singleton_and_duplicate_ids() {
     CHECK(ss::order({a}, {1, -1}, 3, "a", {}) == std::vector<std::string>{"a"});
     CHECK(ss::order({a, a, track("")}, {}, 1, "", {}) == std::vector<std::string>{"a"});
 }
+void playlist_batch_order() {
+    const std::vector<ss::Track> rows{track("a|0",1),track("b|0",99),track("a|0"),track("a|1",12),track("c|0"),track("b|0")};
+    CHECK(ss::playlist_queue_order({}, {}, 0, {}, nullptr).empty());
+    CHECK(ss::playlist_queue_order({rows[0],rows[0]}, {}, 0, {}, &rows[0]) == (std::vector<size_t>{0,1}));
+    int liked=0,rare=0;
+    for(unsigned i=0;i<150;++i){
+        auto order=ss::playlist_queue_order(rows,{1,0},i,{},&rows[0]);
+        CHECK(order.size()==rows.size());
+        CHECK(rows[order[0]].id!=rows[0].id);
+        std::set<std::string> first;
+        for(size_t k=0;k<4;++k)first.insert(rows[order[k]].id);
+        CHECK(first.size()==4);
+        CHECK(order==ss::playlist_queue_order(rows,{1,0},i,{},&rows[0]));
+        liked+=order.front()==1;
+        rare+=ss::playlist_queue_order(rows,{-1,0},i,{},&rows[0]).front()==1;
+        std::sort(order.begin(),order.end());
+        CHECK(order==(std::vector<size_t>{0,1,2,3,4,5}));
+    }
+    CHECK(liked>rare+30);
+}
 void reproducibility_and_input_reorder() {
     std::vector<ss::Track> tracks;
     for (int i = 0; i < 40; ++i) tracks.push_back(track(std::to_string(i), i, {double(i), double(i % 4)}));
@@ -655,6 +675,7 @@ void order_limit_prefix_and_prepared_similarity_match_full() {
 int main() {
     const std::pair<const char*, void(*)()> tests[]{
         {"empty/singleton/duplicates", empty_singleton_and_duplicate_ids},
+        {"playlist batch preserves occurrences and uses preference", playlist_batch_order},
         {"reproducibility/reorder", reproducibility_and_input_reorder},
         {"uniform center/equal counts/missing metadata", center_and_equal_counts_are_neutral},
         {"frequency directions/continuity/recent", frequency_directions_and_continuity},

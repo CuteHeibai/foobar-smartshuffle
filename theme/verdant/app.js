@@ -277,7 +277,17 @@ function ssDrawBase(gr){
   HB_DOTS=[];gr.FillSolidRect(0,0,W,H,COL.black);
   drawTitleBar(gr);drawMainCounted(gr);drawLibraryNav(gr);drawScaledQueue(gr);drawDesktopBar(gr);ssDrawResizers(gr);
 }
+var ssWebOnly=false;
 function on_paint(gr){
+  if(typeof ssWebVisible==='function'&&ssWebVisible()){
+    clearDirty();
+    if(!ssState||!ssState.web_frontend||!ssState.web_frontend.visible){
+      gr.FillSolidRect(0,0,W,H,COL.base);
+      if(ssState&&ssState.web_frontend&&ssState.web_frontend.error)
+        tC(gr,'播放器加载失败，请检查 WebView2 后重启',FONT.pl,COL.text,0,0,W,H);
+    }
+    ssWebTitle(gr);return;
+  }
   if(typeof ssMiniPlayerActive==='function'){
     ssSyncMiniWindow();
     if(ssMiniWaiting){
@@ -464,11 +474,14 @@ function ssActivateHeaderPlay(target){
     if(target.album!==undefined)playAlbum(target.album);
     else if(target.artist!==undefined)playArtist(target.artist);
     else if(target.library)playLibrary(target.mode);
-    else playPlaylist(target.pl,target.mode);
+    else if(target.mode==='playlistOptions'||target.mode==='playlistQueue')ssActivatePlaylistQueue(target);
+  else if(target.guid===undefined||ssPlaylistActionValid(target))playPlaylist(target.pl,target.mode);
 }
 function ssHeaderPlayAt(x,y){
   if(HB_ARTIST_PLAY&&inRect(x,y,HB_ARTIST_PLAY))return HB_ARTIST_PLAY;
   var button=HB_SONGS_PLAY||HB_PLAYLIST_PLAY;
+  if(button&&button.options&&inRect(x,y,button.options))return button.options;
+  if(button&&button.queue&&inRect(x,y,button.queue))return button.queue;
   if(button&&inRect(x,y,button))return button;
   if(button&&button.shuffle&&inRect(x,y,button.shuffle))return button.shuffle;
   return hit(HB_PLPLAY,x,y);
@@ -497,6 +510,7 @@ function ssRepaintPressedButton(key){
   else repaintMain(true);
 }
 function on_mouse_lbtn_down(x,y){
+  if(typeof ssWebVisible==='function'&&ssWebVisible())return;
   if(typeof ssSuppressSelectionUp!=='undefined')ssSuppressSelectionUp=false;
   if(ssSearchSelected){ssSearchSelected=false;if(view==='search')repaintMain();}
   if(fsMode&&typeof ssFsWakeControls==='function')ssFsWakeControls();
@@ -559,6 +573,7 @@ function on_mouse_lbtn_down(x,y){
   ssSelectionDown(x,y);
 }
 function on_mouse_rbtn_up(x,y){
+  if(typeof ssWebVisible==='function'&&ssWebVisible())return true;
   if(ssMiniWaiting)return true;
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive())return true;
   if(ssPopup){ssClosePopup();return true;}
@@ -674,6 +689,11 @@ function doCtrl(act,button){
 }
 var ssQueueHdrDown=null;
 function on_mouse_lbtn_up(x,y){
+  if(typeof ssWebVisible==='function'&&ssWebVisible()){
+    var caption=hit(HB_CAP,x,y);
+    if(caption)ssWindowControl(caption.act);
+    return;
+  }
   if(typeof ssSuppressSelectionUp!=='undefined'&&ssSuppressSelectionUp){ssSuppressSelectionUp=false;return;}
   if(ssMiniWaiting)return;
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive()){
@@ -748,7 +768,7 @@ function on_mouse_lbtn_up(x,y){
   if(playlistPressed){
     if(drag||fsMode||ssPopup||ssModal||!inRect(x,y,playlistPressed))return;
     var target=ssHeaderPlayAt(x,y);
-    if(!target||target.mode!==playlistPressed.mode||target.pl!==playlistPressed.pl||target.library!==playlistPressed.library||
+    if(!target||target.mode!==playlistPressed.mode||target.guid!==playlistPressed.guid||target.pl!==playlistPressed.pl||target.library!==playlistPressed.library||
        target.artist!==playlistPressed.artist||target.album!==playlistPressed.album)return;
     ssActivateHeaderPlay(target);
     return;
@@ -805,6 +825,7 @@ function on_mouse_lbtn_up(x,y){
     if(typeof HB_TOP_ACTIONS!=='undefined'&&(t=hit(HB_TOP_ACTIONS,x,y))){
       if(t.act==='appearance'){var nextMode=(typeof SS_APPEARANCE!=='undefined'&&SS_APPEARANCE==='dark')?'light':'dark';ssSend('theme_appearance',{appearance:nextMode});}
       else if(t.act==='mini')ssSend('mini_player',{enabled:true});
+      else if(t.act==='resumeWeb')ssWebResume();
       else if(t.act==='settings'&&typeof ssOpenSettings==='function')ssOpenSettings(false);
       return;
     }
@@ -871,6 +892,7 @@ function playRow(t){
 }
 // Double-click inserts this song at the head of the user queue and starts it.
 function on_mouse_lbtn_dblclk(x,y){
+  if(typeof ssWebVisible==='function'&&ssWebVisible())return;
   if(ssMiniWaiting)return;
   if(typeof ssMiniPlayerActive==='function'&&ssMiniPlayerActive())return;
   if(typeof ssTrackInfo!=='undefined'&&ssTrackInfo)return;
@@ -892,6 +914,8 @@ function hoverSig(x,y){
   }
   if(!fsMode){
     var header=HB_SONGS_PLAY||HB_PLAYLIST_PLAY;
+    if(header&&header.options&&inRect(x,y,header.options))return 'playlist-options-header';
+    if(header&&header.queue&&inRect(x,y,header.queue))return 'playlist-queue-header';
     if(header&&header.shuffle&&inRect(x,y,header.shuffle))return 'shuffle-play-header';
     if(HB_ARTIST_PLAY&&inRect(x,y,HB_ARTIST_PLAY))return 'artist-play-header';
     if(HB_SONGS_PLAY&&inRect(x,y,HB_SONGS_PLAY))return 'library-play-header';
@@ -966,6 +990,7 @@ function hoverSig(x,y){
   return '';
 }
 function on_mouse_move(x,y,mask){
+  if(typeof ssWebVisible==='function'&&ssWebVisible()){mx=x;my=y;window.RepaintRect(0,0,W,ssWebTitleHeight());return;}
   if(ssMiniWaiting)return;
   mx=x; my=y;
   if(ssModal&&ssDragging){ssPointerMove(x,y);return;}
@@ -1086,6 +1111,8 @@ function ssKeyboardTargets(){
     add('headerPlay',HB_ARTIST_PLAY,'artist');
     add('headerPlay',HB_SONGS_PLAY,'songs');
     var header=HB_SONGS_PLAY||HB_PLAYLIST_PLAY;
+    if(header&&header.options)add('headerPlay',header.options,'playlistOptions');
+    if(header&&header.queue)add('headerPlay',header.queue,'playlistQueue');
     if(header&&header.shuffle)add('headerPlay',header.shuffle,'shuffle');
     for(var b of HB_TR){
       if(view==='playlist')add('track',b,b.pl+':'+b.item+':'+b.playId);
@@ -1179,6 +1206,7 @@ function ssFocusKey(key){
   return false;
 }
 function on_key_down(key){
+  if(typeof ssWebVisible==='function'&&ssWebVisible())return;
   if(fsMode&&typeof ssFsWakeControls==='function')ssFsWakeControls();
   if(ssMiniWaiting&&key!==27)return;
   if(typeof ssSettingsShortcutKey==='function'&&ssSettingsShortcutKey(key))return;
@@ -1212,7 +1240,9 @@ function on_key_down(key){
 
   if(key===27&&view==='settings'){
     if(typeof ssSettingsAnimStop==='function')ssSettingsAnimStop();
-    view=typeof ssSettingsBackView==='string'&&ssSettingsBackView?ssSettingsBackView:'home';repaintAll();return;
+    view=typeof ssSettingsBackView==='string'&&ssSettingsBackView?ssSettingsBackView:'home';
+    if(typeof ssWebOrigin!=='undefined'&&ssWebOrigin.indexOf('settings:')===0)ssWebResume();
+    repaintAll();return;
   }
   if(typeof ssHomeKey==='function')ssHomeKey(key);
 }
@@ -1260,6 +1290,7 @@ function on_char(code){
 }
 function ssWheelStep(){return Math.max(20,Math.round(WHEEL_PX*ssDensity));}
 function on_mouse_wheel(step){
+  if(typeof ssWebVisible==='function'&&ssWebVisible())return;
   if(fsMode&&typeof ssFsWakeControls==='function')ssFsWakeControls();
   if(ssMiniWaiting)return;
   if(ssPopupWheel(step))return;
@@ -1459,4 +1490,7 @@ drpSync();         // make foo_verdant agree with the Discord property before an
 
 ssLoadArtists();ssStart();
 ssStartCovers();
-console.log('Smart Shuffle Chinese Verdant 1.0.32 ready');
+// A full install with an embedded player owns the surface from its first paint.
+try{ssWebOnly=typeof utils.IsFile==='function'&&utils.IsFile(fb.ProfilePath+'verdant\\web\\index.html');}catch(e){}
+if(ssWebOnly)ssSend('web_frontend',{enabled:true,top:ssWebTitleHeight(),reduce:!ssAnimEnabled()});
+console.log('Smart Shuffle Chinese Verdant 1.0.33 ready');

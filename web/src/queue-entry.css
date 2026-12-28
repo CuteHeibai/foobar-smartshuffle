@@ -1,0 +1,42 @@
+/* Keep the entry and the duration in separate columns. Never require a hover. */
+.table .row{grid-template-columns:max(32px,var(--indexWidth)) 42px minmax(0,1.5fr) minmax(0,1fr) 34px max-content minmax(50px,max-content)}
+.queueTrigger{display:inline-flex;white-space:nowrap;min-height:34px;align-items:center;gap:3px;padding:0 8px;color:var(--textSecondary);font-size:var(--captionSize);font-weight:var(--medium)}
+.queueTrigger svg{width:14px;height:14px}
+.queueTrigger:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--accentText);background:var(--accentTint)}
+.selected .queueTrigger{width:auto;gap:3px}
+.queueEntryMenu{position:fixed;z-index:8;width:min(292px,100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;scroll-padding:5px;overscroll-behavior:contain;background:var(--popup);color:var(--text);border-radius:var(--lg);padding:6px;box-shadow:0 10px 32px var(--scrim),0 0 0 1px var(--line);animation:enter .14s var(--easeOut)}
+.queueEntryTitle,.queueEntryRules{padding:7px 9px;color:var(--textMuted);font-size:var(--captionSize)}
+.queueEntryTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid var(--line);margin-bottom:4px}
+.queueEntryRules{margin-top:4px;border-top:1px solid var(--line)}
+.queueEntryMenu button{width:100%;min-height:48px;padding:9px 10px;gap:12px;justify-content:flex-start;text-align:left;line-height:1.45;letter-spacing:normal;font-weight:var(--medium);font-size:var(--controlSize)}
+.queueEntryMenu button:is(:hover,:focus-visible){background:var(--rowHover)}
+.queueEntryMenu button:focus-visible{outline-offset:-2px}
+.queueEntryMenu button svg{height:18px;width:18px;color:var(--accentText)}
+.queueEntryMenu small{display:block;font-size:var(--captionSize);color:var(--textMuted);font-weight:var(--regular);margin-top:2px}
+.queueEntryMenu .end,.listDialog .end{margin-left:auto;width:15px;height:15px}
+.queueEntryMenu.songPopup{width:min(314px,100vw - 16px)}
+.songPopup button:not([data-position]),.orderMenu button{min-height:38px;padding-block:7px}
+.songPopup [data-parent]{color:var(--accentText);font-weight:var(--semibold)}
+.songPopup [data-branch] .end{color:var(--textMuted)}
+.queueEntryMenu.orderMenu{width:min(194px,100vw - 16px)}
+.orderMenu [aria-checked=true]{color:var(--accentText)}
+.slotForm{padding:8px}
+.slotForm input{padding:6px 8px;width:74px;background:var(--rowHover);color:inherit;border-radius:var(--md)}
+.slotForm button{flex:1;height:36px;background:var(--rowHover)}
+.slotForm button:last-child{color:var(--accentText)}
+@media(max-width:1020px){
+  .table .row{grid-template-columns:max(24px,var(--indexWidth)) 42px minmax(0,1fr) 30px max-content minmax(44px,max-content)}
+  .row .queueTrigger{padding:0 4px}
+}
+@media(max-width:640px){
+  .table .row{grid-template-columns:max(20px,var(--indexWidth)) 35px minmax(0,1fr) 30px max-content minmax(35px,max-content)}
+  .row .queueTrigger,.selected .queueTrigger{padding:0 3px}
+}
+@media(max-width:440px){
+  .table .row{grid-template-columns:max(20px,var(--indexWidth)) 35px minmax(0,1fr) 30px max-content;gap:5px;padding-right:2px}
+  .row .duration{display:none}
+}
+@media(max-width:340px){
+  .queueTrigger svg{display:none}
+  .selected{gap:1px}
+}

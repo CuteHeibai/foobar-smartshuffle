@@ -165,6 +165,47 @@ function ssPlaylistClipboardKey(key){
   }
   ssRememberTracks(ssSelectedTrackArgs(ssMainSelect.selectedIndices()),key===88);return true;
 }
+function ssPlaylistActionValid(target){
+  var info=ssPlaylistInfo(target.pl);
+  if(info&&target.guid&&target.guid===info.guid&&target.pl>=0&&target.pl<plman.PlaylistCount&&
+     info.name===plman.GetPlaylistName(target.pl)&&!isHiddenPl(info.name)&&plman.PlaylistItemCount(target.pl)>0)return true;
+  if(typeof ssShowToast==='function')ssShowToast('歌单已变化或没有歌曲，请重新选择','error');
+  return false;
+}
+function ssQueuePlaylists(guids,position,order,clearPicked){
+  if(!guids.length)return;
+  // Old components ignore additional fields. Never show a smart/next action
+  // as successful when the installed component can only append in order.
+  if(ssState&&ssState.version===1&&!ssState.playlist_queue_modes&&
+     (position==='next'||order==='smart'||order==='follow'&&ssState.enabled)){
+    ssShowToast('请先更新智能随机组件，再使用此待播方式','error');return;
+  }
+  ssSend('queue_add_playlists',{playlist_guids:guids,position:position,queue_order:order},function(reply){
+    if(clearPicked&&reply&&reply.ok)guids.forEach(function(guid){ssPickedPlaylists.delete(guid);});
+  });
+  if(typeof ssSetRightPane==='function')ssSetRightPane('queue',true);
+}
+function ssActivatePlaylistQueue(target){
+  if(!ssPlaylistActionValid(target))return;
+  function enqueue(position,order){
+    if(ssPlaylistActionValid(target))ssQueuePlaylists([target.guid],position,order,false);
+  }
+  if(target.mode==='playlistQueue'){enqueue('tail','follow');return;}
+  function option(position,order){
+    var smart=order==='smart';
+    return {label:(smart?'智能随机':'按歌单顺序')+(position==='next'?'排到下一首':'加入队尾'),
+      icon:smart?'shuffle':'queue',position:position,queueOrder:order,run:function(){enqueue(position,order);}};
+  }
+  var smart=ssState.enabled,first=smart?'smart':'native',second=smart?'native':'smart';
+  var items=[{heading:true,label:'加入待播 · 保留当前来源'},
+    option('tail',first),option('tail',second),{separator:true},
+    option('next',first),option('next',second),{separator:true},
+    {heading:true,label:'立即播放 · 切换到本歌单'},
+    {label:'智能随机播放本歌单',icon:'shuffle',run:function(){
+      if(ssPlaylistActionValid(target))playPlaylist(target.pl,'smart');
+    }}];
+  ssShowPopup(items,target.menuX,target.y1+8,'',false,'playlistQueue');
+}
 function openPlaylistMenu(pl,x,y){
   var items=[],name=plman.GetPlaylistName(pl),info=ssPlaylistInfo(pl);
   var guids=ssPickedPlaylistGuids(info);
@@ -176,11 +217,7 @@ function openPlaylistMenu(pl,x,y){
       run:function(){ssSend('set_source',{playlist_guid:info.guid,play:false});if(typeof ssSetRightPane==='function')ssSetRightPane('queue',true);repaintAll();}});
   }
   if(guids.length)items.push({label:guids.length>1?'将 '+guids.length+' 张歌单排到待播队尾':'将歌单排到待播队尾',
-    run:function(){
-      guids.forEach(function(guid){ssPickedPlaylists.delete(guid);});
-      ssSend('queue_add_playlists',{playlist_guids:guids});
-      ssSetRightPane('queue',true);
-    }},{separator:true});
+    run:function(){ssQueuePlaylists(guids,'tail','follow',true);}},{separator:true});
   var paste=guids.length===1&&ssPasteEntry(info);
   if(paste)items.push(paste,{separator:true});
   function addToPlaylist(add){firstRow=firstRowT=0;view='playlist';repaintAll();add(pl);}

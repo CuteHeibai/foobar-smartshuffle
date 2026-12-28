@@ -35,6 +35,86 @@ public:
 };
 inline std::string update_file_hash(const std::filesystem::path& path){std::ifstream file(path,std::ios::binary);if(!file)throw std::runtime_error("无法读取更新包");UpdateHash hash;char buffer[65536];while(file){file.read(buffer,sizeof(buffer));hash.add(buffer,size_t(file.gcount()));}if(!file.eof())throw std::runtime_error("更新包读取失败");return hash.finish();}
 struct UpdateProgress {std::atomic<uint64_t> bytes{0};std::atomic<bool> cancel{false};};
+// Only the download worker retries. Never replace an existing destination.
+inline void finalize_update_file(const std::filesystem::path& part,const std::filesystem::path& archive,
+                                 const std::shared_ptr<UpdateProgress>& progress){
+    for(unsigned attempt=0;;++attempt){
+        if(progress->cancel)throw std::runtime_error("更新下载已取消");
+        if(MoveFileExW(part.c_str(),archive.c_str(),MOVEFILE_WRITE_THROUGH))return;
+        const auto error=GetLastError();
+        const bool busy=error==ERROR_SHARING_VIOLATION||error==ERROR_LOCK_VIOLATION||
+                        error==ERROR_ACCESS_DENIED||error==ERROR_USER_MAPPED_FILE;
+        if(!busy||attempt>=24)
+            throw std::runtime_error("更新包已校验，无法保存最终文件（Windows "+std::to_string(error)+"）。请稍后重试");
+        Sleep(100);
+    }
+}
+
+// The current release was validated before this call. Never borrow a previous
+// manifest, script or path. A cache hit must pass size and digest checks again.
+inline bool reuse_update_package(const nlohmann::json& release,const std::filesystem::path& job,
+                                  const std::shared_ptr<UpdateProgress>& progress){
+    namespace fs=std::filesystem;
+    const auto expected=release.at("size").get<uint64_t>();
+    const auto digest=release.at("sha256").get<std::string>();
+    const auto part=job/L"package.zip.part";
+    std::error_code ec;
+    unsigned inspected=0,matched=0;
+    for(fs::directory_iterator it(job.parent_path(),ec),end;!ec&&it!=end&&inspected++<128;it.increment(ec)){
+        if(progress->cancel)throw std::runtime_error("更新下载已取消");
+        const auto folder=it->path();
+        if(folder==job)continue;
+        const auto name=folder.filename().wstring();
+        const auto dash=name.find(L'-');
+        if(!dash||dash==name.npos||dash+1==name.size()||name.rfind(L'-')!=dash||
+           name.find_first_not_of(L"0123456789-")!=name.npos)continue;
+        struct File {
+            HANDLE h;
+            ~File(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+            bool plain(bool directory)const{
+                BY_HANDLE_FILE_INFORMATION info{};
+                return h!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(h,&info)&&
+                    !(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&
+                    bool(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)==directory;
+            }
+        };
+        // Hold the directory against rename while checking either whitelisted file.
+        File dir{CreateFileW(folder.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+                            OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr)};
+        if(!dir.plain(true))continue;
+        for(auto file:{L"package.zip.part",L"package.zip"}){
+            File source{CreateFileW((folder/file).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                                    FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr)};
+            LARGE_INTEGER size{};
+            if(!source.plain(false)||!GetFileSizeEx(source.h,&size)||uint64_t(size.QuadPart)!=expected)continue;
+            if(++matched>4)return false;
+            bool valid=false;
+            {
+                File dest{CreateFileW(part.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+                if(dest.h==INVALID_HANDLE_VALUE)throw std::runtime_error("无法写入更新缓存，请检查磁盘空间和目录权限");
+                UpdateHash hash;
+                char buffer[65536];uint64_t total=0;
+                while(total<expected&&!progress->cancel){
+                    DWORD n=0,written=0;
+                    if(!ReadFile(source.h,buffer,sizeof(buffer),&n,nullptr)||!n||total+n>expected)break;
+                    if(!WriteFile(dest.h,buffer,n,&written,nullptr)||written!=n)
+                        throw std::runtime_error("更新包保存失败，请检查磁盘空间");
+                    hash.add(buffer,n);total+=n;
+                }
+                valid=total==expected&&hash.finish()==digest;
+            }
+            if(progress->cancel)throw std::runtime_error("更新下载已取消");
+            if(!valid){
+                if(!DeleteFileW(part.c_str()))throw std::runtime_error("无法清理本次更新的无效临时文件，请重试");
+                continue;
+            }
+            progress->bytes=expected;
+            finalize_update_file(part,job/L"package.zip",progress);
+            return true;
+        }
+    }
+    return false;
+}
 class AsyncUpdateRequest {
     HINTERNET handle_=nullptr;std::mutex mutex_;std::condition_variable ready_;bool done_=false,closed_=false;DWORD error_=0,read_=0;
     static void CALLBACK callback(HINTERNET,DWORD_PTR context,DWORD status,LPVOID info,DWORD length){
@@ -49,7 +129,7 @@ class AsyncUpdateRequest {
     DWORD wait(const std::shared_ptr<UpdateProgress>& progress){
         std::unique_lock lock(mutex_);auto until=std::chrono::steady_clock::now()+std::chrono::seconds(35);
         while(!done_&&!progress->cancel){if(std::chrono::steady_clock::now()>until)throw std::runtime_error("更新下载响应超时");ready_.wait_for(lock,std::chrono::milliseconds(40));}
-        if(progress->cancel)throw std::runtime_error("更新下载已取消");if(error_)throw std::runtime_error("更新下载连接中断，请重试");return read_;
+        if(progress->cancel)throw std::runtime_error("更新下载已取消");if(error_)throw std::runtime_error("更新下载连接中断（Windows "+std::to_string(error_)+"），请重试");return read_;
     }
     static void started(BOOL ok){if(!ok&&GetLastError()!=ERROR_IO_PENDING)throw std::runtime_error("无法开始更新下载请求");}
 public:
@@ -70,10 +150,11 @@ public:
 };
 inline void download_update_artifact(const nlohmann::json& release,const std::string& edition,const std::filesystem::path& job,const std::shared_ptr<UpdateProgress>& progress){
     validate_update_artifact(release,edition);
+    if(reuse_update_package(release,job,progress))return;
     struct Internet {HINTERNET h=nullptr;~Internet(){if(h)WinHttpCloseHandle(h);}operator HINTERNET()const{return h;}};
     auto url=update_wide(release.at("url").get<std::string>()),relative=url.substr(std::wstring(L"https://github.com").size());
     Internet session{WinHttpOpen(L"foo_smartshuffle-update/2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,WINHTTP_FLAG_ASYNC)};
-    if(!session.h)throw std::runtime_error("无法初始化更新下载");WinHttpSetTimeouts(session,5000,5000,5000,5000);
+    if(!session.h)throw std::runtime_error("无法初始化更新下载");WinHttpSetTimeouts(session,5000,5000,5000,15000);
     Internet connection{WinHttpConnect(session,L"github.com",INTERNET_DEFAULT_HTTPS_PORT,0)};if(!connection.h)throw std::runtime_error("无法连接更新下载服务");
     AsyncUpdateRequest transfer(WinHttpOpenRequest(connection,L"GET",relative.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE));auto request=transfer.get();
     DWORD redirect=WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&redirect,sizeof(redirect));
@@ -92,7 +173,15 @@ inline void download_update_artifact(const nlohmann::json& release,const std::st
             total+=read;if(total>expected||std::chrono::steady_clock::now()-started>std::chrono::minutes(30))throw std::runtime_error("更新包大小异常或下载超时");file.write(transfer.buffer.data(),read);if(!file)throw std::runtime_error("更新包保存失败，请检查磁盘空间");hash.add(transfer.buffer.data(),read);progress->bytes=total;
         }
         file.close();if(!file||total!=expected)throw std::runtime_error("更新包下载不完整，请重试");if(hash.finish()!=release.at("sha256").get<std::string>())throw std::runtime_error("更新包 SHA-256 不匹配，已拒绝安装");
-        std::filesystem::rename(temporary,archive);
-    }catch(...){file.close();std::error_code error;std::filesystem::remove(temporary,error);throw;}
+    }catch(...){
+        if(file.is_open())file.close();
+        // A final read may time out after the last byte. A later, explicitly
+        // requested job can re-check the complete file against the release.
+        std::error_code error;
+        if(std::filesystem::file_size(temporary,error)!=release.at("size").get<uint64_t>())
+            std::filesystem::remove(temporary,error);
+        throw;
+    }
+    finalize_update_file(temporary,archive,progress);
 }
 }

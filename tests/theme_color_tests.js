@@ -45,6 +45,36 @@ test('the seek time follows the pointer and leaves the current position alone',(
  assert.deepEqual(times,['60','180']);
  assert.equal(c.fb.PlaybackTime,undefined);
 });
+test('WebView title bar keeps one native set of traffic lights and its window actions',()=>{
+ const {c,load}=harness('light'),colors=[],actions=[],icons=[];
+ load('ui/chrome.js');
+ Object.assign(c,{hv:()=>true,tC(){},ssMeasureText:()=>84,applyCaption(){},
+  drawIcon:(g,name)=>icons.push(name),UIWizard:{WindowState:1,
+   WindowMinimize:()=>actions.push('minimize'),ToggleMaximize:()=>actions.push('maximize')}});
+ c.fb.Exit=()=>actions.push('close');
+ let smooth=false;
+ c.ssWebTitle({FillSolidRect(){},SetSmoothingMode:n=>smooth=n===2,
+  FillEllipse:(x,y,w,h,color)=>{assert.ok(smooth,'unsmoothed native window control');colors.push(color&0xffffff)}});
+ assert.deepEqual(colors,[0xff5f57,0xfebc2e,0x28c840]);
+ assert.deepEqual(icons,['windowClose','windowMinimize','windowRestore']);
+ assert.equal(c.HB_TOP_ACTIONS.length,0);
+ assert.equal(c.MENU_END,c.HB_CAP.at(-1).x1);
+ c.HB_CAP.forEach(b=>c.ssWindowControl(b.act));
+ assert.deepEqual(actions,['close','minimize','maximize']);
+});
+test('immersive lyrics use the stage edge on the native title and restore the normal title',()=>{
+ for(const mode of ['light','dark']){
+  const {c,load}=harness(mode);load('ui/chrome.js');
+  const fills=[];
+  Object.assign(c,{hv:()=>false,applyCaption(){},ssState:{web_frontend:{visible:true}}});
+  for(const immersive of [false,true,false]){
+   c.ssState.web_frontend.immersive=immersive;
+   c.ssWebTitle({FillSolidRect:(x,y,w,h,color)=>fills.push(color),FillEllipse(){}});
+   assert.equal(c.HB_CAP.length,3);
+  }
+  assert.deepEqual(fills,[c.COL.base,c.COL.fsBase,c.COL.base]);
+ }
+});
 test('queue tabs respect disabled animations and cancel pending frames',()=>{
  const {c,load}=harness('light');load('views/queue.js');
  let cleared=0;c.window.ClearTimeout=id=>cleared=id;

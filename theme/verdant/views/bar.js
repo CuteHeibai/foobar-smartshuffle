@@ -415,8 +415,10 @@ function ssFooterCoverHandle(resume){
   if(ssFooterResumeId!==resume.id||!ssFooterResumeHandle){
     ssFooterResumeId=resume.id;
     var playlist=(ssState.playlists||[]).find(function(p){return p.guid===resume.playlist;});
-    var items=playlist?getItems(playlist.index):null;
-    var handle=items&&items[resume.item];
+    // At startup a saved occurrence can precede the playlist contents. SDK lists throw on a miss.
+    var items=playlist&&playlist.index>=0&&playlist.index<plman.PlaylistCount?getItems(playlist.index):null;
+    var item=resume.item;
+    var handle=items&&Number.isInteger(item)&&item>=0&&item<items.Count?items[item]:null;
     ssFooterResumeHandle=handle&&ssTrackID(handle)===resume.id?handle:ssCatalogHandle(resume.id);
   }
   return ssFooterResumeHandle;

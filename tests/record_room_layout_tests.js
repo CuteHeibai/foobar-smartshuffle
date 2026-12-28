@@ -60,6 +60,27 @@ run('programmatic resize below the panel minimum requests one corrected window s
  jobs.shift()();assert.deepEqual(requests,[[720,540]]);
  c.ssClampWindowSize(700,450);c.window.Width=1180;c.window.Height=780;jobs.shift()();assert.equal(requests.length,1);
 });
+run('a direct WebView mini request corrects a stale desktop clamp once and never resizes after restore',()=>{
+ const {c,requests}=harness(),jobs=new Map();
+ let serial=0;
+ Object.assign(c.window,{Width:720,Height:540,DPI:120,SetTimeout:fn=>{jobs.set(++serial,fn);return serial;},ClearTimeout:id=>jobs.delete(id)});
+ c.UIWizard={WindowState:0,SetWindowSize:(...args)=>requests.push(args)};
+ c.ssFlight=null;c.ssMiniPlayerActive=()=>!!c.ssState.mini_player.enabled;
+ c.ssState.mini_player={enabled:false};c.ssWebVisible=()=>true;
+ const flush=()=>{for(const [id,fn] of jobs){jobs.delete(id);fn();}};
+ c.ssApplyWindowMinimum();
+ assert.equal(c.window.MinWidth,720);assert.equal(c.window.MinHeight,540);
+ c.ssState.mini_player.enabled=true;c.ssApplyWindowMinimum();c.ssApplyWindowMinimum();
+ assert.equal(c.window.MinWidth,260);assert.equal(c.window.MinHeight,72);
+ flush();assert.deepEqual(requests,[[475,130]]);
+ c.ssApplyWindowMinimum();flush();assert.equal(requests.length,1);
+ c.ssState.mini_player.enabled=false;c.ssApplyWindowMinimum();
+ c.ssState.mini_player.enabled=true;c.ssApplyWindowMinimum();
+ c.ssState.mini_player.enabled=false;c.ssApplyWindowMinimum();flush();
+ assert.equal(requests.length,1);assert.equal(c.window.MinHeight,540);
+ c.window.Width=475;c.window.Height=130;c.ssState.mini_player.enabled=true;c.ssApplyWindowMinimum();flush();
+ assert.equal(requests.length,1);
+});
 run('drawer choice persists without altering playback or queue',()=>{
  const {c,props,requests}=harness(),before=JSON.stringify(c.ssState);
  c.ssSetRightPane('queue',true);assert.equal(c.rightTab,'queue');assert.ok(c.R.queue.w>=220);

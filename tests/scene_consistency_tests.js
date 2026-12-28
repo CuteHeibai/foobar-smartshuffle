@@ -140,6 +140,82 @@ test('mode switch animates one cover between album and lyric positions',()=>{
  const old=c.ssFsDefaultGeometry(c.W,c.ssFsStageBottom(c.W,c.H),c.ssFsScale(c.W,c.H),c.ssFsCoverScale(c.W,c.H));
  c.setFsView('lyrics');assert.equal(c.ssFsTransFrom?.x,old.x);assert.equal(c.ssFsTransFrom?.size,old.size);
 });
+function motionScene(w,h){
+ const c=scene('views/fullscreen'),content=[],covers=[];
+ Object.assign(c,{W:w,H:h,fsMode:true,fsView:'default',ssAnimEnabled:()=>true,ssAnimSpring(){},ssFsWakeControls(){},
+  loadLyrics(){},applyKeyMode(){},stopViz(){},ssFsUseBlurBg:()=>false,ssPaintFsBg(){},ssFsControlsHidden:()=>true,
+  ssFsFont(){},FONT:{},ssAlpha:(col,a)=>a,ssRad:()=>12,npTitleStr:'Title',npArtistStr:'Artist',npPlaylistSrc:()=>'Source',
+  HB_FS:[],ssMeasureText:()=>70,ssFsIcon:()=>true,drawRounded(g,x,y,size){covers.push({x,y,size})},
+  drawFsLyricsStage(g,r,opacity){content.push({...r,label:'Lyrics',opacity})},
+  tL(g,label,f,col,x,y,w,h){content.push({x,y,w,h,label,col})}});
+ c.tCE=c.tL;
+ return {c,content,covers};
+}
+test('the moving cover never obscures stage text and reverses in place',()=>{
+ for(const [w,h] of [[2560,1440],[1265,720],[920,560]]){
+  const {c,content,covers}=motionScene(w,h);
+  for(const target of ['lyrics','default']){
+   c.setFsView(target);
+   for(const t of [0,.1,.38,.55,.7,.8,.9,.97,1]){
+    c.ssFsTransT=t;content.length=covers.length=0;c.drawFullscreen({});
+    assert.equal(covers.length,1,'one cover at every frame');
+    const r=covers[0];
+    for(const box of content)assert.ok(box.x>=r.x+r.size||box.x+box.w<=r.x||box.y>=r.y+r.size||box.y+box.h<=r.y,
+     w+' '+target+' '+t+' '+box.label+' intersects cover');
+    if(t===1)assert.ok(content.some(b=>b.label==='Title'));
+   }
+   c.ssStopFsTransition();
+  }
+  c.setFsView('lyrics');c.ssFsTransT=.47;c.drawFullscreen({});
+  const at=covers.at(-1);c.setFsView('default');c.drawFullscreen({});assert.deepEqual(covers.at(-1),at);
+  c.ssAnimEnabled=()=>false;c.setFsView('lyrics');assert.equal(c.ssFsTransFrom,null);
+ }
+});
+test('cover transitions fade in only the free text rectangles, leaving the background intact',()=>{
+ for(const dest of ['default','lyrics']){
+  const {c,content}=motionScene(2560,1440),fades=[];
+  c.fsView=dest==='lyrics'?'default':'lyrics';
+  c.ssPaintFsBg=(gr,x,y,w,h,a)=>{if(a!==undefined)fades.push({x,y,w,h,a});};
+  c.setFsView(dest);c.ssFsTransT=.87;c.drawFullscreen({});
+  const box=c.ssFsCoverFrame(c.ssFsStageBottom(c.W,c.H));
+  assert.ok(box.reveal>0&&box.reveal<(dest==='default'?.5:.85),'first clear pixels fade in gently');
+  assert.equal(fades.length,0,'no second blur blit');
+  assert.equal(content.find(b=>b.label==='Title').col,Math.round(255*box.reveal));
+  if(dest==='lyrics')assert.equal(content.find(b=>b.label==='Lyrics').opacity,box.reveal);
+ }
+});
+test('word reveal fades both halves and keeps cached glyphs at full opacity on the next paint',()=>{
+ const c=scene('data/lyrics'),draws=[],raster=[];
+ Object.assign(c,{tL(g,part,font,color){raster.push(color);},ssMeasureText:(g,s)=>s.length*12});
+ c.gdi.CreateImage=()=>({GetGraphics(){return {};},ReleaseGraphics(){}});
+ const layout={},font={},gr={DrawImage(...a){draws.push(a);}};
+ for(const opacity of [.4,1])c.ssDrawTimedPart(gr,layout,{},'AB',0,1,font,123,456,5,7,56,24,'l',opacity);
+ assert.deepEqual(raster,[123,456]);
+ assert.deepEqual(draws.map(a=>a.at(-1)),[102,102,255,255]);
+ assert.equal(draws[0][0],draws[2][0]);
+ assert.equal(draws[0][1]+draws[0][3],draws[1][1]);
+});
+test('compact return hint stays above the playlist on viz and lyrics',()=>{
+ for(const mode of ['viz','lyrics']){
+  const {c,content}=motionScene(720,540);c.fsView=mode;
+  c.fsMiniNP({});c.drawFsModeSwitcher({});
+  const exit=content.find(b=>b.label==='退出全屏');
+  assert.ok(exit.y+exit.h<=content.find(b=>b.label==='Source').y);
+ }
+});
+test('selected period drives analytics, including silent dates, even after re-normalization',()=>{
+ const c=scene('data/stats');
+ const data={seconds:70,total_seconds:165,daily:{'2026-06-15':70},active_days:2,hourly_24:[95],
+  period:{from:'2026-06-09',to:'2026-06-15',hourly_24:[70],hourly_24_tracks:[2],daily_tracks:{'2026-06-15':2},
+   top_artists:[{artist:'Today',seconds:70}]}};
+ const o=c.ssStatsNormalizeOverview(c.ssStatsNormalizeOverview(data));
+ assert.equal(o.total_seconds,70);assert.equal(o.daily_avg_seconds,10);assert.equal(o.active_days,1);
+ assert.equal(o.hourly_24[0],70);assert.equal(o.hourly_24_tracks[0],2);assert.equal(o.top_artists[0].share,1);
+ assert.equal(o.heatmap_90d.length,7);assert.equal(o.heatmap_90d[0].date,data.period.from);assert.equal(o.heatmap_90d.at(-1).tracks,2);
+ data.period.from='2026-01-01';const longer=c.ssStatsNormalizeOverview(data);
+ assert.equal(longer.heatmap_90d.length,90);assert.equal(longer.periodDays,166);
+ assert.equal(longer.heatmap_90d.at(-1).date,data.period.to);
+});
 test('lyrics advance on the 50 ms theme clock and handle equal timestamps',()=>{
  const c=scene('data/lyrics');c.lyrics={synced:true,lines:[{t:1.2},{t:1.2},{t:2.4}]};
  c.lyCur=-1;let paints=0;c.repaintQueue=()=>paints++;
@@ -431,8 +507,14 @@ test('wide list actions name the target without stealing space in compact mode',
  const draw=(w,pl)=>c.ssDrawListActions({CalcTextWidth:l=>16*l.length},0,0,36,w,pl,1);
  assert.equal(draw(900,1).label,'按顺序播放本歌单');
  assert.equal(draw(900,-1).label,'按顺序播放全部');
- assert.equal(draw(900,1).shuffle.label,'智能随机播放');
- assert.ok(draw(100,1).shuffle.x1<=100);
+ assert.equal(draw(900,-1).shuffle.label,'智能随机播放');
+ assert.equal(draw(900,1).queue.label,'加入待播队尾');
+ for(const width of [100,154,214,300,360,480,900]){
+   const a=draw(width,1);
+   assert.ok(!a.shuffle&&a.options&&a.queue);
+   assert.ok(a.x1<=a.options.x0&&a.options.x1<a.queue.x0&&a.queue.x1<=width);
+   for(const b of [a,a.options,a.queue])assert.ok(b.x1-b.x0>=30);
+ }
 });
 
 test('blank metadata columns release space for long titles',()=>{

@@ -63,6 +63,21 @@ function ssWithStageColors(draw){
 }
 var M = { pad:8, gap:10, navW:240, queueW:300, barH:96, navTopH:94, rowH:58, cardTextH:52, radius:6, cpad:24, headH:280, artSz:200 };
 var SS_RAD={sm:4,md:8,lg:12,xl:16};
+// WebView uses document-local faces only. Keep the fallback stack usable without the embedded files.
+var SS_WEB_FONT='"Inter", "Segoe UI Variable", "Segoe UI", "SS Kana", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif';
+var SS_WEB_INTER={400:'Regular',500:'Medium',600:'SemiBold'};
+var SS_WEB_KANA={400:'Yu Gothic UI Regular',600:'Yu Gothic UI Semibold',700:'Yu Gothic UI Bold'};
+var SS_WEB_TYPE={
+  bodySize:'15px',controlSize:'14px',captionSize:'13px',fineSize:'12px',
+  headingSize:'clamp(26px,2.3vw,36px)',sectionSize:'clamp(20px,1.6vw,26px)',
+  heroSize:'clamp(34px,min(4.1vw,5.9vh),68px)',lyricSize:'clamp(22px,2.4vw,44px)',
+  regular:400,medium:500,semibold:600,bold:700
+};
+var SS_WINDOW_COLORS={
+  closeFill:RGB(255,95,87),closeEdge:RGBA(224,68,62,185),closeMark:RGBA(96,0,4,195),
+  minimizeFill:RGB(254,188,46),minimizeEdge:RGBA(218,158,28,185),minimizeMark:RGBA(153,87,0,215),
+  maximizeFill:RGB(40,200,64),maximizeEdge:RGBA(24,166,40,185),maximizeMark:RGBA(0,101,0,215)
+};
 M.rad=SS_RAD;
 function ssRad(tier,scale){
   var base=SS_RAD[tier]||M.radius;
@@ -148,12 +163,17 @@ var DT_L = 0x4|0x20|0x800|0x8000;        // left + vcenter + singleline + nopref
 var DT_R = 0x2|0x4|0x20|0x800;           // right + vcenter + singleline + noprefix
 var DT_C = 0x1|0x4|0x20|0x800;           // center + vcenter + singleline + noprefix
 // Labels own their supplied rectangles. Fit their height down to the readable floor.
-var LH_F=[], LH_V=[];
+var ssLineHeights=new Map();
 function lineH(gr,f){
-  for(var i=0;i<LH_F.length;i++) if(LH_F[i]===f) return LH_V[i];
-  var n=0; try{ n=Math.ceil(gr.CalcTextHeight('国Agあ',f)); }catch(e){ n=0; }
-  if(LH_F.length>=512){LH_F=[];LH_V=[];}
-  LH_F.push(f); LH_V.push(n); return n;
+  var key=f.Name+'|'+f.Size+'|'+(f.Style||0);
+  if(ssLineHeights.has(key))return ssLineHeights.get(key);
+  // ssTextRuns measures CJK with its own face. Asking GDI+ to look up missing
+  // ideographs for each new Segoe size stalls the first large fullscreen frame.
+  var sample=/^Segoe UI(?: Semibold)?$/.test(f.Name)?'Ag':'国Agあ';
+  var n=0; try{ n=Math.ceil(gr.CalcTextHeight(sample,f)); }catch(e){ n=0; }
+  if(ssLineHeights.size>=512)ssLineHeights.clear();
+  if(n>0)ssLineHeights.set(key,n);
+  return n;
 }
 var fitY=0, fitH=0;
 function fitV(gr,f,y,h){fitY=y;fitH=h;}
